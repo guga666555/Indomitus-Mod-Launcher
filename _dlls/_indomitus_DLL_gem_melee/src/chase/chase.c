@@ -60,4 +60,5 @@ void chase_test_hull_fns(void **sel, void **evr) { *sel = (void *)sel_wrap; *evr
 void chase_test_rwt_fn(void **rwt) { *rwt = (void *)rwt_wrap; }                                          /* gem_melee 0.1.16 */
 void chase_test_ast_fns(void **ast, void **blk) { *ast = (void *)ast_wrap; *blk = (void *)blk_wrap; }    /* gem_melee 0.1.17 */
 void chase_test_spt_fn(void **spt) { *spt = (void *)spt_wrap; }                                          /* gem_melee 0.1.18 */
+void chase_test_halt_fn(void **halt) { *halt = (void *)halt_step; }                                     /* gem_melee 0.1.28 */
 #endif

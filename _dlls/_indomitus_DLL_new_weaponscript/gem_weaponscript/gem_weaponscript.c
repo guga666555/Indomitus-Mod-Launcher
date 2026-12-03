@@ -4,7 +4,7 @@
  * One dll, three weapon modules (each its own translation unit, see common\gem_common.h):
  *   gem_converge.c     barrel convergence ("converge") + multi-shot ("bullets_per_shot_N")      [converge]
  *   gem_overcharge.c   ammo swap by unit tag (plasma overcharge)                               [overcharge]
- *   gem_guidance.c     fire-and-forget lock-on ("lock_on" + "atgm") + drift ("drift_N")          [guidance]
+ *   gem_guidance.c     lock-on ("lock_on" + "atgm"), drift_N, turn_N, lock_lead                 [guidance]
  *
  * This file is the process-level part: DllMain, the exe filter, the one-copy mutex, the log file
  * (gem_weaponscript.log) and the ini (gem_weaponscript.ini, one section per module + [weaponscript]),
@@ -12,7 +12,7 @@
  * dlls did and chain on each other in the same way; the only change is the packaging.
  */
 #define GEM_NAME    "GEM WeaponScript"
-#define GEM_VERSION "1.1.2"
+#define GEM_VERSION "1.1.5"
 #define GEM_FILE    L"gem_weaponscript"
 #define GEM_SECT    L"weaponscript"
 #include "../common/gem_common.h"

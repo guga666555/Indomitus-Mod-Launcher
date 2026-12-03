@@ -4,6 +4,10 @@
      itself is linked at another base) run against every exe given -> every finder, incl. "head icon finders"
   3. tests\\headicon_gate_test.c against this source (expectations of 0.12.2 and later) and, if given, against an older source
      folder with -DEXPECT_0121
+  4. tests\\iconheight_test.c (0.13.0): the icon height rule and stub on fake objects, then finder + patch on every exe
+     given (an exe whose name holds _server must answer "nothing to hook")
+  5. tests\\autobandage_gate_test.c (0.13.1): who bandages by itself under fauna_auto_bandage_who = all /
+     no_direct_control / legacy, on fake units (the real bandage.c)
 usage: python -B tests\\run_offline_check_win.py <zig.exe> <old source dir or -> <exe> [<exe> ...]
 Output goes to stdout; the caller keeps it (out\\test_output.txt).
 """
@@ -70,6 +74,28 @@ def main():
         rc, t = run([exe])
         print(t.rstrip())
         ok &= rc == 0
+    print("=== 4. icon height test")
+    iht = os.path.join(HERE, "out", "iconheight_test.exe")
+    rc, t = run([zig, "cc", "-target", "x86_64-windows-gnu", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter",
+                 "-Wno-unused-function", "-Wno-unused-variable", "-Wno-missing-field-initializers", "-I", "src",
+                 "-Wl,--image-base=0x10000000", "-o", iht, r"tests\iconheight_test.c", "-lkernel32", "-luser32"])
+    print("iconheight_test build: exit", rc, t.strip() or "")
+    ok &= rc == 0
+    for args in [[]] + [[e] + (["none"] if "_server" in os.path.basename(e).lower() else []) for e in exes]:
+        rc, t = run([iht] + args)
+        print("--- iconheight_test %s: exit %d" % (" ".join(args) or "(rule + stub)", rc))
+        print(t.rstrip())
+        ok &= rc == 0
+    print("=== 5. auto bandage gate test")
+    abt = os.path.join(HERE, "out", "autobandage_gate_test.exe")
+    rc, t = run([zig, "cc", "-target", "x86_64-windows-gnu", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter",
+                 "-Wno-unused-function", "-Wno-unused-variable", "-Wno-missing-field-initializers", "-I", "src",
+                 "-o", abt, r"tests\autobandage_gate_test.c", "-lkernel32", "-luser32"])
+    print("autobandage_gate_test build: exit", rc, t.strip() or "")
+    ok &= rc == 0
+    rc, t = run([abt])
+    print(t.rstrip())
+    ok &= rc == 0
     for f in os.listdir(os.path.join(HERE, "out")):
         if f.endswith((".pdb", ".lib")) or f == "werror_check.dll":
             os.remove(os.path.join(HERE, "out", f))

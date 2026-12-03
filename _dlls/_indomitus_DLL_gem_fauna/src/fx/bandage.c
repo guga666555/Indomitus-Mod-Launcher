@@ -537,7 +537,7 @@ static void healing_tick(uint8_t *e)
 /* ---- automatic use (0.10.0) ----
  * The vitality extender's timer (host side: it returns at once on a client; the same function GEM Fauna patches for
  * vitality on any chassis, owner entity at vit+OWNER) is wrapped at its single call site. After the engine's tick, an
- * AI-controlled fauna (not in direct control) whose health is below fauna_auto_bandage_below percent of max looks for a
+ * fauna that may (fauna_auto_bandage_who) and whose health is below fauna_auto_bandage_below percent of max looks for a
  * bandage in its inventory and uses one exactly like a double-click does (fauna_use_bandage: same heal, same multiplayer
  * commands), at most once per fauna_auto_bandage_cooldown seconds.
  * The inventory walk is the one of eInventoryRemoveCommand's execute: box = GetBox(entity) ; view(box) ;
@@ -552,6 +552,16 @@ static GetBoxFn g_invGetBox; static ViewCtorFn g_viewCtor; static ViewFindFn g_v
 static uint8_t *g_vitTimer, *g_vitTimerSites[3]; static int g_vitTimerSiteN; static VitTimerFn g_vitTimerOrig;
 static uint32_t g_vitOwnerOff;
 static int g_okAutoBandage, g_wantAutoBandage = 1, g_autoBelowPct = 50, g_autoCooldownS = 10;
+/* who bandages by itself (ini fauna_auto_bandage_who, 0.13.1):
+     AB_ALL        every fauna, whoever controls it, in direct control too (0.12.5; the default)
+     AB_NO_DIRECT  every fauna except one in direct control = the chassis' manual flag, the engine's IsManual, which
+                   contact.c / sprint.c read too (0.12.4)
+     AB_LEGACY     as 0.10.0-0.12.3: a unit whose brain flags bits 0-1 are 1 is skipped. That was meant as "in direct
+                   control", but those bits are the controller kind - the multiplayer player's bless writes 1 for
+                   every unit of a human player and 0 for a bot's - so a human player's fauna never bandaged itself
+                   in multiplayer and conquest. */
+enum { AB_LEGACY = 0, AB_NO_DIRECT = 1, AB_ALL = 2 };
+static int g_autoWho = AB_ALL;
 
 static int find_bandage_auto(void)
 {
@@ -595,16 +605,36 @@ static uint64_t *auto_slot(const uint8_t *e, uint64_t now)
     g_autoNext[pick].e = e; g_autoNext[pick].next = 0;
     return &g_autoNext[pick].next;
 }
+/* direct control = the chassis' manual flag (the engine's IsManual; contact.c / sprint.c read the same field); 0 when
+   neither finder that reads it has run (0.12.4) */
+static int fauna_direct_control(const uint8_t *e)
+{
+    if (g_pairChassisOff && g_chManualOff) return chassis_manual(e);
+    if (g_entChassisOff && g_footManualOff) {
+        const uint8_t *ch = *(const uint8_t *const *)(e + g_entChassisOff);
+        return ch && *(const int32_t *)(ch + g_footManualOff) != 0;
+    }
+    return 0;
+}
+/* 1 = this fauna does not bandage by itself under the chosen rule (g_autoWho, see its comment above) */
+static int auto_bandage_skip(const uint8_t *e)
+{
+    if (g_autoWho == AB_LEGACY) {                                       /* the 0.10.0-0.12.3 test, unchanged */
+        if (g_brainOff && g_brainFlagsOff) {
+            const uint8_t *b = *(const uint8_t *const *)(e + g_brainOff);
+            if (b && (*(const uint32_t *)(b + g_brainFlagsOff) & 3) == 1) return 1;
+        }
+        return 0;
+    }
+    return g_autoWho == AB_NO_DIRECT && fauna_direct_control(e);       /* AB_ALL: nobody is skipped */
+}
 static void auto_bandage(uint8_t *e)
 {
     void *vit = entity_vitality(e);
     if (!vit) return;
     float cur = g_getHealth(vit), max = g_getMaxHealth(vit);
     if (!(max > 0.f) || !(cur > 0.f) || cur * 100.f >= max * (float)g_autoBelowPct) return;
-    if (g_brainOff && g_brainFlagsOff) {                                /* direct control: the player decides */
-        uint8_t *b = *(uint8_t **)(e + g_brainOff);
-        if (b && (*(uint32_t *)(b + g_brainFlagsOff) & 3) == 1) return;
-    }
+    if (auto_bandage_skip(e)) return;
     uint64_t now = GetTickCount64(), *next = auto_slot(e, now);
     if (!next || now < *next) return;
     *next = now + 3000;                                                 /* no usable bandage: look again in 3 s */

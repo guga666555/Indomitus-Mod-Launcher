@@ -1,0 +1,1157 @@
+diff --git a/_dlls/_indomitus_DLL_gem_fauna/README.md b/_dlls/_indomitus_DLL_gem_fauna/README.md
+index ae1b30d..0ce8c9a 100644
+--- a/_dlls/_indomitus_DLL_gem_fauna/README.md
++++ b/_dlls/_indomitus_DLL_gem_fauna/README.md
+@@ -1,4 +1,4 @@
+-# GEM Fauna 0.12.3
++# GEM Fauna 0.13.1
+ 
+ Engine extension DLL for Call to Arms: Gates of Hell (GEM, 1.067) that makes **fauna** - vehicle-class units whose def
+ carries `{props "fauna_main"}` - behave like infantry in the HUD and in squads. Split out of GEM ScriptExt 0.7.0 (the fauna
+@@ -20,12 +20,13 @@ fails only turns its feature off (see `gem_fauna.log`).
+ | members copy the leader's walk/run (double-click) | `fauna_squad_pace` | simulation |
+ | members keep their formation slot (the engine lets vehicle-class followers idle until the leader is 15 m away) | `fauna_squad_formation`, `fauna_formation_radius_cm=150` | simulation |
+ | double-clicking a bandage in a fauna unit's inventory uses one and heals 15% of max health (nothing is used at full health) | `fauna_bandage`, `fauna_bandage_heal_percent=15` | simulation; multiplayer: the host uses it and sends the result |
+-| AI-controlled fauna (not in direct control) below 50% health use a bandage from their inventory by themselves, at most every 10 s | `fauna_auto_bandage`, `fauna_auto_bandage_below=50`, `fauna_auto_bandage_cooldown=10` | simulation (host decides, same path as the double-click) |
++| every fauna (a bot's, a human player's, in direct control too; 0.12.5: before, only a bot's in multiplayer and conquest) below 50% health uses a bandage from their inventory by themselves, at most every 10 s; who does is an ini choice since 0.13.1 | `fauna_auto_bandage`, `fauna_auto_bandage_below=50`, `fauna_auto_bandage_cooldown=10`, `fauna_auto_bandage_who=all` | simulation (host decides, same path as the double-click) |
+ | interaction events on a bandage heal, like a soldier being healed: `start_healing`, then `stop_healing` 3 s later (for the healing marker in the fauna's interaction script) | `fauna_healing_event_seconds=3`, `fauna_healing_event_start`, `fauna_healing_event_stop` | every peer (visual) |
+ | double-click run makes a fauna sprint (the "Fast" entry of its chassis), also out of a squad and in walk mode | `fauna_double_click_sprint` | simulation |
+ | the sprint request sticks on the fauna's foot chassis: double-click run, and **Shift in direct control** (stamina still limits it) | `fauna_sprint`, `fauna_sprint_debug` | simulation |
+ | direct-control HUD: health and stamina rows (human view icons) instead of fuel and speed for fauna | `fauna_dc_hud`, `dc_health_icon`, `dc_stamina_icon`, `dc_vehicle_icon_1/2` | local (game, editor) |
+ | over-head marker (the shield) picked by a def prop: `{props "icon_<name>"}` -> `interface/scene/squad/icon_<name>_00/_01/_02` (no faction part); any non-human unit, fauna or vehicle (0.12.2; fauna only before) | `fauna_head_icon` | local (game, editor) |
++| height of that marker from a def prop: `{props "iconheight_<N>"}` = N units above the unit's origin instead of the engine's 80 (any non-human unit; e.g. a tall walker); was the separate GEM IconHeight 0.1.0 | `icon_height`, `icon_height_prop=iconheight_`, `icon_height_default=80` | local, display only (game, editor) |
+ | stamina bar in the vehicle panel (`bar_stamina` / `txt_stamina` / `pnl_stamina`) for fauna with a vitality `{Stamina}` block | `fauna_stamina_bar`, `stamina_bar_name`, `stamina_text_name`, `stamina_panel_name` | local |
+ | direct control (foot chassis): a fauna walks into soldiers (ram / run over) and objects (crush) instead of stopping at their edge like a soldier; obstacles are tested with the fauna's own pather class (its obstacleID), not the soldier's | `fauna_dc_contact`, `fauna_dc_crush_objects`, `fauna_dc_pather` | **simulation** |
+ | AI-controlled fauna do not contact (ram / crush / push) allied units - enemies and neutrals only | `fauna_ai_ally_contact`, `fauna_ai_ally_contact_vehicles` | **simulation** |
+@@ -67,8 +68,10 @@ src/fx/bandage.c    find_bandage / install_bandage: UseItem operation step (vtab
+                     RemoveMany one + HealPercent; inventory window click logged for fauna (diagnostics)
+ src/fx/crashlog.c   vectored exception log, ExitProcess/TerminateProcess IAT trace
+ src/fx/headicon.c   find_head_icon / install_head_icon: the over-head marker name builder (entry hook), icon_<name> prop
++src/fx/iconheight.c find_icon_height / install_icon_height: the marker's height add in the eButtonActor update
++                    (`addss xmm0,[80.0]` -> call stub), iconheight_<N> prop
+ src/fx/main.c       init order: tag ctor + prop cond -> squads (sim: elect, formation) -> pace + sprint -> vitality -> bandages -> UI
+-                    (+ stamina fields, head icon) -> box select (+ box create)
++                    (+ stamina fields, head icon) -> box select (+ box create) -> icon height
+ src/fx/test_main.c  FX_TEST main
+ ```
+ 
+@@ -134,11 +137,18 @@ The first double-clicks on a fauna inventory are logged with the
+ operatable/active flags, so a click the engine drops before it becomes an operation shows up in `gem_fauna.log`.
+ 
+ **Automatic use (0.10.0).** The vitality extender's timer (every 0.3 s per unit; host side - it returns at once on a
+-client) is wrapped at its single call site. After the engine's tick, a fauna that is not in direct control and is below
++client) is wrapped at its single call site. After the engine's tick, a fauna that is below
+ `fauna_auto_bandage_below` % of max health walks its inventory the way `eInventoryRemoveCommand` does (GetBox, item view,
+ Find with an empty filter, GetDef) and uses the first item with the `bandage` class tag exactly like a double-click
+ (same heal, same multiplayer commands; a reserved stack or one in a holder is skipped for the next). After a bandage it
+ waits `fauna_auto_bandage_cooldown` seconds; with no usable one it looks again after 3 s.
++Who may is `fauna_auto_bandage_who` (0.13.1): `all` (default) = any fauna, in direct control too, the 0.12.5 rule;
++`no_direct_control` = any fauna except one whose chassis has the manual flag set (the engine's IsManual, as the contact
++and sprint code read it), the 0.12.4 rule; `legacy` = the 0.10.0-0.12.3 test described next.
++There is no exception since 0.12.5: any fauna, in direct control too. Up to 0.12.3 a unit whose brain flags (+0x398)
++bits 0-1 were 1 was skipped as "in direct control"; that value is the controller kind: the multiplayer player's bless
++(`mp_player`, exe+0xD1F390 on 1.069) writes 1 for every unit of a human player and 0 for a bot's, so in multiplayer
++and conquest only bot fauna bandaged themselves.
+ 
+ **Healing events (0.10.0).** A soldier's healing actions call the interaction events `start_healing` / `stop_healing`
+ on him (scripts show the healing marker with them). A fauna's bandage heals at once, so GEM Fauna calls `start_healing`
+@@ -244,6 +254,36 @@ itself picks icon_tank / icon_cannon / icon_airborne / icon_helicopter from the
+ rows and the selection rules stay fauna-only. Replaces the 0.6.0 `squad_view_<file>` prop, which targeted the role badges (`interface/scene/squad_view/`),
+ not this marker; `src/fx/sqview.c` is no longer built and can be deleted.
+ 
++## Over-head icon height (0.13.0) - how it works
++
++The marker is placed by the `GameControl::eButtonActor` update (vtable slot 42; 1.069: game exe+0x4BCB20, editor
++exe+0x359E10; the same update calls the marker-name builder above with the same actor). It takes the position of the
++button's actor (`[button+0x1C8]`; the actor's own +0x74, or its carrier's), adds 80.0 to the height and projects that
++point to the screen, marker centred with its bottom edge on the point:
++`movss xmm0,[rax+8] ; addss xmm0,[rip+80.0] ; movss [rsp+d],xmm0` (game exe+0x4BCC60, editor exe+0x359F29). One
++number for every unit, so the marker of a tall walker sits inside the model (a Knight: between the legs).
++
++GEM Fauna turns the 8 bytes of that addss into `call stub ; nop3`. The stub keeps the flags, every volatile register
++and xmm0-5, calls `fx_icon_height(button)` and does `addss xmm0,<height>`: for a non-human unit whose def has
++`{props "iconheight_<N>"}` the height is N (whole units, 0..10000, first such prop wins), for every other unit
++`icon_height_default` (80 = the engine's own value, so the result is bit for bit what it was). The prop is read from
++the def on every call, one pass over its props like the icon rule; nothing is kept per def. The prop must not start
++with `icon_` (the icon rule would read it as a marker name: `icon_height_250` is wrong and gets a log line); a def can
++carry both, `{props "icon_sm_knight" "iconheight_250"}`. The height does not follow animation, and a unit riding a
++carrier keeps its own prop on the carrier's position.
++
++Finder (nothing is patched unless every step passes; a miss = one `OFF (...)` log line): exactly one
++`addss xmm,[rip+x]` in .text whose operand is the float 80.0 in .rdata, on xmm0; `movss xmm0,[rax+8]` right before
++and `movss [rsp+d],xmm0` right after it; the nearest `mov rax,[reg+d32] ; mov r64,[rax+d32]` before it gives the
++button register and the actor offset, and the same register and offset must come back after it as
++`mov rcx,[reg+d32] ; mov rax,[rcx] ; call [rax+x]`; the register must be a saved one. The server exe has no such
++code and logs `OFF (no height add ...)`.
++
++This was GEM IconHeight 0.1.0, a dll of its own (worked in game, Nov 30 2026). With this build `gem_iconheight.dll`
++leaves the payload. If both are loaded, the first one takes the site and the second finds the addss gone, logs one
++line and changes nothing (`OFF (the height add is already patched ...)` here, `NOT installed: no addss with the
++80.0 constant` there). Display only: no simulation change, a machine without it only draws the marker at 80.
++
+ ## Direct-control contact (0.9.0) - how it works
+ 
+ Under AI a foot-chassis fauna follows its path and walks into whatever stands on it; the physics contact between the two
+@@ -297,7 +337,9 @@ Nothing runs per frame unless a fauna is selected or in direct control. Then: th
+ once per selection, bar redrawn and caption written only on change), the direct-control rows (text only on change,
+ icons only on a unit change), and the chassis speed wrappers (one cached per-def lookup for non-fauna calls). `is_fauna`
+ caches its answer per def (64-entry direct-mapped table). Orders, election, selection and bandages run on player
+-actions only; the over-head icon rule runs when the engine builds a marker name (one pass over the def's props). All debug logs are capped and off by default.
++actions only; the over-head icon rule runs when the engine builds a marker name (one pass over the def's props). The
++icon height rule runs once per drawn marker and frame: one pass over the def's props, a size test per prop and a
++compare only for names of the right length; soldiers return before the pass. All debug logs are capped and off by default.
+ 
+ ## Dodging bigger units (0.12.0)
+ 
+@@ -318,6 +360,26 @@ out. The fauna's FSM must have the vehicle "crush" transition (the vehicle FSM h
+ `dodge: fauna ... runs the vehicle crush check` the first time it is evaluated for a fauna.
+ 
+ ## History
++- 0.13.1 - Nov 30 2026, local build by Alex: everything since the released 0.12.3 in one dll = 0.12.5 (who
++  bandages by itself) + 0.13.0 (over-head icon height), and each of the two can be switched back to what 0.12.3
++  does: `icon_height=0`, and the new `fauna_auto_bandage_who` = `all` (default, the 0.12.5 rule) /
++  `no_direct_control` (the 0.12.4 rule) / `legacy` (the 0.12.3 test). The start-up log ends with a
++  `---- new since 0.12.3 ----` block: one `[ON ]` / `[off]` line per new behaviour with its ini key.
++  `tests/autobandage_gate_test.c` checks the three rules on fake units. Nothing else changes.
++- 0.13.0 - Nov 30 2026, local build by Alex on 0.12.3 (never released; in 0.13.1): the over-head marker's height from a def prop
++  `iconheight_<N>` (`src/fx/iconheight.c`, ini `icon_height`, `icon_height_prop`, `icon_height_default`), any
++  non-human unit; first use the Knights, whose marker sat between the legs. It is GEM IconHeight 0.1.0 folded in
++  (that dll worked in game the same day; it leaves the payload). Nothing else changes: with `icon_height=0` the dll
++  patches exactly what 0.12.3 patches. Tests: `fx_test` has an "icon height finders" line (required on the game and
++  editor exes), `tests/headicon_gate_test.c` two more cases (an `iconheight_` prop is never a marker name),
++  `tests/iconheight_test.c` (the rule and the stub on fake objects through a harness that plays the engine code
++  around the site; finder + patch + "second patch refused" on the mapped exes) and `tests/run_e2e.bat` (the built
++  dll in a host exe that carries a copy of the site, alone and with gem_iconheight.dll in both load orders).
++- 0.12.5 - local build by Alex (Nov 27 2026; never released; in 0.13.1): every fauna uses bandages by itself, a human player's and one in
++  direct control too. The auto bandage skipped a unit whose brain flags bits 0-1 were 1, meant as "in direct
++  control"; the engine sets that value on every unit of a human player (0 for a bot's), so in multiplayer and
++  conquest only bot fauna bandaged themselves. The test is removed (0.12.4, never run, replaced it with the chassis'
++  manual flag). Nothing else changes. Simulation: in multiplayer the host / server decides, so they need this build.
+ - 0.12.3 - Nov 23 2026: the 0.12.2 rule made ready for release. The `icon_` prop is read from the def on every marker
+   build, as up to 0.12.1, instead of from 0.12.2's per-def copy (keyed by the def's address and never cleared: a
+   reloaded def or a reused address kept the old icon, and two threads could not share it safely). The `LOCAL BUILD`
+diff --git a/_dlls/_indomitus_DLL_gem_fauna/gem_fauna.ini b/_dlls/_indomitus_DLL_gem_fauna/gem_fauna.ini
+index 4df29de..b06af6b 100644
+--- a/_dlls/_indomitus_DLL_gem_fauna/gem_fauna.ini
++++ b/_dlls/_indomitus_DLL_gem_fauna/gem_fauna.ini
+@@ -53,6 +53,15 @@ dc_vehicle_icon_2=/interface/scene/vehicle_view/speed
+ ; {props "icon_carnifex"} -> interface/scene/squad/icon_carnifex_00/_01/_02.tga (normal/selected/highlighted)
+ ; {props "icon_sm_cannon"} -> interface/scene/squad/icon_sm_cannon_00/_01/_02 (e.g. a gun whose props say tank)
+ fauna_head_icon=1
++; height of that marker (display only: nothing in the battle changes, other players do not need it). The engine draws
++; it 80 units above the unit's origin for every unit, so on a tall walker it sits inside the model. A non-human unit
++; whose def has {props "iconheight_<N>"} gets N (whole units, 0..10000) instead; every other unit, soldiers included,
++; gets icon_height_default (80 = exactly the engine's value). The prop may not start with icon_ (those are marker
++; names, see above); a def can carry both: {props "icon_sm_knight" "iconheight_250"}. Was gem_iconheight.dll 0.1.0.
++; icon_height=0: the engine code is left untouched
++icon_height=1
++icon_height_prop=iconheight_
++icon_height_default=80
+ ; direct control (simulation): a foot-chassis fauna walks into soldiers (ram / run over) instead of stopping at their
+ ; edge like a soldier; with fauna_dc_crush_objects also into objects (fences, crates...: crush). Vehicles, other fauna,
+ ; buildings and terrain still block it. Every MP peer needs the same setting.
+@@ -114,9 +123,15 @@ vitality_any_chassis=1
+ ; (1..100; nothing is used at full health). The item must carry the engine's "bandage" class tag, like the soldier bandage.
+ fauna_bandage=1
+ fauna_bandage_heal_percent=15
+-; AI-controlled fauna (not in direct control) use a bandage by themselves when their health is below this percentage of
+-; max (1..99), at most once every cooldown seconds (1..600); same heal and multiplayer path as the double-click
++; every fauna (a bot's, a human player's, in direct control too) uses a bandage by itself when its health is below
++; this percentage of max (1..99), at most once every cooldown seconds (1..600); same heal and multiplayer path as the
++; double-click
+ fauna_auto_bandage=1
++; who bandages by itself (0.13.1; simulation: the host / server decides, so they need the same value):
++;   all                every fauna: a bot's, a human player's, one in direct control too (0.12.5; Alex: no restriction)
++;   no_direct_control  every fauna except the one a player drives in direct control (0.12.4)
++;   legacy             as 0.12.3 and older: in multiplayer and conquest only a bot's fauna, never a human player's
++fauna_auto_bandage_who=all
+ fauna_auto_bandage_below=50
+ fauna_auto_bandage_cooldown=10
+ ; interaction events called on a fauna healed by a bandage, like a soldier being healed: start, then stop this many
+diff --git a/_dlls/_indomitus_DLL_gem_fauna/src/fx/bandage.c b/_dlls/_indomitus_DLL_gem_fauna/src/fx/bandage.c
+index db4cf8c..b48ba84 100644
+--- a/_dlls/_indomitus_DLL_gem_fauna/src/fx/bandage.c
++++ b/_dlls/_indomitus_DLL_gem_fauna/src/fx/bandage.c
+@@ -537,7 +537,7 @@ static void healing_tick(uint8_t *e)
+ /* ---- automatic use (0.10.0) ----
+  * The vitality extender's timer (host side: it returns at once on a client; the same function GEM Fauna patches for
+  * vitality on any chassis, owner entity at vit+OWNER) is wrapped at its single call site. After the engine's tick, an
+- * AI-controlled fauna (not in direct control) whose health is below fauna_auto_bandage_below percent of max looks for a
++ * fauna that may (fauna_auto_bandage_who) and whose health is below fauna_auto_bandage_below percent of max looks for a
+  * bandage in its inventory and uses one exactly like a double-click does (fauna_use_bandage: same heal, same multiplayer
+  * commands), at most once per fauna_auto_bandage_cooldown seconds.
+  * The inventory walk is the one of eInventoryRemoveCommand's execute: box = GetBox(entity) ; view(box) ;
+@@ -552,6 +552,16 @@ static GetBoxFn g_invGetBox; static ViewCtorFn g_viewCtor; static ViewFindFn g_v
+ static uint8_t *g_vitTimer, *g_vitTimerSites[3]; static int g_vitTimerSiteN; static VitTimerFn g_vitTimerOrig;
+ static uint32_t g_vitOwnerOff;
+ static int g_okAutoBandage, g_wantAutoBandage = 1, g_autoBelowPct = 50, g_autoCooldownS = 10;
++/* who bandages by itself (ini fauna_auto_bandage_who, 0.13.1):
++     AB_ALL        every fauna, whoever controls it, in direct control too (0.12.5; the default)
++     AB_NO_DIRECT  every fauna except one in direct control = the chassis' manual flag, the engine's IsManual, which
++                   contact.c / sprint.c read too (0.12.4)
++     AB_LEGACY     as 0.10.0-0.12.3: a unit whose brain flags bits 0-1 are 1 is skipped. That was meant as "in direct
++                   control", but those bits are the controller kind - the multiplayer player's bless writes 1 for
++                   every unit of a human player and 0 for a bot's - so a human player's fauna never bandaged itself
++                   in multiplayer and conquest. */
++enum { AB_LEGACY = 0, AB_NO_DIRECT = 1, AB_ALL = 2 };
++static int g_autoWho = AB_ALL;
+ 
+ static int find_bandage_auto(void)
+ {
+@@ -595,16 +605,36 @@ static uint64_t *auto_slot(const uint8_t *e, uint64_t now)
+     g_autoNext[pick].e = e; g_autoNext[pick].next = 0;
+     return &g_autoNext[pick].next;
+ }
++/* direct control = the chassis' manual flag (the engine's IsManual; contact.c / sprint.c read the same field); 0 when
++   neither finder that reads it has run (0.12.4) */
++static int fauna_direct_control(const uint8_t *e)
++{
++    if (g_pairChassisOff && g_chManualOff) return chassis_manual(e);
++    if (g_entChassisOff && g_footManualOff) {
++        const uint8_t *ch = *(const uint8_t *const *)(e + g_entChassisOff);
++        return ch && *(const int32_t *)(ch + g_footManualOff) != 0;
++    }
++    return 0;
++}
++/* 1 = this fauna does not bandage by itself under the chosen rule (g_autoWho, see its comment above) */
++static int auto_bandage_skip(const uint8_t *e)
++{
++    if (g_autoWho == AB_LEGACY) {                                       /* the 0.10.0-0.12.3 test, unchanged */
++        if (g_brainOff && g_brainFlagsOff) {
++            const uint8_t *b = *(const uint8_t *const *)(e + g_brainOff);
++            if (b && (*(const uint32_t *)(b + g_brainFlagsOff) & 3) == 1) return 1;
++        }
++        return 0;
++    }
++    return g_autoWho == AB_NO_DIRECT && fauna_direct_control(e);       /* AB_ALL: nobody is skipped */
++}
+ static void auto_bandage(uint8_t *e)
+ {
+     void *vit = entity_vitality(e);
+     if (!vit) return;
+     float cur = g_getHealth(vit), max = g_getMaxHealth(vit);
+     if (!(max > 0.f) || !(cur > 0.f) || cur * 100.f >= max * (float)g_autoBelowPct) return;
+-    if (g_brainOff && g_brainFlagsOff) {                                /* direct control: the player decides */
+-        uint8_t *b = *(uint8_t **)(e + g_brainOff);
+-        if (b && (*(uint32_t *)(b + g_brainFlagsOff) & 3) == 1) return;
+-    }
++    if (auto_bandage_skip(e)) return;
+     uint64_t now = GetTickCount64(), *next = auto_slot(e, now);
+     if (!next || now < *next) return;
+     *next = now + 3000;                                                 /* no usable bandage: look again in 3 s */
+diff --git b/_dlls/_indomitus_DLL_gem_fauna/src/fx/iconheight.c b/_dlls/_indomitus_DLL_gem_fauna/src/fx/iconheight.c
+new file mode 100644
+index 0000000..29b25ec
+--- /dev/null
++++ b/_dlls/_indomitus_DLL_gem_fauna/src/fx/iconheight.c
+@@ -0,0 +1,155 @@
++/* GEM Fauna - height of the over-head marker from a def prop
++ * Part of the unity build: #included by gem_fauna.c, not compiled on its own (after headicon.c).
++ *
++ * The marker over a unit (the shield whose NAME headicon.c picks) is placed by the GameControl::eButtonActor update:
++ * it takes the position of the button's actor (its own, or its carrier's), adds 80.0 to the height
++ *     movss xmm0,[rax+8] ; addss xmm0,[rip+80.0] ; movss [rsp+d],xmm0      (1.069: game exe+0x4BCC60, editor exe+0x359F29)
++ * and projects that point to the screen (marker centred, bottom edge on the point). One number for every unit, so on
++ * a tall walker the marker sits inside the model. For a non-human unit whose def has the prop
++ *     {props "iconheight_<N>"}       N = whole units above the unit's origin, 0..10000 (first such prop wins)
++ * N replaces the 80; every other unit gets icon_height_default (80 = the engine's value, bit for bit).
++ * The prop does not start with "icon_" on purpose: headicon.c takes the first prop starting with "icon_" as the
++ * marker's NAME. A def can carry both: {props "icon_sm_knight" "iconheight_250"}.
++ *
++ * Hook: the 8 bytes of that addss - the only `addss xmm,[rip+x]` in .text whose operand is the float 80.0 in .rdata -
++ * become `call stub ; nop3`. The stub keeps the flags, every volatile register and xmm0-5, calls
++ * fx_icon_height(button) and does `addss xmm0,<height>`. The button register is read from the
++ * `mov rax,[reg+ACTOR] ; mov r64,[rax+x]` before the site and checked against the
++ * `mov rcx,[reg+ACTOR] ; mov rax,[rcx] ; call [rax+x]` after it (rsi in both exes, actor +0x1C8).
++ * The prop is read from the def on every call (one pass over the def's props, as headicon.c does; nothing is kept per
++ * def). The actor is only read inside this engine call, which reads it itself on the lines around the site.
++ * 0.13.0 = GEM IconHeight 0.1.0 (a dll of its own, Nov 30 2026) folded in; the two cannot both hold the site: the one
++ * loaded second finds the addss gone and stays off (one log line).
++ * Display only (game and editor; the server has no such code): no simulation change, only the local machine needs it.
++ */
++
++static int g_wantIconHeight = 1, g_okIconHeight;
++static char g_ihPrefix[32] = "iconheight_";
++static size_t g_ihPrefixLen = 11;
++static float g_ihDefault = 80.0f;
++#define IH_MAX 10000
++#define IH_NAME_PREFIX "icon_"                      /* headicon.c's prefix: a height prop may not start with it */
++
++static uint8_t *g_ihSite, *g_ihTaken;               /* the addss; or, when someone patched it first, that call */
++static uint8_t  g_ihOrig[8];
++static int      g_ihSites, g_ihBtnReg = -1;
++static uint32_t g_ihActorOff;
++
++/* NULL = found (g_ihSite, g_ihBtnReg, g_ihActorOff set), else why not. Logs nothing on failure: the caller writes the
++   one line. */
++static const char *find_icon_height(void)
++{
++    g_ihSite = g_ihTaken = NULL; g_ihSites = 0; g_ihBtnReg = -1;
++    if (g_text.n < 0x400) return "no code section";
++    for (uint8_t *p = g_text.p; p + 8 <= g_text.p + g_text.n; p++) {
++        if (p[0] != 0xF3 || p[1] != 0x0F || p[2] != 0x58 || (p[3] & 0xC7) != 0x05) continue;   /* addss xmm,[rip+x] */
++        uint8_t *t = p + 8 + *(int32_t *)(p + 4);
++        if (!in_rdata(t) || !in_rdata(t + 3) || *(uint32_t *)t != 0x42A00000u) continue;        /* x -> 80.0f */
++        if (!g_ihSite) g_ihSite = p;
++        g_ihSites++;
++    }
++    if (g_ihSites > 1) return "more than one height add with the 80.0 constant";
++    if (!g_ihSites) {
++        /* patched already? movss xmm0,[rax+8] ; call rel32 ; nop3 ; movss [rsp+d],xmm0 */
++        static const uint8_t before[5] = { 0xF3, 0x0F, 0x10, 0x40, 0x08 }, after[8] = { 0x0F, 0x1F, 0x00, 0xF3, 0x0F, 0x11, 0x44, 0x24 };
++        for (uint8_t *p = g_text.p; p + 18 <= g_text.p + g_text.n; p++)
++            if (p[0] == 0xF3 && p[5] == 0xE8 && !memcmp(p, before, 5) && !memcmp(p + 10, after, 8)) { g_ihTaken = p + 5; break; }
++        return g_ihTaken ? "the height add is already patched" : "no height add with the 80.0 constant: engine code not recognised / no GUI in this exe";
++    }
++    uint8_t *s = g_ihSite;
++    if (s[3] != 0x05) return "the 80.0 add is not on xmm0";
++    if (s - g_text.p < 0x100 || g_text.p + g_text.n - s < 0x100) return "site at the edge of the code section";
++    if (memcmp(s - 5, "\xF3\x0F\x10\x40\x08", 5)) return "movss xmm0,[rax+8] before the site not found";
++    if (memcmp(s + 8, "\xF3\x0F\x11\x44\x24", 5)) return "movss [rsp+d],xmm0 after the site not found";
++    /* the button register: nearest `mov rax,[reg+d32] ; mov r64,[rax+d32]` before the site */
++    for (uint8_t *q = s - 14; q > s - 0xC0; q--) {
++        if ((q[0] != 0x48 && q[0] != 0x49) || q[1] != 0x8B || (q[2] & 0xF8) != 0x80 || (q[2] & 7) == 4) continue;
++        if ((q[7] & 0xFB) != 0x48 || q[8] != 0x8B || (q[9] & 0xC7) != 0x80) continue;
++        g_ihBtnReg = (q[2] & 7) | (q[0] == 0x49 ? 8 : 0);
++        g_ihActorOff = *(uint32_t *)(q + 3);
++        break;
++    }
++    if (g_ihBtnReg < 0) return "button actor load before the site not found";
++    if (g_ihBtnReg != 3 && g_ihBtnReg != 6 && g_ihBtnReg != 7 && g_ihBtnReg < 13) return "button register is not a saved one";
++    if (g_ihActorOff < 0x80 || g_ihActorOff > 0x1000) return "unexpected actor offset in the button";
++    {   /* the same register and offset after the site: mov rcx,[reg+d32] ; mov rax,[rcx] ; call [rax+x] */
++        uint8_t pat[12] = { (uint8_t)(g_ihBtnReg >= 8 ? 0x49 : 0x48), 0x8B, (uint8_t)(0x88 | (g_ihBtnReg & 7)), 0, 0, 0, 0, 0x48, 0x8B, 0x01, 0xFF, 0x90 };
++        memcpy(pat + 3, &g_ihActorOff, 4);
++        if (!find_bytes(s + 8, 0xC0, pat, sizeof pat)) return "button actor use after the site not found";
++    }
++    memcpy(g_ihOrig, s, 8);
++    static const char *const reg[16] = { "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15" };
++    logf_("icon height: height add exe+0x%llX (80.0 at exe+0x%llX), button %s, actor +0x%X",
++          EXE_OFF(s), EXE_OFF(s + 8 + *(int32_t *)(s + 4)), reg[g_ihBtnReg], g_ihActorOff);
++    return NULL;
++}
++
++#ifndef FX_TEST
++/* n chars of a against the lower-case b, ASCII case ignored (props are stored lower-case anyway) */
++static int ih_ieq(const char *a, const char *b, size_t n)
++{
++    for (size_t i = 0; i < n; i++) {
++        char x = a[i];
++        if (x >= 'A' && x <= 'Z') x = (char)(x + 32);
++        if (x != b[i]) return 0;
++    }
++    return 1;
++}
++
++/* called from the stub with the button object: what the engine adds to the height of that button's marker */
++static float fx_icon_height(const uint8_t *button)
++{
++    const uint8_t *e = button ? *(const uint8_t *const *)(button + g_ihActorOff) : NULL;
++    if (!e || (e[ENT_FLAGS] & 4)) return g_ihDefault;                 /* humans: the engine's height */
++    const uint8_t *b, *en;
++    if (!def_props(e, &b, &en)) return g_ihDefault;
++    for (; b + TAG_SIZE <= en; b += TAG_SIZE) {                       /* read on every call, nothing kept per def */
++        const MsString *nm = (const MsString *)(b + TAG_NAME);
++        if (nm->size < 4 || nm->size > 48 || nm->cap < nm->size) continue;
++        const char *c = ms_cstr(nm);
++        if (!c) continue;
++        if (nm->size > g_ihPrefixLen && nm->size <= g_ihPrefixLen + 5 && ih_ieq(c, g_ihPrefix, g_ihPrefixLen)) {
++            long v = 0; size_t i = g_ihPrefixLen;
++            for (; i < nm->size && c[i] >= '0' && c[i] <= '9'; i++) v = v * 10 + (c[i] - '0');
++            if (i == nm->size && v <= IH_MAX) {
++                static int logged; if (logged < 6) { logged++; logf_("icon height: unit %p prop \"%.*s\" -> marker %ld units above the origin", e, (int)nm->size, c, v); }
++                return (float)v;
++            }
++            static int bad; if (bad < 4) { bad++; logf_("icon height: prop \"%.*s\" not read (want %s<0..%d>)", (int)nm->size, c, g_ihPrefix, IH_MAX); }
++        } else if (nm->size > 12 && nm->size <= 17 && ih_ieq(c, "icon_height_", 12)) {
++            static int clash; if (clash < 4) { clash++; logf_("icon height: prop \"%.*s\" is not a height: it starts with icon_, which the over-head icon rule reads as an icon name - write %s<N>", (int)nm->size, c, g_ihPrefix); }
++        }
++    }
++    return g_ihDefault;
++}
++
++/* entered by `call` from the site: xmm0 = the position's height, btn_reg = the button object.
++   pushfq ; push rax rcx rdx r8-r11 rbx ; mov rcx,button ; mov rbx,rsp ; and rsp,-16 ; sub rsp,80h ; save xmm0-5 ;
++   call fn ; movaps xmm1,xmm0 ; xmm0 back ; addss xmm0,xmm1 ; xmm1-5 back ; mov rsp,rbx ; pops ; popfq ; ret */
++static void ih_build_stub(uint8_t *p, int btn_reg, void *fn)
++{
++    memcpy(p, "\x9C\x50\x51\x52\x41\x50\x41\x51\x41\x52\x41\x53\x53", 13); p += 13;
++    *p++ = (uint8_t)(0x48 | (btn_reg >= 8 ? 4 : 0)); *p++ = 0x89; *p++ = (uint8_t)(0xC0 | ((btn_reg & 7) << 3) | 1);   /* before rbx is reused */
++    memcpy(p, "\x48\x89\xE3\x48\x83\xE4\xF0\x48\x81\xEC\x80\x00\x00\x00", 14); p += 14;
++    for (int i = 0; i < 6; i++) { memcpy(p, "\xF3\x0F\x7F", 3); p[3] = (uint8_t)(0x44 | i << 3); p[4] = 0x24; p[5] = (uint8_t)(0x20 + 16 * i); p += 6; }
++    *p++ = 0x48; *p++ = 0xB8; memcpy(p, &fn, 8); p += 8;
++    memcpy(p, "\xFF\xD0\x0F\x28\xC8\xF3\x0F\x6F\x44\x24\x20\xF3\x0F\x58\xC1", 15); p += 15;
++    for (int i = 1; i < 6; i++) { memcpy(p, "\xF3\x0F\x6F", 3); p[3] = (uint8_t)(0x44 | i << 3); p[4] = 0x24; p[5] = (uint8_t)(0x20 + 16 * i); p += 6; }
++    memcpy(p, "\x48\x89\xDC\x5B\x41\x5B\x41\x5A\x41\x59\x41\x58\x5A\x59\x58\x9D\xC3", 17);
++}
++
++static int install_icon_height(void)
++{
++    if (!g_ihSite || memcmp(g_ihSite, g_ihOrig, 8)) { logf_("icon height: site bytes changed since they were read - not patched"); return 0; }
++    uint8_t *stub = alloc_near(g_ihSite, 0x1000);
++    if (!stub) { logf_("icon height: no memory within 2GB for the stub"); return 0; }
++    int64_t rel = (int64_t)(stub - (g_ihSite + 5));
++    if (rel > 0x7FFFFFFF || rel < -0x80000000LL) { logf_("icon height: stub too far"); VirtualFree(stub, 0, MEM_RELEASE); return 0; }
++    ih_build_stub(stub, g_ihBtnReg, (void *)fx_icon_height);
++    FlushInstructionCache(GetCurrentProcess(), stub, 0x1000);
++    uint8_t patch[8] = { 0xE8, 0, 0, 0, 0, 0x0F, 0x1F, 0x00 };          /* call stub ; nop3 */
++    int32_t r32 = (int32_t)rel; memcpy(patch + 1, &r32, 4);
++    if (!patch_code(g_ihSite, patch, 8, "icon height")) { VirtualFree(stub, 0, MEM_RELEASE); return 0; }
++    return 1;
++}
++#endif /* FX_TEST */
+diff --git a/_dlls/_indomitus_DLL_gem_fauna/src/fx/main.c b/_dlls/_indomitus_DLL_gem_fauna/src/fx/main.c
+index 8a06ce8..4ff8f5c 100644
+--- a/_dlls/_indomitus_DLL_gem_fauna/src/fx/main.c
++++ b/_dlls/_indomitus_DLL_gem_fauna/src/fx/main.c
+@@ -43,6 +43,16 @@ static void init(HMODULE self)
+     g_uiDebug   = ini_int("ui_debug", 0);
+     g_wantSprint = ini_int("fauna_double_click_sprint", 1);
+     g_wantHeadIcon = ini_int("fauna_head_icon", 1);
++    g_wantIconHeight = ini_int("icon_height", 1);
++    {
++        char v[256]; v[0] = 0; ini_str("icon_height_prop", g_ihPrefix, v, sizeof v); v[sizeof v - 1] = 0;
++        for (char *c = v; *c; c++) if (*c >= 'A' && *c <= 'Z') *c += 32;
++        if (v[0] && strlen(v) < sizeof g_ihPrefix && strncmp(v, IH_NAME_PREFIX, sizeof IH_NAME_PREFIX - 1)) strcpy(g_ihPrefix, v);
++        else logf_("icon height: icon_height_prop \"%s\" refused (1-31 characters, not starting with " IH_NAME_PREFIX "): using \"%s\"", v, g_ihPrefix);
++        g_ihPrefixLen = strlen(g_ihPrefix);
++        int d = ini_int("icon_height_default", 80);
++        g_ihDefault = (float)(d < 0 ? 0 : d > IH_MAX ? IH_MAX : d);
++    }
+     g_wantFaunaSprint = ini_int("fauna_sprint", 1);
+     g_sprintDebug = ini_int("fauna_sprint_debug", 0);
+     g_wantDcView = ini_int("fauna_dc_hud", 1);
+@@ -72,6 +82,12 @@ static void init(HMODULE self)
+     g_bandagePct = ini_int("fauna_bandage_heal_percent", 15);
+     if (g_bandagePct < 1) g_bandagePct = 1; if (g_bandagePct > 100) g_bandagePct = 100;
+     g_wantAutoBandage = ini_int("fauna_auto_bandage", 1);
++    {
++        char v[256]; v[0] = 0; ini_str("fauna_auto_bandage_who", "all", v, sizeof v); v[sizeof v - 1] = 0;
++        for (char *c = v; *c; c++) if (*c >= 'A' && *c <= 'Z') *c += 32;
++        g_autoWho = !strcmp(v, "legacy") ? AB_LEGACY : !strcmp(v, "no_direct_control") ? AB_NO_DIRECT : AB_ALL;
++        if (g_autoWho == AB_ALL && strcmp(v, "all")) logf_("auto bandage: fauna_auto_bandage_who \"%s\" not known (all / no_direct_control / legacy): using all", v);
++    }
+     g_autoBelowPct = ini_int("fauna_auto_bandage_below", 50);
+     if (g_autoBelowPct < 1) g_autoBelowPct = 1; if (g_autoBelowPct > 99) g_autoBelowPct = 99;
+     g_autoCooldownS = ini_int("fauna_auto_bandage_cooldown", 10);
+@@ -169,10 +185,18 @@ static void init(HMODULE self)
+         if (g_okBandage) {
+             int ev = g_healEventSecs > 0 && find_healing_event();
+             int timer = (g_wantAutoBandage || ev) && find_bandage_auto() && install_bandage_auto();
++            if (timer && g_wantAutoBandage && g_autoWho == AB_NO_DIRECT && !(g_pairChassisOff && g_chManualOff) && !(g_vtFoot && g_footManualOff))
++                find_fauna_sprint();                                   /* the direct-control flag, when sprint and the ally filter are off */
+             if (!timer) { g_ixCall = NULL; ev = 0; }                   /* a start without its stop would never end */
+             g_okAutoBandage = timer && g_wantAutoBandage;
+             if (!g_wantAutoBandage) logf_("fauna auto bandage             off (ini)");
+-            else if (g_okAutoBandage) logf_("fauna auto bandage             ON (AI-controlled fauna below %d%% health use one, every %d s at most)", g_autoBelowPct, g_autoCooldownS);
++            else if (g_okAutoBandage && g_autoWho == AB_ALL)
++                logf_("fauna auto bandage             ON (every fauna below %d%% health uses one, every %d s at most; fauna_auto_bandage_who=all)", g_autoBelowPct, g_autoCooldownS);
++            else if (g_okAutoBandage && g_autoWho == AB_NO_DIRECT)
++                logf_("fauna auto bandage             ON (fauna not in direct control below %d%% health use one, every %d s at most; fauna_auto_bandage_who=no_direct_control%s)", g_autoBelowPct, g_autoCooldownS,
++                      (g_pairChassisOff && g_chManualOff) || (g_entChassisOff && g_footManualOff) ? "" : "; direct-control flag not found: direct-controlled fauna too");
++            else if (g_okAutoBandage)
++                logf_("fauna auto bandage             ON (AI-controlled fauna below %d%% health use one, every %d s at most; fauna_auto_bandage_who=legacy: as 0.12.3, a human player's fauna never does in multiplayer and conquest)", g_autoBelowPct, g_autoCooldownS);
+             else logf_("fauna auto bandage             OFF (engine code not recognised)");
+             if (g_healEventSecs <= 0) logf_("fauna healing events           off (ini)");
+             else if (ev) logf_("fauna healing events           ON (interaction \"%s\" on a bandage heal, \"%s\" %d s later)", g_healEventStart, g_healEventStop, g_healEventSecs);
+@@ -200,6 +224,27 @@ static void init(HMODULE self)
+             logf_("fauna squads select their leader %s", g_okSqSel ? "ON (box select, like human squads)" : "OFF (engine code not recognised)");
+         } else if (g_okUi) logf_("fauna squads select their leader off (ini)");
+     }
++
++    /* local, display only: the over-head marker of a non-human unit sits iconheight_<N> units above its origin instead
++       of the engine's 80 (game and editor; the server has no such code). Needs only the def props found above. */
++    if (!g_wantIconHeight) logf_("over-head icon height            off (ini)");
++    else {
++        const char *why = find_icon_height();
++        g_okIconHeight = !why && install_icon_height();
++        if (g_okIconHeight) logf_("over-head icon height            ON (def prop \"%s<N>\" = N units above the origin; every other unit %g)", g_ihPrefix, (double)g_ihDefault);
++        else if (g_ihTaken) logf_("over-head icon height            OFF (the height add is already patched, call at exe+0x%llX%s - nothing changed)", EXE_OFF(g_ihTaken),
++                                  GetModuleHandleW(L"gem_iconheight.dll") ? ": gem_iconheight.dll is loaded and does the same, take it out of the payload" : "");
++        else logf_("over-head icon height            OFF (%s)", why ? why : "not patched, see the line above");
++    }
++
++    /* what this build does differently from the released 0.12.3, in one place; each has its ini switch */
++    logf_("---- new since 0.12.3 (ini switch in brackets; all off = 0.12.3) ----");
++    if (!g_okAutoBandage) logf_("[off] auto bandage for a human player's fauna: the auto bandage itself is %s [fauna_auto_bandage_who]", g_wantAutoBandage ? "OFF, see above" : "off (ini)");
++    else if (g_autoWho == AB_ALL) logf_("[ON ] auto bandage for every fauna: a bot's, a human player's, one in direct control too (0.12.5) [fauna_auto_bandage_who=all]");
++    else if (g_autoWho == AB_NO_DIRECT) logf_("[ON ] auto bandage for a human player's fauna too, but not for one in direct control (0.12.4) [fauna_auto_bandage_who=no_direct_control]");
++    else logf_("[off] auto bandage for a human player's fauna: as 0.12.3, only fauna of a bot in multiplayer and conquest [fauna_auto_bandage_who=legacy]");
++    if (g_okIconHeight) logf_("[ON ] over-head icon height from the def prop \"%s<N>\" (0.13.0) [icon_height=1]", g_ihPrefix);
++    else logf_("[off] over-head icon height (0.13.0): %s [icon_height=%d]", g_wantIconHeight ? "not installed in this exe, see above" : "off (ini)", g_wantIconHeight);
+ }
+ 
+ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved)
+diff --git a/_dlls/_indomitus_DLL_gem_fauna/src/fx/test_main.c b/_dlls/_indomitus_DLL_gem_fauna/src/fx/test_main.c
+index 2ca1846..e073776 100644
+--- a/_dlls/_indomitus_DLL_gem_fauna/src/fx/test_main.c
++++ b/_dlls/_indomitus_DLL_gem_fauna/src/fx/test_main.c
+@@ -46,6 +46,11 @@ int main(int argc, char **argv)
+     int ui = find_ui();
+     printf("ui finders: %s\n", ui ? "found" : "not found (expected for the dedicated server)");
+     if (ui) printf("head icon finders: %s\n", find_head_icon() ? "found" : "NOT found");
++    {
++        const char *why = find_icon_height();                   /* game + editor: required; the server has no such code */
++        printf("icon height finders: %s%s\n", why ? "NOT found: " : "found", why ? why : "");
++        if (ui && why) ok = 0;
++    }
+     if (ui) printf("direct-control HUD finders: %s\n", find_dcview() ? "found" : "NOT found");
+     if (ui) {
+         printf("CreateItem prologue (relocated into the stub): "); for (int i = 0; i < CI_PROLOGUE_LEN; i++) printf("%02X ", g_createItemFn[i]); printf("\n");
+diff --git a/_dlls/_indomitus_DLL_gem_fauna/src/gem_fauna.c b/_dlls/_indomitus_DLL_gem_fauna/src/gem_fauna.c
+index 5426bc2..70c45ea 100644
+--- a/_dlls/_indomitus_DLL_gem_fauna/src/gem_fauna.c
++++ b/_dlls/_indomitus_DLL_gem_fauna/src/gem_fauna.c
+@@ -29,6 +29,7 @@
+  *   fx/ui.c          vehicle panel health row + squad strip, ui_debug selection trace
+  *   fx/dcview.c      direct-control HUD rows (health / stamina) for fauna
+  *   fx/headicon.c    over-head marker icon from a def prop "icon_<name>"
++ *   fx/iconheight.c  height of that marker from a def prop "iconheight_<N>" (any non-human unit)
+  *   fx/crashlog.c    crash / process-exit logging
+  *   fx/main.c        init sequence, DllMain
+  *   fx/test_main.c   FX_TEST only: offline finder check against exe files (tests/run_offline_check.sh)
+@@ -49,7 +50,7 @@
+ #include <string.h>
+ #include <stdarg.h>
+ 
+-#define FX_VERSION "0.12.3"
++#define FX_VERSION "0.13.1"
+ #define FX_NAME    "GEM Fauna"
+ #define FX_INI     L"\\gem_fauna.ini"
+ #define FX_LOG     L"\\gem_fauna.log"
+@@ -67,6 +68,7 @@
+ #include "fx/ui.c"
+ #include "fx/dcview.c"
+ #include "fx/headicon.c"
++#include "fx/iconheight.c"
+ #include "fx/crashlog.c"
+ #include "fx/main.c"
+ #include "fx/test_main.c"
+diff --git b/_dlls/_indomitus_DLL_gem_fauna/tests/autobandage_gate_test.c b/_dlls/_indomitus_DLL_gem_fauna/tests/autobandage_gate_test.c
+new file mode 100644
+index 0000000..6f338d5
+--- /dev/null
++++ b/_dlls/_indomitus_DLL_gem_fauna/tests/autobandage_gate_test.c
+@@ -0,0 +1,98 @@
++/* GEM Fauna - offline test of "who bandages by itself" (auto_bandage_skip in src/fx/bandage.c, 0.13.1), Windows x64
++ * Builds the real sources up to bandage.c and asks the gate about fake units:
++ *   fauna_auto_bandage_who=legacy             skipped when the brain's controller kind (brain flags bits 0-1) is 1 = a
++ *                                             unit of a human player in multiplayer / conquest (the 0.10.0-0.12.3 test)
++ *   fauna_auto_bandage_who=no_direct_control  skipped when the chassis' manual flag is set (0.12.4)
++ *   fauna_auto_bandage_who=all                nobody is skipped (0.12.5)
++ * The heal itself (inventory walk, UseItem, multiplayer commands) is the engine's and is not run here.
++ * build + run: tests/run_offline_check_win.py (step 5), or
++ *   zig cc -target x86_64-windows-gnu -O2 -I src -o out/autobandage_gate_test.exe tests/autobandage_gate_test.c -lkernel32 -luser32
++ */
++#include <windows.h>
++#include <tlhelp32.h>
++#include <wchar.h>
++#include <stdlib.h>
++#include <stdio.h>
++#include <stdint.h>
++#include <string.h>
++#include <stdarg.h>
++
++#define FX_VERSION "test"
++#define FX_NAME    "GEM Fauna"
++#define FX_INI     L"\\gem_fauna.ini"
++#define FX_LOG     L"\\gem_fauna.log"
++#define FX_SECT    L"fauna"
++#include "fx/core.c"
++#include "fx/engine.c"
++#include "fx/patch.c"
++#include "fx/fauna.c"
++#include "fx/squads.c"
++#include "fx/sprint.c"
++#include "fx/contact.c"
++#include "fx/dodge.c"
++#include "fx/follow.c"
++#include "fx/bandage.c"
++
++static __attribute__((aligned(16))) uint8_t t_ent[0x2000], t_brain[0x800], t_ch[0x800];
++static int g_n, g_fail;
++
++static void check(const char *what, int who, uint32_t flags, int manual, int want)
++{
++    static const char *const wn[3] = { "legacy", "no_direct_control", "all" };
++    g_autoWho = who;
++    if (g_brainFlagsOff) *(uint32_t *)(t_brain + g_brainFlagsOff) = flags;
++    if (g_chManualOff)   *(int32_t *)(t_ch + g_chManualOff) = manual;
++    if (g_footManualOff) *(int32_t *)(t_ch + g_footManualOff) = manual;
++    int got = auto_bandage_skip(t_ent), ok = got == want;
++    g_n++; if (!ok) g_fail++;
++    printf("  %-4s who=%-17s %-44s brain flags 0x%04X manual %d -> %s%s\n", ok ? "OK" : "FAIL", wn[who], what, flags, manual,
++           got ? "skipped" : "bandages", ok ? "" : want ? "   WANTED skipped" : "   WANTED bandages");
++}
++
++static void layout(int brain, int pair, int foot)
++{
++    g_brainOff = brain ? 0xDC8 : 0; g_brainFlagsOff = brain ? 0x398 : 0;
++    g_pairChassisOff = pair ? 0xDE0 : 0; g_chManualOff = pair ? 0x18 : 0;
++    g_entChassisOff = foot ? 0xDE0 : 0; g_footManualOff = foot ? 0x18 : 0;
++    memset(t_ent, 0, sizeof t_ent); memset(t_brain, 0, sizeof t_brain); memset(t_ch, 0, sizeof t_ch);
++    *(uint8_t **)(t_ent + 0xDC8) = t_brain;
++    *(uint8_t **)(t_ent + 0xDE0) = t_ch;
++}
++
++int main(void)
++{
++    g_console = 1; g_logfile = 0;
++    setvbuf(stdout, NULL, _IONBF, 0);
++    printf("auto bandage gate test (fauna_auto_bandage_who)\n");
++    layout(1, 1, 1);
++    static const struct { const char *what; uint32_t flags; } kinds[] = {
++        { "bot's unit (controller kind 0)", 0x0000 }, { "human player's unit (kind 1)", 0x0001 },
++        { "kind 1, other flag bits set", 0x3001 }, { "kind 2", 0x0002 }, { "kind 3", 0x1003 },
++    };
++    for (int who = AB_LEGACY; who <= AB_ALL; who++)
++        for (size_t k = 0; k < sizeof kinds / sizeof *kinds; k++)
++            for (int manual = 0; manual <= 1; manual++) {
++                int kind1 = (kinds[k].flags & 3) == 1;
++                int want = who == AB_LEGACY ? kind1 : who == AB_NO_DIRECT ? manual : 0;
++                check(kinds[k].what, who, kinds[k].flags, manual, want);
++            }
++    /* offsets the finders did not give: the rule that needs them lets everyone bandage, as the released code does */
++    layout(0, 1, 1);
++    check("brain layout unknown, human player's unit", AB_LEGACY, 0x0001, 0, 0);
++    layout(1, 0, 1);
++    check("only the foot chassis finder ran, direct control", AB_NO_DIRECT, 0x0001, 1, 1);
++    check("only the foot chassis finder ran, not driven", AB_NO_DIRECT, 0x0001, 0, 0);
++    layout(1, 1, 0);
++    check("only the ally filter finder ran, direct control", AB_NO_DIRECT, 0x0000, 1, 1);
++    layout(1, 0, 0);
++    check("no manual flag known, direct control", AB_NO_DIRECT, 0x0001, 1, 0);
++    check("no manual flag known", AB_ALL, 0x0001, 1, 0);
++    layout(1, 1, 1);
++    *(uint8_t **)(t_ent + 0xDC8) = NULL;
++    check("unit without a brain", AB_LEGACY, 0x0001, 0, 0);
++    *(uint8_t **)(t_ent + 0xDE0) = NULL;
++    check("unit without a chassis", AB_NO_DIRECT, 0x0000, 1, 0);
++    check("unit without a chassis or brain", AB_ALL, 0x0000, 1, 0);
++    printf("%d checks, %d failed: %s\n", g_n, g_fail, g_fail ? "FAILED" : "ALL OK");
++    return g_fail != 0;
++}
+diff --git b/_dlls/_indomitus_DLL_gem_fauna/tests/e2e_host.c b/_dlls/_indomitus_DLL_gem_fauna/tests/e2e_host.c
+new file mode 100644
+index 0000000..16656f1
+--- /dev/null
++++ b/_dlls/_indomitus_DLL_gem_fauna/tests/e2e_host.c
+@@ -0,0 +1,190 @@
++/* GEM Fauna - end-to-end check of the BUILT dist\gem_fauna.dll's icon height in a live process (not the game).
++ *
++ * This exe is named call_to_arms_ihhost.exe so the dll's DllMain accepts it. It carries small copies of the engine code
++ * gem_fauna needs to get as far as the icon height step:
++ *   - the static Tag "bandage" initialiser (lea rdx,"bandage" ; lea rcx,tag ; call Tag::Tag) and a Tag ctor that
++ *     does nothing                                               -> find_tag_ctor
++ *   - the {if prop} condition: a {name, ctor} row in .data, a ctor that loads a 3-slot vtable, an eval that reads
++ *     def +0x548 and props +0x330 / +0x338                       -> find_prop_cond
++ *   - the height add of the squad icon update with the same instruction bytes as game 1.069, and the 80.0 constant
++ * Every other gem_fauna finder fails here and only turns its feature off (that is what the log shows).
++ * The exe calls its copy of the site on fake button / actor / def objects before and after loading the dlls named on
++ * the command line, in that order, from its own folder:
++ *     call_to_arms_ihhost.exe gem_fauna.dll
++ *     call_to_arms_ihhost.exe gem_fauna.dll gem_iconheight.dll        (coexistence: gem_fauna first)
++ *     call_to_arms_ihhost.exe gem_iconheight.dll gem_fauna.dll        (coexistence: the standalone dll first)
++ * and prints the results and the dll logs. Build + run: tests\run_e2e.bat
++ */
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++
++typedef struct { union { char buf[16]; char *ptr; } u; size_t size, cap; } MsString;
++
++float fake_update(uint8_t *button, float *pos);     /* returns pos[2] + what the engine adds */
++void  fake_virtual(void);
++
++__asm__(
++    ".intel_syntax noprefix\n"
++    ".section .rdata,\"dr\"\n"
++    "    .byte 0\n"
++    "s_bandage:      .asciz \"bandage\"\n"
++    "s_prop:         .asciz \"prop\"\n"
++    "s_icon_vehicle: .asciz \"icon_vehicle\"\n"       /* for the standalone gem_iconheight.dll's offset finder */
++    "s_icon_tank:    .asciz \"icon_tank\"\n"
++    "    .balign 8\n"
++    "fake_cond_vtable: .quad fake_virtual, fake_prop_eval, fake_virtual\n"
++    "c_eighty:       .long 0x42A00000\n"
++    ".data\n"
++    "    .balign 16\n"
++    "fake_tag_bandage: .fill 0x80, 1, 0\n"
++    "    .balign 16\n"
++    "fake_cond_row:  .quad s_prop, fake_prop_ctor\n"
++    ".text\n"
++    "    .fill 0x200, 1, 0xCC\n"
++    ".globl fake_update\n"
++    "fake_update:\n"
++    "    push rsi\n"
++    "    sub rsp, 0x90\n"
++    "    mov rsi, rcx\n"
++    "    mov rax, qword ptr [rsi + 0x1C8]\n"            /* the button's actor */
++    "    mov r10, qword ptr [rax + 0xDC8]\n"
++    "    mov rax, rdx\n"
++    "    movss xmm0, dword ptr [rax + 8]\n"
++    "    addss xmm0, dword ptr [rip + c_eighty]\n"      /* the site */
++    "    movss dword ptr [rsp + 0x78], xmm0\n"
++    "    mov rcx, qword ptr [rsi + 0x1C8]\n"
++    "    mov rax, qword ptr [rcx]\n"
++    "    call qword ptr [rax + 0x90]\n"
++    "    movss xmm0, dword ptr [rsp + 0x78]\n"
++    "    add rsp, 0x90\n"
++    "    pop rsi\n"
++    "    ret\n"
++    ".globl fake_virtual\n"
++    "fake_virtual:\n"
++    "    xor eax, eax\n"
++    "    ret\n"
++    "fake_tag_ctor:\n"                                  /* Tag::Tag(tag, cstr): leaves the tag as it is */
++    "    ret\n"
++    "fake_tag_init:\n"                                  /* never run: the static Tag 'bandage' initialiser */
++    "    lea rdx, [rip + s_bandage]\n"
++    "    lea rcx, [rip + fake_tag_bandage]\n"
++    "    call fake_tag_ctor\n"
++    "    ret\n"
++    "fake_prop_ctor:\n"                                 /* never run: {if prop} condition ctor */
++    "    lea rax, [rip + fake_cond_vtable]\n"
++    "    ret\n"
++    "fake_prop_eval:\n"                                 /* never run: {if prop} eval */
++    "    mov rax, qword ptr [rdx]\n"
++    "    mov rbx, qword ptr [rax + 0x548]\n"
++    "    mov rdi, qword ptr [rbx + 0x338]\n"
++    "    mov rbx, qword ptr [rbx + 0x330]\n"
++    "    ret\n"
++    "fake_name_builder:\n"                              /* never run: what the standalone dll reads its offsets from */
++    "    mov rax, qword ptr [rdi + 0x548]\n"
++    "    mov r14, qword ptr [rax + 0x338]\n"
++    "    mov rbx, qword ptr [rax + 0x330]\n"
++    "    lea rdx, [rip + s_icon_tank]\n"
++    "    nop\n"
++    "    test byte ptr [rdi + 0x30], 8\n"
++    "    je 1f\n"
++    "    mov r8d, 12\n"
++    "    lea rdx, [rip + s_icon_vehicle]\n"
++    "1:  ret\n"
++    "    .fill 0x200, 1, 0xCC\n"
++    ".att_syntax\n"
++);
++
++static __attribute__((aligned(16))) uint8_t t_btn[0x400], t_ent[0x1000], t_def[0x1000];
++static void *t_vtable[32];
++
++static void set_tag(uint8_t *t, const char *name)
++{
++    MsString *s = (MsString *)(t + 0x40);
++    memset(t, 0, 0x60);
++    s->size = strlen(name);
++    if (s->size < 16) { memcpy(s->u.buf, name, s->size + 1); s->cap = 15; }
++    else { s->u.ptr = (char *)name; s->cap = 63; }
++}
++
++static int g_bad;
++static void run(const char *what, uint8_t kind, const char *prop, float z, float want_add)
++{
++    static uint8_t alt[2][4][0x60]; static int flip;
++    uint8_t (*pv)[0x60] = alt[flip ^= 1];              /* a new props vector address per case */
++    set_tag(pv[0], "tank"); set_tag(pv[1], prop); set_tag(pv[2], "icon_sm_knight"); set_tag(pv[3], "superheavy");
++    *(uint8_t **)(t_def + 0x330) = pv[0]; *(uint8_t **)(t_def + 0x338) = pv[0] + 4 * 0x60;
++    t_ent[0x30] = kind;
++    float pos[3] = { 100.0f, 200.0f, z }, want = z + want_add;
++    float got = fake_update(t_btn, pos), again = fake_update(t_btn, pos);
++    int ok = !memcmp(&got, &want, 4) && !memcmp(&again, &want, 4);
++    printf("  %-4s %-34s z %g -> %g (want %g)\n", ok ? "OK" : "FAIL", what, (double)z, (double)got, (double)want);
++    if (!ok) g_bad = 1;
++}
++
++static void show_log(const char *dir, const char *name, const char *pat1, int *seen1, const char *pat2, int *seen2)
++{
++    char path[MAX_PATH], line[1400];
++    snprintf(path, sizeof path, "%s\\%s", dir, name);
++    FILE *f = fopen(path, "r");
++    printf("log %s:\n", name);
++    if (!f) { printf("  (no log file)\n"); return; }
++    while (fgets(line, sizeof line, f)) {
++        printf("  | %s", line);
++        if (strstr(line, pat1)) ++*seen1;
++        if (strstr(line, pat2)) ++*seen2;
++    }
++    fclose(f);
++}
++
++int main(int argc, char **argv)
++{
++    char dir[MAX_PATH], path[MAX_PATH];
++    setvbuf(stdout, NULL, _IONBF, 0);
++    GetModuleFileNameA(NULL, dir, MAX_PATH);
++    *strrchr(dir, '\\') = 0;
++    t_vtable[0x90 / 8] = (void *)fake_virtual;
++    *(void ***)t_ent = t_vtable;
++    *(uint8_t **)(t_btn + 0x1C8) = t_ent;
++    *(uint8_t **)(t_ent + 0x548) = t_def;
++    const uint8_t *site = (const uint8_t *)fake_update;
++    for (int i = 0; i < 0x40 && !(site[0] == 0xF3 && site[1] == 0x0F && site[2] == 0x58); i++) site++;
++    uint8_t orig[8]; memcpy(orig, site, 8);
++
++    printf("before any dll is loaded (the copy of the engine code as it is):\n");
++    run("iconheight_260, no dll", 0x0B, "iconheight_260", 12.5f, 80.0f);
++
++    int fauna = 0, alone = 0;
++    for (int i = 1; i < argc; i++) {
++        char log[MAX_PATH]; snprintf(log, sizeof log, "%s\\%.*s.log", dir, (int)(strlen(argv[i]) - 4), argv[i]);
++        DeleteFileA(log);
++    }
++    for (int i = 1; i < argc; i++) {
++        snprintf(path, sizeof path, "%s\\%s", dir, argv[i]);
++        uint8_t was[8]; memcpy(was, site, 8);
++        HMODULE m = LoadLibraryA(path);
++        if (!m) { printf("LoadLibrary %s failed: %lu\nSOME FAILED\n", path, GetLastError()); return 1; }
++        int changed = memcmp(was, site, 8) != 0;
++        printf("loaded %s at %p: site bytes %s (%02X %02X %02X %02X %02X %02X %02X %02X)\n", argv[i], (void *)m, changed ? "CHANGED by this dll" : "unchanged",
++               site[0], site[1], site[2], site[3], site[4], site[5], site[6], site[7]);
++        if (changed && i > 1 && memcmp(was, orig, 8)) { printf("  FAIL: a second dll wrote over a patched site\n"); g_bad = 1; }
++        if (!_stricmp(argv[i], "gem_fauna.dll")) fauna = 1; else alone = 1;
++    }
++    printf("after the load%s:\n", argc > 2 ? "s" : "");
++    run("iconheight_260",                   0x0B, "iconheight_260",  12.5f, 260.0f);
++    run("iconheight_215",                   0x0B, "iconheight_215",  -40.0f, 215.0f);
++    run("no prop",                          0x0B, "crewless",        12.5f,  80.0f);
++    run("icon_height_260 (not a height)",   0x0B, "icon_height_260", 12.5f,  80.0f);
++    run("human with the prop",              0x07, "iconheight_260",  12.5f,  80.0f);
++
++    int on = 0, off = 0, st = 0, stoff = 0;
++    if (fauna) show_log(dir, "gem_fauna.log", "over-head icon height            ON", &on, "over-head icon height            OFF (the height add is already patched", &off);
++    if (alone) show_log(dir, "gem_iconheight.log", "] installed (", &st, "NOT installed", &stoff);
++    printf("summary: gem_fauna icon height %s, gem_iconheight.dll %s\n", !fauna ? "not loaded" : on ? "ON" : off ? "OFF (site already patched)" : "?",
++           !alone ? "not loaded" : st ? "installed" : stoff ? "NOT installed" : "?");
++    if (on + st != 1 || (fauna && alone && off + stoff != 1)) { printf("FAIL: exactly one of the dlls must hold the site, the other must refuse\n"); g_bad = 1; }
++    printf(g_bad ? "SOME FAILED\n" : "ALL OK\n");
++    return g_bad;
++}
+diff --git a/_dlls/_indomitus_DLL_gem_fauna/tests/headicon_gate_test.c b/_dlls/_indomitus_DLL_gem_fauna/tests/headicon_gate_test.c
+index 35cbd7d..1967e16 100644
+--- a/_dlls/_indomitus_DLL_gem_fauna/tests/headicon_gate_test.c
++++ b/_dlls/_indomitus_DLL_gem_fauna/tests/headicon_gate_test.c
+@@ -115,22 +115,25 @@ int main(void)
+     const char *pHumanIcon[] = { "icon_should_not_matter" };
+     const char *pIconOnly[]  = { "icon_" };                      /* prefix alone: not a name */
+     const char *pCannonIcon[] = { "cannon", "icon_my_gun" };
++    const char *pKnight[]     = { "tank", "iconheight_250", "icon_sm_knight" };   /* 0.13.0: a height prop is never a name */
++    const char *pHeightOnly[] = { "tank", "iconheight_250" };
+     FakeDef *dFI = make_def(pFaunaIcon, 3), *dFN = make_def(pFaunaNone, 2), *dTI = make_def(pTankIcon, 4),
+             *dTN = make_def(pTankNone, 3), *dHI = make_def(pHumanIcon, 1), *dIO = make_def(pIconOnly, 1),
+-            *dCI = make_def(pCannonIcon, 2), *dNone = make_def(NULL, 0);
++            *dCI = make_def(pCannonIcon, 2), *dNone = make_def(NULL, 0), *dKn = make_def(pKnight, 3), *dHO = make_def(pHeightOnly, 2);
+     /* flags: 2 alive / in scene, 4 human, 8 vehicle class */
+     FakeEnt *fauna = make_ent(dFI, 2 | 8), *faunaNo = make_ent(dFN, 2 | 8), *tank = make_ent(dTI, 2 | 8),
+             *tank2 = make_ent(dTI, 2 | 8), *tankNo = make_ent(dTN, 2 | 8), *human = make_ent(dHI, 2 | 4),
+             *iconOnly = make_ent(dIO, 2 | 8), *cannon = make_ent(dCI, 2 | 8), *noProps = make_ent(dNone, 2 | 8),
+-            *deadTank = make_ent(dTI, 8), *noDef = make_ent(NULL, 2 | 8);
++            *deadTank = make_ent(dTI, 8), *noDef = make_ent(NULL, 2 | 8), *knight = make_ent(dKn, 2 | 8), *heightOnly = make_ent(dHO, 2 | 8);
+ #ifdef EXPECT_0121
+     const char *veh = "0.12.1 (fauna only)";
+     const char *tankWant = "/interface/scene/squad/icon_tank(sm)", *cannonWant = "/interface/scene/squad/icon_cannon(sm)";
+-    const char *editWant1 = tankWant, *editWant2 = tankWant;
++    const char *editWant1 = tankWant, *editWant2 = tankWant, *knightWant = tankWant;
+ #else
+     const char *veh = "0.12.2 and later (any non-human)";
+     const char *tankWant = "/interface/scene/squad/icon_sm_cannon", *cannonWant = "/interface/scene/squad/icon_my_gun";
+     const char *editWant1 = "/interface/scene/squad/icon_first_name", *editWant2 = "/interface/scene/squad/icon_second";
++    const char *knightWant = "/interface/scene/squad/icon_sm_knight";
+ #endif
+     printf("headicon gate test, expectations of %s, source " FX_HEADICON_SRC "\n", veh);
+     check("fauna + icon_carnifex", fauna, 0, "icon_vehicle", "/interface/scene/squad/icon_carnifex");
+@@ -139,6 +142,8 @@ int main(void)
+     check("tank + icon_sm_cannon (second unit, same def)", tank2, 0, "icon_tank", tankWant);
+     check("tank + icon_sm_cannon again", tank, 0, "icon_tank", tankWant);
+     check("cannon + icon_my_gun", cannon, 0, "icon_cannon", cannonWant);
++    check("tank + iconheight_250 + icon_sm_knight (height prop first)", knight, 0, "icon_tank", knightWant);
++    check("tank + iconheight_250 only: not an icon name", heightOnly, 0, "icon_tank", "/interface/scene/squad/icon_tank(sm)");
+     check("tank, no icon_ prop", tankNo, 0, "icon_tank", "/interface/scene/squad/icon_tank(sm)");
+     check("tank, no icon_ prop again", tankNo, 0, "icon_tank", "/interface/scene/squad/icon_tank(sm)");
+     check("vehicle with no props at all", noProps, 0, "icon_vehicle", "/interface/scene/squad/icon_vehicle(sm)");
+diff --git b/_dlls/_indomitus_DLL_gem_fauna/tests/iconheight_test.c b/_dlls/_indomitus_DLL_gem_fauna/tests/iconheight_test.c
+new file mode 100644
+index 0000000..05608f8
+--- /dev/null
++++ b/_dlls/_indomitus_DLL_gem_fauna/tests/iconheight_test.c
+@@ -0,0 +1,196 @@
++/* GEM Fauna - offline test of the over-head icon height (src/fx/iconheight.c), Windows x64 only
++ * Builds the real core.c / engine.c / patch.c / fauna.c / iconheight.c.
++ *   iconheight_test.exe               the rule (fx_icon_height) and the stub (ih_build_stub) on fake buttons / actors /
++ *                                     defs, through a harness page that plays the engine code around the site: button
++ *                                     in rsi / rdi / rbx / r14, stack aligned and off by 8; the result, every volatile
++ *                                     register, CF / ZF and xmm1-5 are checked
++ *   iconheight_test.exe <exe>         maps the exe (no relocation needed: every reference is rip-relative), runs
++ *                                     find_icon_height, compares with the values read by hand on 1.069, patches with
++ *                                     install_icon_height, checks the bytes, then runs the finder again: it must
++ *                                     answer "already patched" (what a second dll would see)
++ *   iconheight_test.exe <exe> none    the exe must have nothing to hook (the dedicated server)
++ * build + run: tests/run_offline_check_win.py (step 4), or
++ *   zig cc -target x86_64-windows-gnu -O2 -I src -Wl,--image-base=0x10000000 -o out/iconheight_test.exe tests/iconheight_test.c
++ */
++#include <windows.h>
++#include <tlhelp32.h>
++#include <wchar.h>
++#include <stdlib.h>
++#include <stdio.h>
++#include <stdint.h>
++#include <string.h>
++#include <stdarg.h>
++
++#define FX_VERSION "test"
++#define FX_NAME    "GEM Fauna"
++#define FX_INI     L"\\gem_fauna.ini"
++#define FX_LOG     L"\\gem_fauna.log"
++#define FX_SECT    L"fauna"
++#include "fx/core.c"
++#include "fx/engine.c"
++#include "fx/patch.c"
++#include "fx/fauna.c"
++#include "fx/iconheight.c"
++static void fauna_limit_changed(uint8_t *ch) { (void)ch; }           /* sprint.c is not part of this test */
++
++static __attribute__((aligned(16))) uint8_t t_btn[0x400], t_ent[0x1000], t_def[0x1000], t_props[2][4][TAG_SIZE], t_io[0x100];
++static void set_tag(uint8_t *t, const char *name)
++{
++    MsString *s = (MsString *)(t + TAG_NAME);
++    memset(t, 0, TAG_SIZE);
++    s->size = strlen(name);
++    if (s->size < 16) { memcpy(s->u.buf, name, s->size + 1); s->cap = 15; }
++    else { s->u.ptr = (char *)name; s->cap = 63; }
++}
++static void set_props(int which, const char *const p[4])
++{
++    for (int k = 0; k < 4; k++) set_tag(t_props[which][k], p[k]);
++    *(uint8_t **)(t_def + g_propBegOff) = t_props[which][0]; *(uint8_t **)(t_def + g_propEndOff) = t_props[which][0] + TAG_SIZE * 4;
++}
++
++typedef float (*Harness)(uint8_t *btn, float *z, uint8_t *io);
++static uint8_t *emit(uint8_t *p, const void *b, size_t n) { memcpy(p, b, n); return p + n; }
++
++/* plays the engine code around the site: button in btn_reg, xmm0 = *z, CF = ZF = 1, known values in every volatile
++   register and xmm1-5, then the patched site (call stub ; nop3); afterwards stores registers / flags into io, returns xmm0 */
++static void build_harness(uint8_t *h, uint8_t *stub, int btn_reg, int stack)
++{
++    static const uint64_t sent[6] = { 0x1111111111111111ULL, 0x2222222222222222ULL, 0x3333333333333333ULL,
++                                      0x9999999999999999ULL, 0xAAAAAAAAAAAAAAAAULL, 0xBBBBBBBBBBBBBBBBULL };
++    static const uint8_t movabs[6][2] = { { 0x48, 0xB8 }, { 0x48, 0xB9 }, { 0x48, 0xBA }, { 0x49, 0xB9 }, { 0x49, 0xBA }, { 0x49, 0xBB } };
++    uint8_t *p = h;
++    p = emit(p, "\x53\x56\x57\x41\x56\x48\x83\xEC", 8); *p++ = (uint8_t)stack;       /* push rbx rsi rdi r14 ; sub rsp,stack */
++    *p++ = (uint8_t)(0x48 | (btn_reg >= 8 ? 1 : 0)); *p++ = 0x89; *p++ = (uint8_t)(0xC8 | (btn_reg & 7)); /* mov btn,rcx */
++    p = emit(p, "\xF3\x0F\x10\x02", 4);                                                /* movss xmm0,[rdx] */
++    for (int i = 1; i < 6; i++) { p = emit(p, "\xF3\x41\x0F\x6F", 4); *p++ = (uint8_t)(0x40 | i << 3); *p++ = (uint8_t)(0x20 + 16 * i); } /* movdqu xmm_i,[r8+20h+16i] */
++    p = emit(p, "\x31\xC0\xF9", 3);                                                    /* xor eax,eax ; stc */
++    for (int i = 0; i < 6; i++) { p = emit(p, movabs[i], 2); memcpy(p, &sent[i], 8); p += 8; }
++    int64_t d = (int64_t)(stub - (p + 5)); int32_t d32 = (int32_t)d;
++    *p++ = 0xE8; memcpy(p, &d32, 4); p += 4; p = emit(p, "\x0F\x1F\x00", 3);          /* the patched site */
++    p = emit(p, "\x49\x89\x00\x49\x89\x48\x08\x49\x89\x50\x10\x4D\x89\x48\x18\x4D\x89\x50\x20\x4D\x89\x58\x28", 23); /* regs -> io */
++    p = emit(p, "\x0F\x92\xC0\x41\x88\x80\x80\x00\x00\x00\x0F\x94\xC1\x41\x88\x88\x81\x00\x00\x00", 20);           /* setc / sete -> io+80h/81h */
++    for (int i = 1; i < 6; i++) { p = emit(p, "\xF3\x41\x0F\x7F", 4); *p++ = (uint8_t)(0x40 | i << 3); *p++ = (uint8_t)(0x20 + 16 * i); } /* movdqu [r8+20h+16i],xmm_i */
++    p = emit(p, "\x48\x83\xC4", 3); *p++ = (uint8_t)stack;
++    p = emit(p, "\x41\x5E\x5F\x5E\x5B\xC3", 6);
++}
++
++static int test_exe(const char *path, int expect_none)
++{
++    int bad = 0;
++    HMODULE m = LoadLibraryExA(path, NULL, DONT_RESOLVE_DLL_REFERENCES);
++    if (!m) { printf("%s: load failed %lu\n", path, GetLastError()); return 1; }
++    g_base = (uint8_t *)m;
++    IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(g_base + ((IMAGE_DOS_HEADER *)g_base)->e_lfanew);
++    IMAGE_SECTION_HEADER *sh = IMAGE_FIRST_SECTION(nt);
++    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
++        Sec s = { g_base + sh[i].VirtualAddress, sh[i].Misc.VirtualSize };
++        if (!strncmp((char *)sh[i].Name, ".text", 8)) g_text = s;
++        else if (!strncmp((char *)sh[i].Name, ".rdata", 8)) g_rdata = s;
++        else if (!strncmp((char *)sh[i].Name, ".data", 8)) g_data = s;
++        else if (!strncmp((char *)sh[i].Name, ".pdata", 8)) g_pdata = s;
++    }
++    printf("%s (timestamp %08X):\n", path, (unsigned)nt->FileHeader.TimeDateStamp);
++    const char *why = find_icon_height();
++    if (expect_none) {
++        int ok = why && !g_ihSites && !g_ihTaken;
++        printf("  finder: %s -> %s\n", why ? why : "FOUND", ok ? "OK (nothing to hook, the feature stays off)" : "FAIL: expected no site");
++        printf(ok ? "ALL OK\n" : "SOME FAILED\n");
++        return !ok;
++    }
++    if (why) { printf("  FAIL %s\n", why); return 1; }
++    printf("  sites %d, bytes %02X %02X %02X %02X %02X %02X %02X %02X, button reg %d, actor +0x%X\n", g_ihSites, g_ihOrig[0], g_ihOrig[1],
++           g_ihOrig[2], g_ihOrig[3], g_ihOrig[4], g_ihOrig[5], g_ihOrig[6], g_ihOrig[7], g_ihBtnReg, g_ihActorOff);
++    if (g_ihSites != 1 || g_ihBtnReg != 6 || g_ihActorOff != 0x1C8) { printf("  FAIL values differ from the ones read by hand on 1.069 (rsi, +0x1C8)\n"); bad = 1; }
++    uint8_t *site = g_ihSite;
++    int inst = install_icon_height();
++    uint8_t *stub = site + 5 + *(int32_t *)(site + 1);
++    int ok = inst && site[0] == 0xE8 && !memcmp(site + 5, "\x0F\x1F\x00", 3) && !memcmp(site - 5, "\xF3\x0F\x10\x40\x08", 5) &&
++             !memcmp(site + 8, "\xF3\x0F\x11\x44\x24", 5) && stub[0] == 0x9C && stub[13 + 1] == 0x89;
++    printf("  patch on the mapped image: %s (call exe+0x%llX -> stub %p)\n", ok ? "OK" : "FAIL", EXE_OFF(site), (void *)stub);
++    if (!ok) bad = 1;
++    why = find_icon_height();                                   /* what a second dll (or a second install) sees */
++    ok = why && g_ihTaken == site && !g_ihSite;
++    printf("  finder on the patched image: %s -> %s\n", why ? why : "FOUND AGAIN", ok ? "OK (refuses, names the call)" : "FAIL");
++    if (!ok) bad = 1;
++    ok = !install_icon_height();
++    printf("  install without a site refused: %s\n", ok ? "OK" : "FAIL");
++    if (!ok) bad = 1;
++    printf(bad ? "SOME FAILED\n" : "ALL OK\n");
++    return bad;
++}
++
++int main(int argc, char **argv)
++{
++    int bad = 0;
++    g_console = 1; g_logfile = 0;                               /* logf_ -> stdout */
++    setvbuf(stdout, NULL, _IONBF, 0);
++    if (argc > 1) return test_exe(argv[1], argc > 2 && !strcmp(argv[2], "none"));
++
++    g_entDefOff = 0x548; g_propBegOff = 0x330; g_propEndOff = 0x338; g_ihActorOff = 0x1C8;
++    *(uint8_t **)(t_ent + g_entDefOff) = t_def;
++    uint8_t *page = VirtualAlloc(NULL, 0x2000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
++    static const int regs[] = { 6, 7, 3, 14 };                 /* rsi (both exes), rdi, rbx, r14 */
++    static const char *const rn[16] = { "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15" };
++    int checks = 0;
++    for (size_t ri = 0; ri < sizeof regs / sizeof *regs; ri++) for (int stack = 0x28; stack >= 0x20; stack -= 8) {
++        int reg = regs[ri];
++        memset(page, 0xCC, 0x2000);
++        ih_build_stub(page, reg, (void *)fx_icon_height);
++        build_harness(page + 0x1000, page, reg, stack);
++        Harness run = (Harness)(page + 0x1000);
++        struct { const char *what; uint8_t kind; int actor; const char *p[4]; float def; float z; float want; } st[] = {
++            { "no prop: engine value",        0x0B, 1, { "tank", "crewless", "icon_sm_knight", "superheavy" },        80.0f, 12.34f,  80.0f },
++            { "iconheight_260",               0x0B, 1, { "tank", "iconheight_260", "x", "y" },                        80.0f, 12.34f, 260.0f },
++            { "icon_sm_knight + iconheight_250", 0x0B, 1, { "tank", "icon_sm_knight", "iconheight_250", "x" },        80.0f, 12.34f, 250.0f },
++            { "iconheight_250 + icon_sm_knight", 0x0B, 1, { "iconheight_250", "icon_sm_knight", "tank", "x" },        80.0f, 12.34f, 250.0f },
++            { "iconheight_0",                 0x0B, 1, { "iconheight_0", "tank", "x", "y" },                          80.0f, -3.5f,    0.0f },
++            { "iconheight_10000",             0x0B, 1, { "iconheight_10000", "tank", "x", "y" },                      80.0f,  1.0f, 10000.0f },
++            { "first of two wins",            0x0B, 1, { "iconheight_120", "iconheight_300", "x", "y" },              80.0f,  0.0f,  120.0f },
++            { "not a number: ignored",        0x0B, 1, { "iconheight_tall", "tank", "x", "y" },                       80.0f,  7.0f,   80.0f },
++            { "not a number, then a number",  0x0B, 1, { "iconheight_tall", "iconheight_90", "x", "y" },              80.0f,  7.0f,   90.0f },
++            { "over the limit: ignored",      0x0B, 1, { "iconheight_10001", "tank", "x", "y" },                      80.0f,  7.0f,   80.0f },
++            { "icon_height_260: not read",    0x0B, 1, { "icon_height_260", "tank", "x", "y" },                       80.0f,  7.0f,   80.0f },
++            { "upper case prop",              0x0B, 1, { "IconHeight_95", "tank", "x", "y" },                         80.0f,  7.0f,   95.0f },
++            { "not alive / in scene (flag 2 off)", 0x09, 1, { "iconheight_260", "tank", "x", "y" },                   80.0f,  7.0f,  260.0f },
++            { "human: untouched",             0x07, 1, { "iconheight_260", "tank", "x", "y" },                        80.0f,  7.0f,   80.0f },
++            { "button without actor",         0x0B, 0, { "iconheight_260", "tank", "x", "y" },                        80.0f,  7.0f,   80.0f },
++            { "default 100, no prop",         0x0B, 1, { "tank", "x", "y", "z" },                                    100.0f,  7.0f,  100.0f },
++            { "default 100, human",           0x07, 1, { "tank", "x", "y", "z" },                                    100.0f,  7.0f,  100.0f },
++            { "default 100, prop",            0x0B, 1, { "tank", "x", "iconheight_260", "z" },                       100.0f,  7.0f,  260.0f },
++        };
++        for (size_t i = 0; i < sizeof st / sizeof *st; i++) {
++            set_props((int)(i & 1), st[i].p);
++            t_ent[ENT_FLAGS] = st[i].kind;
++            *(uint8_t **)(t_btn + g_ihActorOff) = st[i].actor ? t_ent : NULL;
++            g_ihDefault = st[i].def;
++            float z = st[i].z, want = z + st[i].want;
++            for (int k = 0; k < 0x50; k++) t_io[0x30 + k] = (uint8_t)(0x40 + k);
++            uint8_t xin[0x50]; memcpy(xin, t_io + 0x30, 0x50);
++            memset(t_io, 0, 0x30); t_io[0x80] = t_io[0x81] = 0;
++            float got = run(t_btn, &z, t_io), again = run(t_btn, &z, t_io);
++            uint64_t *r = (uint64_t *)t_io;
++            int regs_ok = r[0] == 0x1111111111111111ULL && r[1] == 0x2222222222222222ULL && r[2] == 0x3333333333333333ULL &&
++                          r[3] == 0x9999999999999999ULL && r[4] == 0xAAAAAAAAAAAAAAAAULL && r[5] == 0xBBBBBBBBBBBBBBBBULL;
++            int flags_ok = t_io[0x80] == 1 && t_io[0x81] == 1, xmm_ok = !memcmp(xin, t_io + 0x30, 0x50);
++            int ok = !memcmp(&got, &want, 4) && !memcmp(&again, &want, 4) && regs_ok && flags_ok && xmm_ok;
++            printf("  %-4s [%s, rsp %s] %-34s z %g -> %g (want %g) regs %s flags %s xmm1-5 %s\n", ok ? "OK" : "FAIL", rn[reg],
++                   stack == 0x28 ? "aligned" : "off by 8", st[i].what, (double)z, (double)got, (double)want,
++                   regs_ok ? "kept" : "LOST", flags_ok ? "kept" : "LOST", xmm_ok ? "kept" : "LOST");
++            checks++; if (!ok) bad++;
++        }
++        /* nothing is kept per def: a prop changed in place is followed at once */
++        static const char *const p1[4] = { "tank", "iconheight_150", "x", "y" };
++        g_ihDefault = 80.0f; t_ent[ENT_FLAGS] = 0x0B; *(uint8_t **)(t_btn + g_ihActorOff) = t_ent;
++        set_props(0, p1);
++        float z = 1.0f, a = run(t_btn, &z, t_io);
++        set_tag(t_props[0][1], "iconheight_200");
++        float b = run(t_btn, &z, t_io);
++        set_tag(t_props[0][1], "heavy");
++        float c = run(t_btn, &z, t_io);
++        int ok = a == 151.0f && b == 201.0f && c == 81.0f;
++        printf("  %-4s [%s] prop changed in place, then removed: %g, %g, %g (want 151, 201, 81)\n", ok ? "OK" : "FAIL", rn[reg], (double)a, (double)b, (double)c);
++        checks++; if (!ok) bad++;
++    }
++    printf("%d checks, %d failed: %s\n", checks, bad, bad ? "FAILED" : "ALL OK");
++    return bad != 0;
++}
+diff --git b/_dlls/_indomitus_DLL_gem_fauna/tests/run_e2e.bat b/_dlls/_indomitus_DLL_gem_fauna/tests/run_e2e.bat
+new file mode 100644
+index 0000000..6942fcd
+--- /dev/null
++++ b/_dlls/_indomitus_DLL_gem_fauna/tests/run_e2e.bat
+@@ -0,0 +1,34 @@
++@echo off
++rem End-to-end check of the built dist\gem_fauna.dll's icon height in a live process that is not the game (see e2e_host.c).
++rem   tests\run_e2e.bat [folder holding the standalone gem_iconheight.dll + gem_iconheight.ini]
++rem   -> out\e2e\call_to_arms_ihhost.exe + copies of dist\gem_fauna.dll / .ini; output out\e2e\e2e_test.txt
++rem   With the folder given, two more runs load both dlls, in each order (coexistence).
++rem zig: .\zig\zig.exe, else ..\..\zig\zig.exe, else zig on PATH, else python -m ziglang (as build.bat)
++setlocal EnableExtensions
++cd /d "%~dp0.."
++if not exist dist\gem_fauna.dll (echo build the dll first: build.bat & exit /b 1)
++if not exist out\e2e mkdir out\e2e
++set ZIG=
++if exist "zig\zig.exe" set ZIG="%~dp0..\zig\zig.exe"
++if not defined ZIG if exist "..\..\zig\zig.exe" set ZIG="%~dp0..\..\..\zig\zig.exe"
++if not defined ZIG where zig >nul 2>nul && set ZIG=zig
++if not defined ZIG python -m ziglang version >nul 2>nul && set ZIG=python -m ziglang
++if defined ZIG_EXE set ZIG="%ZIG_EXE%"
++if not defined ZIG (echo zig not found & exit /b 1)
++%ZIG% cc -target x86_64-windows-gnu -O2 -Wall -Wextra -o out\e2e\call_to_arms_ihhost.exe tests\e2e_host.c || exit /b 1
++del out\e2e\*.pdb out\e2e\*.log >nul 2>nul
++copy /y dist\gem_fauna.dll out\e2e\ >nul
++copy /y dist\gem_fauna.ini out\e2e\ >nul
++set RC=0
++echo ===== gem_fauna.dll alone> out\e2e\e2e_test.txt
++out\e2e\call_to_arms_ihhost.exe gem_fauna.dll >> out\e2e\e2e_test.txt || set RC=1
++if "%~1"=="" goto :done
++copy /y "%~1\gem_iconheight.dll" out\e2e\ >nul || exit /b 1
++(echo [IconHeight]& echo Enabled=1& echo Prefix=iconheight_& echo DefaultHeight=80& echo Log=0) > out\e2e\gem_iconheight.ini
++echo ===== gem_fauna.dll first, then gem_iconheight.dll>> out\e2e\e2e_test.txt
++out\e2e\call_to_arms_ihhost.exe gem_fauna.dll gem_iconheight.dll >> out\e2e\e2e_test.txt || set RC=1
++echo ===== gem_iconheight.dll first, then gem_fauna.dll>> out\e2e\e2e_test.txt
++out\e2e\call_to_arms_ihhost.exe gem_iconheight.dll gem_fauna.dll >> out\e2e\e2e_test.txt || set RC=1
++:done
++type out\e2e\e2e_test.txt
++exit /b %RC%
+diff --git a/_dlls/_indomitus_DLL_gem_fauna/tests/run_offline_check_win.py b/_dlls/_indomitus_DLL_gem_fauna/tests/run_offline_check_win.py
+index b68ed5a..e994ad2 100644
+--- a/_dlls/_indomitus_DLL_gem_fauna/tests/run_offline_check_win.py
++++ b/_dlls/_indomitus_DLL_gem_fauna/tests/run_offline_check_win.py
+@@ -4,6 +4,10 @@
+      itself is linked at another base) run against every exe given -> every finder, incl. "head icon finders"
+   3. tests\\headicon_gate_test.c against this source (expectations of 0.12.2 and later) and, if given, against an older source
+      folder with -DEXPECT_0121
++  4. tests\\iconheight_test.c (0.13.0): the icon height rule and stub on fake objects, then finder + patch on every exe
++     given (an exe whose name holds _server must answer "nothing to hook")
++  5. tests\\autobandage_gate_test.c (0.13.1): who bandages by itself under fauna_auto_bandage_who = all /
++     no_direct_control / legacy, on fake units (the real bandage.c)
+ usage: python -B tests\\run_offline_check_win.py <zig.exe> <old source dir or -> <exe> [<exe> ...]
+ Output goes to stdout; the caller keeps it (out\\test_output.txt).
+ """
+@@ -70,6 +74,28 @@ def main():
+         rc, t = run([exe])
+         print(t.rstrip())
+         ok &= rc == 0
++    print("=== 4. icon height test")
++    iht = os.path.join(HERE, "out", "iconheight_test.exe")
++    rc, t = run([zig, "cc", "-target", "x86_64-windows-gnu", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter",
++                 "-Wno-unused-function", "-Wno-unused-variable", "-Wno-missing-field-initializers", "-I", "src",
++                 "-Wl,--image-base=0x10000000", "-o", iht, r"tests\iconheight_test.c", "-lkernel32", "-luser32"])
++    print("iconheight_test build: exit", rc, t.strip() or "")
++    ok &= rc == 0
++    for args in [[]] + [[e] + (["none"] if "_server" in os.path.basename(e).lower() else []) for e in exes]:
++        rc, t = run([iht] + args)
++        print("--- iconheight_test %s: exit %d" % (" ".join(args) or "(rule + stub)", rc))
++        print(t.rstrip())
++        ok &= rc == 0
++    print("=== 5. auto bandage gate test")
++    abt = os.path.join(HERE, "out", "autobandage_gate_test.exe")
++    rc, t = run([zig, "cc", "-target", "x86_64-windows-gnu", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter",
++                 "-Wno-unused-function", "-Wno-unused-variable", "-Wno-missing-field-initializers", "-I", "src",
++                 "-o", abt, r"tests\autobandage_gate_test.c", "-lkernel32", "-luser32"])
++    print("autobandage_gate_test build: exit", rc, t.strip() or "")
++    ok &= rc == 0
++    rc, t = run([abt])
++    print(t.rstrip())
++    ok &= rc == 0
+     for f in os.listdir(os.path.join(HERE, "out")):
+         if f.endswith((".pdb", ".lib")) or f == "werror_check.dll":
+             os.remove(os.path.join(HERE, "out", f))

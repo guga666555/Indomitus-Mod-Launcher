@@ -82,6 +82,9 @@ static int  cfg_cachems = 60000, cfg_rule = 1, cfg_player = 1, cfg_facing = 1;
 static int  cfg_prio = 1, cfg_exhaust = 1, cfg_exstop = 1, cfg_holdms = 8000, cfg_holddist = 15, cfg_oldstreak = -1;
 static int  cfg_unrms = 3000, cfg_dcskip = 1;
 static int  cfg_mforce = 1;             /* gem_melee 0.1.12 [PenFilter] MeleeForceAim: a vehicle brain's melee pick keeps its aim when the solver refuses it */
+static char cfg_shield[TLEN] = "ion";   /* gem_melee 0.1.24 [PenFilter] ShieldTag: volume tag of shield panels (Knight ion shield) */
+static char cfg_skipv[MAXT][TLEN] = { "ram", "select" };   /* gem_melee 0.1.24 [PenFilter] SkipVolumes: never armour (clear boxes) */
+static int  n_skipv = 2;
 #define BLK_COS 0.9063078f      /* cos 25 deg: a blocked volume is tried again once the shooter's direction in its frame turns more */
 static char cfg_pierce[TLEN] = "pierce";
 static char cfg_exempt[MAXT][TLEN] = { "melee_light", "melee_heavy", "melee" };
@@ -969,19 +972,59 @@ static int vol_frame(const uint8_t *vol, float ax[3], float ay[3], float az[3], 
  * into them): the engine measures a melee weapon's range to the target's centre, which a wide target keeps out of reach. This is
  * the 2D distance from `from` to the nearest volume centre of `target`, that centre in pt; -1 = no box / polyhedron volume (or
  * the trace-volume vtables were not found). Reads entity memory only: no lock, any module may call it through core_hull_point. */
+/* gem_melee 0.1.21: a part the AI never aims at (`no_target`: gun barrels, track guards, skirts) is not hull for melee reach
+ * either (a dreadnought at a Baneblade's muzzle counted as in reach). The tag is def data: the answer is kept per volume info
+ * pointer, one word per slot (pointer | flag), so a reader on another thread sees an old or a new entry, never half of one. */
+#define HP_DZ   160.0f                      /* a part more than 8 m above or below the unit is out of reach (an aircraft overhead) */
+#define HP_SPAN 600.0f                      /* a part more than 30 m from the target's own position is not there (a parked entity's old volumes) */
+static char g_hp_nt[1][TLEN] = { "no_target" };
+static uintptr_t c_hpnt[256];
+static int hp_notarget(const uint8_t *vol)
+{
+    const uint8_t *info = *(const uint8_t *const *)(vol + 0x30);
+    if (!info) return 0;
+    uintptr_t k = (uintptr_t)info, *s = &c_hpnt[(k >> 4) * 0x9E3779B97F4A7C15ULL >> 56], w = *s;
+    if ((w & ~(uintptr_t)1) == k) return (int)(w & 1);
+    int nt = vec_has(info + 0x398, g_hp_nt, 1) == 1;
+    *s = k | (uintptr_t)nt;
+    return nt;
+}
+/* gem_melee 0.1.27 (log only; Alex on 0.1.26: the nearest part of a tank lay 7.4 m from its centre, its hull front is 2.7 m): the first
+ * 40 (target, volume) pairs this answers with, by volume name and distance from the target's centre. */
+static volatile LONG g_hpLogged;
+static struct { uint32_t id, vi; } g_hpSeen[40];
+static void hp_log(const uint8_t *from, const uint8_t *target, const uint8_t *vol, float d, const float *c)
+{
+    uint32_t id = ent_id(target), vi = vol_index(target, vol);
+    LONG n = g_hpLogged;
+    for (LONG i = 0; i < n && i < 40; i++) if (g_hpSeen[i].id == id && g_hpSeen[i].vi == vi) return;
+    LONG k = InterlockedIncrement(&g_hpLogged) - 1;
+    if (k >= 40) return;
+    g_hpSeen[k].id = id; g_hpSeen[k].vi = vi;
+    char vd[128], td[128];
+    vol_desc(vol, vi, vd, sizeof vd); ent_desc(target, td, sizeof td);
+    const float *tp = (const float *)(target + 0x74);
+    float dx = c[0] - tp[0], dy = c[1] - tp[1];
+    logf_("hull point: unit 0x%X -> target %s nearest part %s at %.1f m; that part's centre is %.1f m from the target's centre (height %+.1f m)",
+          ent_id(from), td, vd, d / 20.0f, sqrtf(dx * dx + dy * dy) / 20.0f, (c[2] - tp[2]) / 20.0f);
+}
 static float pf_hull_point(const uint8_t *from, const uint8_t *target, float *pt)
 {
     if (!from || !target || !S.box_vt) return -1.0f;
     uint8_t **b = *(uint8_t ***)(target + 0x510), **e = *(uint8_t ***)(target + 0x518);
     if (!b || e < b || e - b > 4096) return -1.0f;
-    const float *p = (const float *)(from + 0x74);
-    float best = -1.0f;
+    const float *p = (const float *)(from + 0x74), *tp = (const float *)(target + 0x74);
+    float best = -1.0f, bc[3] = { 0, 0, 0 };
+    const uint8_t *bv = NULL;
     for (uint8_t **v = b; v < e; v++) {
         float ax[3], ay[3], az[3], c[3];
         if (!*v || !vol_frame(*v, ax, ay, az, c)) continue;
+        float sx = c[0] - tp[0], sy = c[1] - tp[1];
+        if (c[2] - p[2] > HP_DZ || p[2] - c[2] > HP_DZ || sx * sx + sy * sy > HP_SPAN * HP_SPAN || hp_notarget(*v)) continue;   /* gem_melee 0.1.21 */
         float dx = c[0] - p[0], dy = c[1] - p[1], d = sqrtf(dx * dx + dy * dy);
-        if (best < 0.0f || d < best) { best = d; if (pt) { pt[0] = c[0]; pt[1] = c[1]; pt[2] = c[2]; } }
+        if (best < 0.0f || d < best) { best = d; bv = *v; bc[0] = c[0]; bc[1] = c[1]; bc[2] = c[2]; if (pt) { pt[0] = c[0]; pt[1] = c[1]; pt[2] = c[2]; } }
     }
+    if (bv && g_hpLogged < 40) hp_log(from, target, bv, best, bc);   /* gem_melee 0.1.27: log only */
     return best;
 }
 /* unit direction from a volume to the eye: in the volume's own frame for box / polyhedron volumes (1; so the target or the
@@ -1022,7 +1065,12 @@ static uint32_t wa_key(uint32_t akey, const uint8_t *ws)
 
 /* blocked volumes (from B): kept until the direction to the shooter in the volume's frame turns by more than 25 deg, the shooter
  * comes more than HoldDistanceM nearer, or CacheMs (safety limit) runs out. Moving away keeps them: penetration only falls. */
-typedef struct { uint32_t sid, tid, key, vidx, t; float dist; float u[3]; int fr; int set; } blk_cache_t;
+typedef struct { uint32_t sid, tid, key, vidx, t; float dist; float u[3]; int fr; int set; uint32_t nvol; } blk_cache_t;   /* gem_melee 0.1.21: nvol = the target's volume count then (a cut limb shifts the indices: the entry is then another part's) */
+static uint32_t tgt_nvol(const uint8_t *target)
+{
+    uint8_t **b = *(uint8_t ***)(target + 0x510), **e = *(uint8_t ***)(target + 0x518);
+    return b && e >= b ? (uint32_t)(e - b) : 0;
+}
 static blk_cache_t c_blk[8192];
 static blk_cache_t *blk_slot(uint32_t sid, uint32_t tid, uint32_t key, uint32_t vidx)
 {
@@ -1033,7 +1081,7 @@ static int blk_hit(uint32_t sid, uint32_t tid, uint32_t key, uint32_t vidx, uint
 {
     blk_cache_t *b = blk_slot(sid, tid, key, vidx);
     if (!(b->set && b->sid == sid && b->tid == tid && b->key == key && b->vidx == vidx)) return 0;
-    if (aged(b->t, now, cfg_cachems) || nearer(b->dist, gdist)) return 0;
+    if (aged(b->t, now, cfg_cachems) || nearer(b->dist, gdist) || b->nvol != tgt_nvol(target)) return 0;
     float u[3]; int fr = vol_dir(vol, target, eye, u);
     if (b->fr && fr && (fr != b->fr || b->u[0] * u[0] + b->u[1] * u[1] + b->u[2] * u[2] < BLK_COS)) return 0;
     return 1;
@@ -1042,29 +1090,96 @@ static void blk_put(uint32_t sid, uint32_t tid, uint32_t key, uint32_t vidx, uin
                     const uint8_t *vol, const uint8_t *target, const float *eye)
 {
     blk_cache_t *b = blk_slot(sid, tid, key, vidx);
-    b->set = 1; b->sid = sid; b->tid = tid; b->key = key; b->vidx = vidx; b->t = now; b->dist = gdist;
+    b->set = 1; b->sid = sid; b->tid = tid; b->key = key; b->vidx = vidx; b->t = now; b->dist = gdist; b->nvol = tgt_nvol(target);
     b->fr = vol_dir(vol, target, eye, b->u);
 }
 /* ammo verdicts (from A, rewritten by X): VerdictHoldMs; a REJECT is dropped when the shooter comes more than HoldDistanceM
  * nearer, an ALLOW when it moves that much away; either when the penetration-range state (pen >= 1e-5) differs */
-typedef struct { uint32_t sid, tid, key, t; float dist; int32_t verdict; int rs, set; } hold_t;
+typedef struct { uint32_t sid, tid, key, t; float dist; int32_t verdict; int rs, set; uint64_t sig; } hold_t;   /* gem_melee 0.1.24: sig */
 static hold_t c_hold[2048];
 static hold_t *hold_slot(uint32_t sid, uint32_t tid, uint32_t key)
 {
     return &c_hold[mix64(((uint64_t)sid << 32 | tid) ^ ((uint64_t)key * 0x9E3779B97F4A7C15ULL)) & 2047];
 }
-static int hold_get(uint32_t sid, uint32_t tid, uint32_t key, uint32_t now, float gdist, int rs, int *v, uint32_t *since)
+/* gem_melee 0.1.24: a verdict is held only while the target's shield panels that are up (sig) are the same */
+static int hold_get_s(uint32_t sid, uint32_t tid, uint32_t key, uint32_t now, float gdist, int rs, uint64_t sig, int *v, uint32_t *since)
 {
     hold_t *h = hold_slot(sid, tid, key);
-    if (!(h->set && h->sid == sid && h->tid == tid && h->key == key) || aged(h->t, now, cfg_holdms) || h->rs != rs) return 0;
+    if (!(h->set && h->sid == sid && h->tid == tid && h->key == key) || aged(h->t, now, cfg_holdms) || h->rs != rs || h->sig != sig) return 0;
     if (h->verdict ? farther(h->dist, gdist) : nearer(h->dist, gdist)) return 0;
     *v = h->verdict; if (since) *since = h->t;
     return 1;
 }
-static void hold_put(uint32_t sid, uint32_t tid, uint32_t key, uint32_t now, float gdist, int rs, int v)
+static void hold_put_s(uint32_t sid, uint32_t tid, uint32_t key, uint32_t now, float gdist, int rs, uint64_t sig, int v)
 {
     hold_t *h = hold_slot(sid, tid, key);
-    h->set = 1; h->sid = sid; h->tid = tid; h->key = key; h->t = now; h->dist = gdist; h->rs = rs; h->verdict = v;
+    h->set = 1; h->sid = sid; h->tid = tid; h->key = key; h->t = now; h->dist = gdist; h->rs = rs; h->verdict = v; h->sig = sig;
+}
+static int hold_get(uint32_t sid, uint32_t tid, uint32_t key, uint32_t now, float gdist, int rs, int *v, uint32_t *since)
+{ return hold_get_s(sid, tid, key, now, gdist, rs, 0, v, since); }
+static void hold_put(uint32_t sid, uint32_t tid, uint32_t key, uint32_t now, float gdist, int rs, int v)
+{ hold_put_s(sid, tid, key, now, gdist, rs, 0, v); }
+
+/* gem_melee 0.1.24 (Alex, Nov 30 2026: the Avenger shot at Knights it cannot penetrate; "i want units to shoot the ion shield
+ * even if they cant pen the knights"): shield panels. A volume tagged ShieldTag is a panel (Knight `ion_s<seg>_<row>`, thickness
+ * 1, `no_target`); it is up while the target entity carries one of the tags it shares with other panels (the Knight script adds
+ * `ion_front` / `_right` / `_rear` / `_left` while that arc is on; a tag only one panel has, its name, is no arc). Per def: the arc
+ * tags and the panel indices of each. sig = bit (index & 63) of every panel that is up, 0 = none. A: an up panel lets the ammo
+ * through (B then decides each pick on the real trace: panel first = pierce); X: panels never count, so a pick whose tries all
+ * reached the hull ends in REJECT and a stopped weapon; the hold drops as soon as sig changes (arc turned, collapsed, back up). */
+#define SH_ARCS 8
+#define SH_TMP 128
+typedef struct { const void *def; uint32_t nvol; int set, narc, npanel; char arc[SH_ARCS][TLEN]; uint64_t mask[SH_ARCS]; } sh_memo_t;
+static sh_memo_t m_sh[256];
+static int tagv_bounds(const uint8_t *info, const uint8_t **tb, const uint8_t **te)
+{
+    *tb = *(const uint8_t *const *)(info + 0x398); *te = *(const uint8_t *const *)(info + 0x398 + 8);
+    return *tb && *te >= *tb && *te - *tb <= 0x60 * 64;
+}
+static uint64_t shield_sig(const uint8_t *target, int *npanel)
+{
+    *npanel = 0;
+    if (!cfg_shield[0] || !core_ent_has_tag || !target) return 0;
+    const uint8_t *def = *(const uint8_t *const *)(target + 0x548);
+    uint8_t **b = *(uint8_t ***)(target + 0x510), **e = *(uint8_t ***)(target + 0x518);
+    if (!def || !b || e < b || e - b > 4096) return 0;
+    uint32_t nv = (uint32_t)(e - b);
+    sh_memo_t *m = &m_sh[mix64((uint64_t)(uintptr_t)def) & 255];
+    if (!(m->set && m->def == def && m->nvol == nv)) {
+        static char tn[SH_TMP][TLEN]; static uint64_t tm[SH_TMP]; static int tc[SH_TMP]; int nt = 0;   /* under g_lock */
+        memset(m, 0, sizeof *m); m->def = def; m->nvol = nv; m->set = 1;
+        for (uint32_t i = 0; i < nv; i++) {
+            const uint8_t *info = b[i] ? *(const uint8_t *const *)(b[i] + 0x30) : NULL, *tb, *te, *t;
+            if (!info || !tagv_bounds(info, &tb, &te)) continue;
+            int panel = 0; size_t n; const char *s;
+            for (t = tb; t + 0x60 <= te; t += 0x60) if ((s = str_get(t + 0x40, &n)) && eq_ci(s, n, cfg_shield)) panel = 1;
+            if (!panel) continue;
+            m->npanel++;
+            for (t = tb; t + 0x60 <= te; t += 0x60) {
+                if (!(s = str_get(t + 0x40, &n)) || !n || n >= TLEN || eq_ci(s, n, cfg_shield) || eq_ci(s, n, "no_target")) continue;
+                int k = 0;
+                while (k < nt && !eq_ci(s, n, tn[k])) k++;
+                if (k == nt) { if (nt >= SH_TMP) continue; memcpy(tn[k], s, n); tn[k][n] = 0; tm[k] = 0; tc[k] = 0; nt++; }
+                tm[k] |= 1ULL << (i & 63); tc[k]++;
+            }
+        }
+        for (int k = 0; k < nt && m->narc < SH_ARCS; k++)
+            if (tc[k] >= 2) { strcpy(m->arc[m->narc], tn[k]); m->mask[m->narc++] = tm[k]; }
+        if (m->npanel) {
+            char a[SH_ARCS * (TLEN + 1)] = "";
+            for (int k = 0; k < m->narc; k++) { if (k) strcat(a, ","); strcat(a, m->arc[k]); }
+            logf_("shield: def %p has %d panel volume(s) tagged \"%s\" in %d arc(s): %s", (const void *)def, m->npanel, cfg_shield, m->narc, m->narc ? a : "-");
+        }
+    }
+    *npanel = m->npanel;
+    uint64_t sig = 0;
+    for (int k = 0; k < m->narc; k++) if (core_ent_has_tag(target, m->arc[k])) sig |= m->mask[k];
+    return sig;
+}
+static int vol_skip(const uint8_t *vol)                            /* gem_melee 0.1.24: SkipVolumes (name or tag): no armour, never counts */
+{
+    const uint8_t *info = vol ? *(const uint8_t *const *)(vol + 0x30) : NULL;
+    return n_skipv && info && vec_has(info + 0x398, cfg_skipv, n_skipv) == 1;
 }
 /* volumes the solver could not reach (no solution, elevation limit, line of fire blocked) on a list P had cut: UnreachableMs */
 typedef struct { uint32_t sid, tid, key, vidx, t; int set; } unr_t;
@@ -1128,6 +1243,7 @@ typedef struct {
     float spos[3]; uint32_t sid, tid, key;
     int rs;                     /* penetration-range state: 1 = pen >= 1e-5 at this distance */
     int verdict, held; uint32_t since;
+    uint64_t sig; int npanel;   /* gem_melee 0.1.24: target's shield panels that are up / panel count */
 } prep_t;
 typedef struct { int vidx, face, nvol, ncached; float cos, thr; } vinfo_t;
 
@@ -1152,6 +1268,7 @@ static void prep_fill(prep_t *p, uint8_t *ammo, uint8_t *shooter, uint8_t *targe
     p->sid = ent_id(shooter); p->tid = ent_id(target);
     p->gdist = edist(shooter, target);
     p->rs = p->pen >= 1e-5f;
+    p->sig = shield_sig(target, &p->npanel);                         /* gem_melee 0.1.24 */
     p->state = p->rs ? 1 : 2;                                      /* HitVolume: below 1e-5 nothing pierces */
 }
 
@@ -1179,6 +1296,7 @@ static int box_faces(uint8_t *vol, const float *eye, float cs[6])
 static int vol_ok(prep_t *p, uint8_t *vol, uint32_t vidx, uint32_t now, vinfo_t *vi)
 {
     if (vi) { vi->vidx = (int)vidx; vi->face = -1; vi->cos = 0; vi->thr = INF_THR; }
+    if (vol_skip(vol)) return 0;                                    /* gem_melee 0.1.24: `ram` / `select`: clear, thickness 0 */
     if (blk_hit(p->sid, p->tid, p->key, vidx, now, p->gdist, vol, p->target, p->spos)) { if (vi) vi->face = -2; return 0; }
     if (!p->armour) return 1;
     uint8_t *mat = mat_for(p->armour, vol);
@@ -1216,7 +1334,7 @@ static int vol_candidate(uint8_t *vol)                              /* the picke
 /* gem_melee 0.1.9: a part the picker leaves out (`no_target`: gun, barrel, breech) that AimPriority asks for with a `+tag`; unbroken */
 static int vol_extra(uint8_t *vol)
 {
-    if (!vol || !n_xtag) return 0;
+    if (!vol || !n_xtag || !prio_on) return 0;                      /* gem_melee 0.1.21: only hook P can offer such a part; with P off the verdict counted a gun nothing would ever aim at */
     uint8_t *st = *(uint8_t **)(vol + 0x38);
     if (st && st[0x24]) return 0;
     return !vol_candidate(vol) && vol_xgroup(vol) >= 0;
@@ -1244,10 +1362,12 @@ static __thread struct { void *ctx, *ammo, *shooter, *target, *weapon, *r14; uin
 static void a_verdict(prep_t *p, uint32_t now)
 {
     int v; vinfo_t vi; memset(&vi, 0, sizeof vi); vi.vidx = -1; vi.face = -1; vi.thr = INF_THR;
-    if (hold_get(p->sid, p->tid, p->key, now, p->gdist, p->rs, &v, &p->since)) { p->held = 1; ST.a_held++; }
+    int shield = 0;
+    if (hold_get_s(p->sid, p->tid, p->key, now, p->gdist, p->rs, p->sig, &v, &p->since)) { p->held = 1; ST.a_held++; }
     else {
         v = p->state == 1 ? any_volume_ok(p, now, &vi) : 0;
-        hold_put(p->sid, p->tid, p->key, now, p->gdist, p->rs, v);
+        if (!v && p->state == 1 && p->sig) { v = 1; shield = 1; }  /* gem_melee 0.1.24: a shield panel is up: shoot it, B judges each pick */
+        hold_put_s(p->sid, p->tid, p->key, now, p->gdist, p->rs, p->sig, v);
         p->since = now;
         if (v) ST.a_allow++; else ST.a_reject++;
     }
@@ -1262,6 +1382,7 @@ static void a_verdict(prep_t *p, uint32_t now)
     ent_desc(p->shooter, a, sizeof a); ent_desc(p->target, b, sizeof b); was_str(w, sizeof w, pv, preps, nm_allow);
     if (p->held) snprintf(d, sizeof d, "held since %u ms", p->since);
     else if (!(p->pen >= 1e-5f)) snprintf(d, sizeof d, "no penetration at this range");
+    else if (shield) snprintf(d, sizeof d, "no hull volume pierceable, shield up (%d of %d panels): the shield is the target", __builtin_popcountll(p->sig), p->npanel);
     else if (v) snprintf(d, sizeof d, "vol#%d face %d cos %.2f needs %.1f", vi.vidx, vi.face, vi.cos, vi.thr);
     else if (vi.vidx >= 0) snprintf(d, sizeof d, "no candidate pierceable (%d volumes, %d blocked by B); nearest vol#%d face %d needs %s%.1f",
                                      vi.nvol, vi.ncached, vi.vidx, vi.face, vi.thr >= INF_THR ? "no-pierce material/calibre " : "", vi.thr >= INF_THR ? 0.0f : vi.thr);
@@ -1700,7 +1821,7 @@ __attribute__((used)) void pf_exhaust(uint8_t *aim, uint8_t *weapon, uint8_t *ta
         prep_weapon(&p, weapon, shooter, target, ammo);
         if (p.state) {
             v = p.state == 1 ? any_volume_ok(&p, now, &vi) : 0;
-            hold_put(p.sid, p.tid, p.key, now, p.gdist, p.rs, v);
+            hold_put_s(p.sid, p.tid, p.key, now, p.gdist, p.rs, p.sig, v);   /* gem_melee 0.1.24: panels never count here */
         }
     }
     /* stop a weapon whose aim slot holds this target only when that aim can no longer pierce: verdict REJECT, or the volume
@@ -1869,6 +1990,11 @@ static void load_ini(const char *ini)
         if (strlen(t) < TLEN) strcpy(cfg_exempt[n_exempt++], t);
     GetPrivateProfileStringA("PenFilter", "AimPriority", DEF_PRIO, g_prio_str, sizeof g_prio_str, ini);
     parse_prio(g_prio_str);
+    GetPrivateProfileStringA("PenFilter", "ShieldTag", "ion", cfg_shield, sizeof cfg_shield, ini);          /* gem_melee 0.1.24 */
+    GetPrivateProfileStringA("PenFilter", "SkipVolumes", "ram,select", buf, sizeof buf, ini);
+    n_skipv = 0;
+    for (char *t = strtok(buf, ", "); t && n_skipv < MAXT; t = strtok(NULL, ", "))
+        if (strlen(t) < TLEN) strcpy(cfg_skipv[n_skipv++], t);
 }
 static void prio_desc(char *out, size_t cap)
 {
@@ -2065,6 +2191,11 @@ static void install_at(uint8_t *base)
           PF_VERSION, hookA_on || hookB_on || hookP_on ? "active" : "NOTHING installed", cfg_pierce, ex, cfg_rule, cfg_player, cfg_dcskip, cfg_cachems,
           cfg_holdms, cfg_holddist, cfg_unrms, cfg_exstop, cfg_facing, cfg_facing && !facing_on ? " (trace volume vtables not found: all faces head-on)" : "",
           cfg_logverdicts, n_grp, pr);
+    char sk[MAXT * (TLEN + 1)] = "";                                 /* gem_melee 0.1.24 */
+    for (int i = 0; i < n_skipv; i++) { strcat(sk, cfg_skipv[i]); if (i + 1 < n_skipv) strcat(sk, ","); }
+    logf_("shield panels ShieldTag=%s: %s | SkipVolumes=%s (never counted as armour)", cfg_shield[0] ? cfg_shield : "(empty)",
+          !cfg_shield[0] ? "OFF (ini)" : core_ent_has_tag ? "ON (an up panel lets the ammo through A, panels never count for X)"
+          : "OFF (no entity tag test: the chase module did not find it)", n_skipv ? sk : "-");
 }
 
 /* gem_melee: module API (core.h); outside #ifndef PF_TEST, so the self-test build has it too */
@@ -2251,6 +2382,8 @@ static void fk_eval(void *b)   /* flag 1 when the pen in the bullet state reache
     if (k->bs->dv_val >= *(float *)((uint8_t *)((rec_t *)k->rec)->vol + 0x80)) k->bs->flags |= 1;
 }
 static uint8_t *fk_vol[4], *fk_cand[8], **fk_vec[3];
+static char fk_etag[TLEN];                                          /* gem_melee 0.1.24: the fake target's one entity tag */
+static int fk_ent_tag(const uint8_t *e, const char *t) { (void)e; return fk_etag[0] && !_stricmp(fk_etag, t); }
 static void fk_thr4(float a, float b, float c, float d)
 {
     float t[4] = { a, b, c, d };
@@ -2357,6 +2490,50 @@ static int logic_test(void)
     }
     target[0x30] = 0x02;
 
+    /* gem_melee 0.1.24: SkipVolumes (`ram` with no armour) and shield panels (Knight ion shield); prints only on a failure */
+    {
+        memset(c_blk, 0, sizeof c_blk); memset(c_unr, 0, sizeof c_unr); memset(c_hold, 0, sizeof c_hold); memset(m_sh, 0, sizeof m_sh);
+        const char *tram[] = { "ram" }, *tp1[] = { "ion_s01_1", "ion", "ion_front", "no_target" }, *tp2[] = { "ion_s01_2", "ion", "ion_front", "no_target" };
+        const char *tp3[] = { "ion_s07_1", "ion", "ion_rear", "no_target" }, *tp4[] = { "ion_s07_2", "ion", "ion_rear", "no_target" };
+        const char **tv[5] = { tram, tp1, tp2, tp3, tp4 }; int tvn[5] = { 1, 4, 4, 4, 4 };
+        uint8_t *sv[5];
+        for (int i = 0; i < 5; i++) {
+            sv[i] = (uint8_t *)calloc(1, 0x100); uint8_t *si = (uint8_t *)calloc(1, 0x400);
+            fake_tags(si + 0x398, tvn[i], tv[i]); *(uint8_t **)(sv[i] + 0x30) = si; *(float *)(sv[i] + 0x80) = i ? 1.0f : 0.0f;
+        }
+        uint8_t *list9[9] = { sv[0], vol[0], vol[1], vol[2], vol[3], sv[1], sv[2], sv[3], sv[4] };
+        *(uint8_t ***)(target + 0x510) = list9; *(uint8_t ***)(target + 0x518) = list9 + 9;
+        uint8_t *sdef = (uint8_t *)calloc(1, 0x400); *(uint8_t **)(target + 0x548) = sdef;
+        fk_thr4(999, 999, 999, 999);
+        int (*eht)(const uint8_t *, const char *) = core_ent_has_tag; core_ent_has_tag = fk_ent_tag;
+        prep_t ps; vinfo_t vs; int np = 0;
+        /* a: the clear `ram` box (threshold 0) no longer makes every ammo pierceable; with SkipVolumes empty it does (0.1.23) */
+        fk_etag[0] = 0; prep_weapon(&ps, weapon, shooter, target, fk_ammo);
+        int sa = ps.state == 1 && ps.sig == 0 && ps.npanel == 4 && !any_volume_ok(&ps, fk_clock, &vs);
+        int nsk = n_skipv; n_skipv = 0; int sa2 = any_volume_ok(&ps, fk_clock, &vs) && vs.vidx == 0; n_skipv = nsk;
+        /* b: front arc up: panels 5 and 6 (the names, carried by one panel each, are no arc) */
+        strcpy(fk_etag, "ion_front"); uint64_t sg = shield_sig(target, &np);
+        int sb = sg == ((1ULL << 5) | (1ULL << 6)) && np == 4 && m_sh[mix64((uint64_t)(uintptr_t)sdef) & 255].narc == 2;
+        /* c: A allows the ammo while a panel is up, X's verdict (panels never count) rejects it, held for that sig only */
+        prep_weapon(&ps, weapon, shooter, target, fk_ammo); memset(c_hold, 0, sizeof c_hold);
+        a_verdict(&ps, fk_clock); int sc = ps.verdict == 1;
+        hold_put_s(ps.sid, ps.tid, ps.key, fk_clock, ps.gdist, ps.rs, ps.sig, 0);
+        int hv = -1, sc2 = hold_get_s(ps.sid, ps.tid, ps.key, fk_clock, ps.gdist, ps.rs, ps.sig, &hv, NULL) && hv == 0;
+        /* d: the arc turned (rear up): the held REJECT is dropped, A allows again; shield down: A rejects */
+        strcpy(fk_etag, "ion_rear"); prep_weapon(&ps, weapon, shooter, target, fk_ammo);
+        int sd = ps.sig == ((1ULL << 7) | (1ULL << 8)) && !hold_get_s(ps.sid, ps.tid, ps.key, fk_clock, ps.gdist, ps.rs, ps.sig, &hv, NULL);
+        a_verdict(&ps, fk_clock); sd = sd && ps.verdict == 1;
+        fk_etag[0] = 0; prep_weapon(&ps, weapon, shooter, target, fk_ammo); a_verdict(&ps, fk_clock); sd = sd && ps.sig == 0 && ps.verdict == 0;
+        /* e: no entity tag test (chase off): no panel is ever up */
+        core_ent_has_tag = NULL; strcpy(fk_etag, "ion_front"); int se = shield_sig(target, &np) == 0;
+        core_ent_has_tag = eht; fk_etag[0] = 0;
+        *(uint8_t **)(target + 0x548) = NULL; *(uint8_t ***)(target + 0x510) = list; *(uint8_t ***)(target + 0x518) = list + 4;
+        memset(c_blk, 0, sizeof c_blk); memset(c_unr, 0, sizeof c_unr); memset(c_hold, 0, sizeof c_hold); memset(m_sh, 0, sizeof m_sh);
+        int sgood = sa && sa2 && sb && sc && sc2 && sd && se;
+        if (!sgood) printf("gem_melee 0.1.24 shield / SkipVolumes: ram %d %d, sig %d, A/X %d %d, turn/down %d, no tag test %d -> FAIL\n", sa, sa2, sb, sc, sc2, sd, se);
+        ok &= sgood;
+    }
+
     /* gem_melee 0.1.9: +tag parts (a `no_target` gun volume the engine's picker does not collect) */
     {
         memset(c_blk, 0, sizeof c_blk); memset(c_unr, 0, sizeof c_unr); memset(c_hold, 0, sizeof c_hold);
@@ -2410,6 +2587,16 @@ static int logic_test(void)
             float sx = ((float *)(shooter + 0x74))[0]; ((float *)(shooter + 0x74))[0] = 100.0f;
             float hpnt[3] = { 0, 0, 0 }, hd = pf_hull_point(shooter, target, hpnt);
             hp = hd > 39.9f && hd < 40.1f && hpnt[0] > 59.9f && hpnt[0] < 60.1f;                 /* vol2 at 60: 40 away */
+            {   /* gem_melee 0.1.21: a no_target part, a part far above the unit and a part far from the target's own position are not hull */
+                float *gm = (float *)(gv + 0x58 + 0x30); memset(gm, 0, 12 * sizeof(float)); gm[0] = gm[4] = gm[8] = 1.0f; gm[9] = -95.0f; *(uint8_t **)(gv + 0x50) = tvb;
+                float h1 = pf_hull_point(shooter, target, hpnt);                                 /* the gun volume 5 away is no_target: still vol2 */
+                float *m2 = (float *)(vol[2] + 0x58 + 0x30); m2[11] = -200.0f;
+                float h2 = pf_hull_point(shooter, target, hpnt); m2[11] = 0.0f;                  /* vol2 is 10 m up: vol0, 100 away */
+                float *tp = (float *)(target + 0x74), tx0 = tp[0]; tp[0] = 700.0f;
+                float h3 = pf_hull_point(shooter, target, hpnt); tp[0] = tx0;                    /* the target itself is at x = 700: vol0 and vol2 are over 30 m from it; vol1, 200 away */
+                *(uint8_t **)(gv + 0x50) = NULL;
+                hp = hp && h1 > 39.9f && h1 < 40.1f && h2 > 99.9f && h2 < 100.1f && h3 > 199.9f && h3 < 200.1f;
+            }
             const char *mel[] = { "melee" }; uint8_t *fa = (uint8_t *)calloc(1, 0x2000), *la = fk_ammo;
             fake_tags(fa + 0xEC8 + 0x318, 1, mel); fake_tags(fa + 0x868 + 0x318, 1, mel); fk_ammo = fa;
             *(uint8_t ***)(target + 0x510) = list; *(uint8_t ***)(target + 0x518) = list + 4;
@@ -2422,6 +2609,14 @@ static int logic_test(void)
             for (int i = 0; i < 4; i++) *(uint8_t **)(vol[i] + 0x50) = NULL;
             *(uint8_t ***)(target + 0x510) = list5; *(uint8_t ***)(target + 0x518) = list5 + 5;
         }
+        /* gem_melee 0.1.21: a block belongs to the volume list it was made on (a cut limb shifts the indices); with hook P off a +tag part counts for nothing */
+        blk_put(0x8000, 0xC00A, k, 2, fk_clock, 2000.0f, vol[2], target, eye);
+        int nv1 = blk_hit(0x8000, 0xC00A, k, 2, fk_clock, 2000.0f, vol[2], target, eye);
+        *(uint8_t ***)(target + 0x518) = list5 + 4;
+        int nv2 = !blk_hit(0x8000, 0xC00A, k, 2, fk_clock, 2000.0f, vol[2], target, eye);
+        *(uint8_t ***)(target + 0x518) = list5 + 5;
+        int po = prio_on; prio_on = 0; int pg = !vol_extra(gv); prio_on = po; pg = pg && vol_extra(gv);
+        hp = hp && nv1 && nv2 && pg;
         /* h: no +tag in AimPriority: the gun is nobody's business */
         memset(c_blk, 0, sizeof c_blk);
         parse_prio("body;turret;gun;mover"); fk_thr4(999, 999, 10, 999);

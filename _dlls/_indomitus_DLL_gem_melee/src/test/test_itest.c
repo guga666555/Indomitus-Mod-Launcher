@@ -373,6 +373,7 @@ static int hull_patches(void)
         if (!strcmp(e.name, "melee weapon selection reach test") || !strcmp(e.name, "melee range in the target evaluation")
             || !strcmp(e.name, "melee range against a target")                      /* 0.1.16: the 6 call sites of range(weapon, target), every exe */
             || !strcmp(e.name, "melee shot range slot")                             /* 0.1.18: 3 shooter vtable slots, every exe */
+            || !strcmp(e.name, "melee chassis halt slot")                           /* 0.1.28: the eChassisTrack move step slot, every exe */
             || !strcmp(e.name, "melee aim status slot") || !strcmp(e.name, "melee fire line slot")) n++;   /* 0.1.17: 5 + 5 aimer vtable slots, every exe */
     }
     return n;
@@ -382,7 +383,8 @@ static int hull_ptr_patches(void)                            /* gem_melee 0.1.17
     int n = 0;
     for (int i = 0; i < core_patch_count(); i++) {
         core_patch_t e; if (!core_patch_get(i, &e) || e.state != CORE_PATCH_WRITTEN || e.mod != CORE_MOD_CHASE || !e.name) continue;
-        if (!strcmp(e.name, "melee aim status slot") || !strcmp(e.name, "melee fire line slot") || !strcmp(e.name, "melee shot range slot")) n++;
+        if (!strcmp(e.name, "melee aim status slot") || !strcmp(e.name, "melee fire line slot") || !strcmp(e.name, "melee shot range slot")
+            || !strcmp(e.name, "melee chassis halt slot")) n++;                     /* 0.1.28 */
     }
     return n;
 }
@@ -395,6 +397,7 @@ static int target_check(void)
     void *rw = NULL; chase_test_rwt_fn(&rw);
     void *as = NULL, *bl = NULL; chase_test_ast_fns(&as, &bl);
     void *sp = NULL; chase_test_spt_fn(&sp);
+    void *hl = NULL; chase_test_halt_fn(&hl);                    /* gem_melee 0.1.28 */
     const struct { int mod; const char *name; int how; const void *fn; } k[] = {
         { CORE_MOD_STANCE, "H1 MatchAmmo prologue",   1, (const void *)ms_hook },
         { CORE_MOD_STANCE, "H3 ExecuteInstant slot",  3, (const void *)ms_exinst },
@@ -407,6 +410,7 @@ static int target_check(void)
         { CORE_MOD_CHASE,  "melee aim status slot",                3, as },
         { CORE_MOD_CHASE,  "melee fire line slot",                 3, bl },
         { CORE_MOD_CHASE,  "melee shot range slot",                3, sp },
+        { CORE_MOD_CHASE,  "melee chassis halt slot",              3, hl },
         { CORE_MOD_CHASE,  "vt eMoveTask[0] dtor",    3, dt },
         { CORE_MOD_CHASE,  "vt eMoveTask[19] Update", 3, up },
         { CORE_MOD_CHASE,  "vt eVS_Root[3] tick",     3, vs },
@@ -501,9 +505,9 @@ static int run_install(const char *exe)
            nk[CORE_MOD_STANCE][CORE_PATCH_CODE], nk[CORE_MOD_STANCE][CORE_PATCH_PTR], nk[CORE_MOD_STANCE][CORE_PATCH_DATA], nw[CORE_MOD_PEN],
            nk[CORE_MOD_PEN][CORE_PATCH_CODE], other);
     int hx = hull_patches();                                     /* gem_melee 0.1.14: 0, or 2 on an exe whose selection code is recognised */
-    int hp = hull_ptr_patches();                                 /* gem_melee 0.1.17: 10 aimer vtable slots */
-    EXPECT(total == 26 + hx && other == 0 && hp == 13 && (hx == 19 || hx == 21), "want 26 + 6 range call sites + 10 aimer slots + 3 shooter slots (+2 hull melee selection hooks on the editor exe) written, 0 refused / failed");
-    EXPECT(nk[CORE_MOD_CHASE][CORE_PATCH_PTR] == 3 + hp && nk[CORE_MOD_CHASE][CORE_PATCH_CODE] == 6 + hx - hp && nw[CORE_MOD_CHASE] == 9 + hx, "chase: want 3 (+10 aimer slots) PTR + 6 (+ hull melee) CODE");
+    int hp = hull_ptr_patches();                                 /* gem_melee 0.1.17: 10 aimer vtable slots; 0.1.18: + 3 shooter slots; 0.1.28: + the chassis halt slot */
+    EXPECT(total == 26 + hx && other == 0 && hp == 14 && (hx == 20 || hx == 22), "want 26 + 6 range call sites + 10 aimer slots + 3 shooter slots + 1 chassis halt slot (+2 hull melee selection hooks) written, 0 refused / failed");
+    EXPECT(nk[CORE_MOD_CHASE][CORE_PATCH_PTR] == 3 + hp && nk[CORE_MOD_CHASE][CORE_PATCH_CODE] == 6 + hx - hp && nw[CORE_MOD_CHASE] == 9 + hx, "chase: want 3 (+10 aimer slots, +3 shooter slots, +1 chassis halt slot) PTR + 6 (+ hull melee) CODE");
     EXPECT(nk[CORE_MOD_STANCE][CORE_PATCH_CODE] == 1 && nk[CORE_MOD_STANCE][CORE_PATCH_PTR] == 9 && nk[CORE_MOD_STANCE][CORE_PATCH_DATA] == 1,
            "stance: want H1 (CODE) + 9 x H3 (PTR) + H4 (DATA)");
     EXPECT(nk[CORE_MOD_PEN][CORE_PATCH_CODE] == 6 && nw[CORE_MOD_PEN] == 6, "pen: want 6 CODE");

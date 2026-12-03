@@ -10,7 +10,7 @@
 #include <stdarg.h>
 
 #define GEM_MELEE_NAME     "GEM Melee"
-#define GEM_MELEE_VERSION  "0.1.20"
+#define GEM_MELEE_VERSION  "0.1.29"
 #define GEM_MELEE_DLL      "gem_melee.dll"
 #define GEM_MELEE_MODULES  "stance 0.7.42, chase 0.5.4, pen 0.1.1"
 
@@ -162,6 +162,7 @@ void chase_test_hull_fns(void **sel, void **evr);    /* gem_melee 0.1.14: test-o
 void chase_test_rwt_fn(void **rwt);                  /* gem_melee 0.1.16: the range(weapon, target) wrapper */
 void chase_test_ast_fns(void **ast, void **blk);     /* gem_melee 0.1.17: the aim status / fire line wrappers */
 void chase_test_spt_fn(void **spt);                  /* gem_melee 0.1.18: the shooter point test wrapper */
+void chase_test_halt_fn(void **halt);                /* gem_melee 0.1.28: the eChassisTrack move step wrapper (chassis halt) */
 int  pen_attach(void);
 void *pen_clock_ptr(void);
 void *pen_stop_fn(void);
@@ -170,6 +171,9 @@ int  pen_status(void);
 /* gem_melee 0.1.10: 2D distance from `from` to the nearest volume centre of `target`, that centre in pt (pen's volume frames);
    NULL until the pen module attached, -1 = not known. Entity memory only, no lock: stance (veh_shift) and chase (tgt_dist) call it. */
 extern float (*core_hull_point)(const uint8_t *from, const uint8_t *target, float *pt);
+/* gem_melee 0.1.24: entity tag test (chase's finder: the vector {tags add / remove} changes); NULL until chase found it.
+   Pen reads shield state (Knight ion shield arcs) with it. Engine thread only, inside the hook that owns the entity. */
+extern int (*core_ent_has_tag)(const uint8_t *e, const char *tag);
 uint32_t pen_epoch_probe(uint32_t now);              /* tests: epoch_check(now) under g_lock, returns ST.flushes */
 int  link_attach(int chase_on, int stance_on, int pen_on);
 int  link_flip_count(void);

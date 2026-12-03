@@ -1,4 +1,13 @@
-# GEM SensorTags 0.4
+# GEM SensorTags 0.6
+
+0.6 (Nov 30 2026): `[Visors] OffPrefix=visor_off_` - an entity tag `visor_off_<visor name>` switches that one visor of the unit off: it sees nothing and draws no sight cone, while the unit's other visors and its sensor run on. The name is the `{visor "<name>"}` of the unit's `{sensor}` block, compared without case. Remove the tag and the visor is back. Same mark as 0.4 in another bit (bit 14 of the visor's seat-reference word): a visor no seat points at then reads inactive to the engine itself, one with an occupied seat through the 0.5 IsActive wrapper (which now tests both bits). Every engine loop over a sensor's visors (look-around, vision-cone test, seen pass) skips a visor whose IsActive says no, so this is real sight, not only the cone. The visor name is found at startup (visor +0x40, next to the engine's own info dump that prints it right before calling IsActive). Looked at in the same tag pass as `sensor_off` (`CheckMs`), on the host and on clients. Mod use: the Damocles Rhino's radar is off while its dish (turret) is broken.
+
+```
+{tags add "visor_off_radar"}      ; that visor off
+{tags remove "visor_off_radar"}   ; back on
+```
+
+0.5 (Nov 30 2026): `[Visors] Crewed=1` - a held unit's visors are also inactive when their crew seat is occupied. Call-ins that wait with their crew aboard (Valkyries, Stormtalons, Thunderhawk, drop pods with a crewman) kept showing their sight cones under 0.4. The dll now sends every direct call of the engine's visor IsActive (8 call sites in the game / editor / server 1.069) through a 14-byte jump stub placed next to the exe: a visor carrying the 0.4 held mark answers "inactive", every other visor gets the engine's own answer. Nothing is patched if any call site no longer calls IsActive (another dll got there first) or if IsActive has a pointer or a jump to it; the log then says why. `Crewed=0` = 0.4 behaviour. A held unit without crew already had every visor inactive under 0.4, so the engine already ran in that state.
 
 0.4 (Nov 15 2026): `[Visors] Enabled=1` - a unit held off by the tag also stops drawing its sight cones (bit 15 of each visor's seat-reference word, so the visor reads as inactive), on the host and on clients (`eSensorClient` quant slot hooked for the visor part only). A visor whose crew seat is occupied is not hidden.
 
@@ -41,7 +50,7 @@ it as attackable, so the AI neither shoots at it nor walks up to it. Remove the 
 | File | |
 |---|---|
 | `gem_sensortags.dll` | the dll (game, editor and dedicated server) |
-| `gem_sensortags.ini` | `Enabled`, `Tag` (default `sensor_off`), `Log`, `CheckMs` (default 1000); `[NoTarget]` `Enabled`, `Tag` (default `no_target`) |
+| `gem_sensortags.ini` | `Enabled`, `Tag` (default `sensor_off`), `Log`, `CheckMs` (default 1000); `[NoTarget]` `Enabled`, `Tag` (default `no_target`); `[Visors]` `Enabled`, `Crewed` (0.5, default 1) |
 | `gem_sensortags.log` | written next to the dll (`_editor` / `_server` suffix for those exes) |
 
 ## Install
@@ -68,5 +77,6 @@ only if they can host. The dll leaves the client-side sensor class alone.
   just wrote and holds the sensor off again. When the tag goes, the quant hook writes the engine's
   value back. So the engine's own state is never lost.
 
-Offline test: `build.bat test` runs the finders on game, editor and server (ALL OK on 1.067) plus
-the hold/restore logic on a fake sensor. Works in game (Nov 7 2026, local launcher build).
+Offline test: `build.bat test` runs the finders on game, editor and server (ALL OK on 1.067; 0.5: ALL OK on
+1.069, 51 checks each) plus the hold/restore logic on a fake sensor. Works in game (Nov 7 2026, local launcher build).
+0.5 visor part: works in game (Alex, Nov 30 2026).

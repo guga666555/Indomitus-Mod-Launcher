@@ -1,0 +1,27 @@
+; Suggested launcher card for GEM Melee 0.1.29 (gem_melee.dll), for launcher\res\features.txt (RCDATA 800). A proposal: the
+; launcher is Guga's repository. Same format as that file: name= / group= / summary= / one "- " line per feature, `backticks` = code.
+;
+; Where: in the "Infantry and melee" block, in place of the [gem_meleestance] and [gem_meleechase] cards. Those two are not shown
+; any more, because their dlls are not in the payload. Tag 1.0.5 has no [gem_melee] card, so the page lists gem_melee.dll at the
+; end by its file name.
+
+[gem_melee]
+name=Melee
+group=Infantry and melee
+summary=Melee stance, charges and the automatic melee draw for infantry, melee chases for creatures and vehicles, and an AI that only fires armour-piercing ammo where it can get through (MeleeStance, MeleeChase and PenFilter in one DLL).
+- A soldier with the tag `melee_stance` (set by the melee toggle button) refuses his guns and fights hand to hand.
+- Soldiers in stance, or whose breed carries the tag `melee_infantry` or `melee_auto`, charge the enemies they see while their melee weapon is in hand.
+- AI melee infantry (`melee_infantry`) run in on enemy infantry from up to 80 m.
+- Every AI soldier with a melee weapon draws it when an enemy comes within about 5 m and takes the gun back 2 s after. A player's own units only follow the toggle.
+- Soldiers in stance can attack vehicles with melee ammo that carries a vehicle melee tag.
+- Paired melee blows start from further away (45 world units instead of the vanilla 17 / 29 / 35).
+- Buttons with `{instant}` and `{apply_to_all}` (melee toggle, overcharge, jetpack) work on several selected units at once.
+- Downed units (tag `start_personage`) are ignored by the AI and are not charged.
+- Drawing the melee weapon cancels a reload in progress, except for heavy weapons.
+- A creature or vehicle with a melee weapon (stuff tag `melee`, or `veh_melee` on vehicle weapon sets) re-plans its approach while the target moves and aims ahead of a running target. In melee range only the melee weapon attacks.
+- Melee walkers walk up to a vehicle's hull and swing there; reach is measured to the nearest part of a large target, not its centre.
+- Units with both melee and ranged weapons choose by the def props `ai_prioritize_melee` / `ai_prioritize_ranged`. The same words as entity tags switch it during the battle, and `melee_hold` keeps a unit at range (the vehicle melee button).
+- A unit tagged `chassis_halt` (dreadnoughts, Knights, stalk tanks, Sentinels) stops dead whenever its chassis goes off (melee swing, engine or leg break, stun) instead of rolling on for up to 2 s.
+- Aircraft (tag `air_vehicle`) are never melee targets.
+- The AI does not fire `pierce` ammo at vehicle armour it cannot penetrate from where it stands, and aims at the most important part it can penetrate. Melee ammo is never filtered. A raised Knight ion shield panel (volume tag `ion`) can always be shot.
+- Needs GEM ContactDamage (melee hits on vehicles crash without it). Every player of a multiplayer match and the server need the same build.

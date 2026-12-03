@@ -47,6 +47,24 @@
  *   The mark lives in the visor itself: nothing to remember, nothing stale when a unit dies while held.
  *   Clients: eSensorClient (same layout, a no-op quant in the same slot) gets the visor part only, so the cones also go
  *   on a machine that is not the host. Entity tags set by script exist there too.
+ * 0.5 (Nov 30 2026, Alex: call-ins with crew still showed working visors while waiting) [Visors] Crewed: a held visor is
+ *   inactive even when its crew seat is occupied (waiting Valkyries / Stormtalons / Furies / Thunderhawk with their
+ *   pilots and gunners aboard, drop pods with the pod crew seat filled). Every direct call of visor IsActive (8 call
+ *   sites in game / editor / server 1.069; no pointer to it, no tail jump) is sent through a 14-byte stub next to the
+ *   exe to hk_isactive, which answers "no" for a visor with the held mark (bit 15 of +0x62) and otherwise calls the
+ *   engine function unchanged. Only visors of a tagged unit carry the mark, so untagged units see no change. A held
+ *   crewless unit already had every visor inactive under 0.4 (marked, no occupied seat), so the engine already runs
+ *   with that state; 0.5 gives crewed held units the same.
+ * 0.6 (Nov 30 2026, Alex: the Damocles radar kept seeing with its dish broken) [Visors] OffPrefix: an entity tag
+ *   "visor_off_<name>" switches off that one visor of the unit (name = the {visor "<name>"} of its {sensor}, compared
+ *   without case), the rest of the sensor runs on. Same mark as 0.4 in another bit: bit 14 of the +0x62 word. Engine
+ *   1.069: every sensor loop over the visors (the look-around, the vision-cone test that reads the visor's vision, the
+ *   seen pass) skips a visor whose IsActive answers no, so a marked visor neither sees nor draws a cone. A visor no seat
+ *   points at (word +0x62 == 0, the Damocles radar) reads inactive to the engine itself once marked (+0x62 != 0, +0x60
+ *   == 0); one whose seat is occupied is inactive through the 0.5 IsActive wrapper, which now tests both bits. Name =
+ *   the std::string at visor +0x40 (the engine's own info dump prints it as "visor" right before calling IsActive:
+ *   game exe+0x889733), found at startup next to that call. Looked at in the same tag pass as sensor_off (CheckMs), on
+ *   the host and on clients (cones).
  *
  * Build: build.bat   Offline finder + logic test: build.bat test
  */
@@ -58,7 +76,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define ST_VERSION "0.4"
+#define ST_VERSION "0.6"
 #define ST_SECT    "SensorTags"
 
 typedef struct { union { char buf[16]; char *ptr; } u; size_t size, cap; } MsString;
@@ -72,6 +90,9 @@ static char cfg_nttag[48] = "no_target";
 static size_t cfg_nttaglen = 9;
 static uint32_t cfg_check_ms = 1000;        /* 0.2 [SensorTags] CheckMs: ms between two looks at one unit's tags; 0 = every quant */
 static int  cfg_vis = 1;                     /* 0.4 [Visors] Enabled */
+static int  cfg_vis_crewed = 1;              /* 0.5 [Visors] Crewed */
+static char cfg_voff[32] = "visor_off_";    /* 0.6 [Visors] OffPrefix ("" = off) */
+static size_t cfg_vofflen = 10;
 
 /* ---------------------------------------------------------------- log */
 static char  g_logpath[MAX_PATH];
@@ -290,8 +311,17 @@ static const char *g_nt_err;
    exe). The visor vector: mov r64,[r64+V] ; mov r64,[r64+V+8] followed within 0x30 bytes by a call into that function.
    Not found = [Visors] stays off; the rest does not depend on it. */
 static uint32_t o_vref, o_vvec;
+static uint32_t o_vname;                    /* 0.6: std::string name in the visor (0 = not found) */
+static const char *g_vname_err = "not looked for";
 static void   **vt_client;                  /* eSensorClient (none in the editor) */
 #define V_HELD 0x8000u
+#define V_NAMED 0x4000u                     /* 0.6: switched off by its own visor_off_<name> tag */
+/* 0.5: visor IsActive and its call sites */
+#define MAX_SITES 32
+static uint8_t *g_isactive;
+static uint8_t *g_sites[MAX_SITES];
+static int      g_nsites;
+static const char *g_crew_err = "not looked for";
 static const char *find_visors(void)
 {
     uint8_t *sig = NULL; int hits = 0;
@@ -320,6 +350,62 @@ static const char *find_visors(void)
     if (!n) return "visor vector offset not found";
     o_vref = ref; o_vvec = vec;
     vt_client = find_vtable(".?AVeSensorClient@Actor@@");
+    g_isactive = NULL; g_nsites = 0;
+    {   /* 0.5: the function start = the prologue  mov [rsp+8],rbx ; push rdi ; sub rsp,0x20  within 0x80 bytes before the
+           signature, then every E8 call into it (a jmp to it or a pointer to it = patch none). */
+        static const uint8_t pro[] = { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20 };
+        uint8_t *st = NULL;
+        for (uint8_t *p = sig - sizeof pro; p > sig - 0x80; p--)
+            if (!memcmp(p, pro, sizeof pro) && (p[-1] == 0xCC || p[-1] == 0xC3 || p[-1] == 0x90)) { st = p; break; }
+        if (!st) { g_crew_err = "visor IsActive start not found"; return NULL; }
+        uint64_t va = (uint64_t)(uintptr_t)st;
+        for (uint8_t *p = g_rdata.p; p + 8 <= g_rdata.p + g_rdata.n; p += 8)
+            if (*(uint64_t *)p == va) { g_crew_err = "visor IsActive has a pointer to it"; return NULL; }
+        for (uint8_t *p = g_text.p; p + 5 <= g_text.p + g_text.n; p++) {
+            if (p[0] != 0xE8 && p[0] != 0xE9) continue;
+            if (rel32(p, 5) != st) continue;
+            if (p[0] == 0xE9) { g_crew_err = "visor IsActive has a jump to it"; g_nsites = 0; return NULL; }
+            if (g_nsites >= MAX_SITES) { g_crew_err = "visor IsActive: too many callers"; g_nsites = 0; return NULL; }
+            g_sites[g_nsites++] = p;
+        }
+        if (!g_nsites) { g_crew_err = "visor IsActive callers not found"; return NULL; }
+        g_isactive = st; g_crew_err = NULL;
+    }
+    {   /* 0.6: the name. The info dump  lea rdx,[rip+"visor"]  within 0x60 bytes after a call into IsActive; before that
+           call, within 0xD0 bytes:  cmp qword [rX+N+0x18],0xF ; lea rdx,[rX+N]  (std::string: data N, size N+0x10,
+           capacity N+0x18). One N, from every such site. */
+        static const char kw[] = "visor";
+        uint8_t *str = NULL;
+        for (uint8_t *p = g_rdata.p + 1; p + sizeof kw <= g_rdata.p + g_rdata.n; p++)
+            if (p[-1] == 0 && !memcmp(p, kw, sizeof kw)) { str = p; break; }
+        if (!str) { g_vname_err = "\"visor\" string not found"; return NULL; }
+        uint32_t nm = 0; int sites = 0;
+        for (int i = 0; i < g_nsites; i++) {
+            uint8_t *c = g_sites[i], *lea = NULL;
+            for (uint8_t *q = c + 5; q < c + 0x60; q++)
+                if ((q[0] == 0x48 || q[0] == 0x4C) && q[1] == 0x8D && (q[2] & 0xC7) == 0x05 && rel32(q, 7) == str) { lea = q; break; }
+            if (!lea) continue;
+            /* the visor register: mov rcx,rV right before the call (game and editor: r15) */
+            if ((c[-3] & 0xFE) != 0x48 || c[-2] != 0x8B || (c[-1] & 0xF8) != 0xC8) continue;
+            int vr = (c[-1] & 7) | ((c[-3] & 1) << 3);
+            for (uint8_t *q = c - 0x100; q < c; q++) {
+                uint32_t n8 = 0;
+                /* game:   cmp qword [rV+N+0x18],0xF ; lea rdx,[rV+N] */
+                if ((q[0] & 0xFE) == 0x48 && q[1] == 0x83 && (q[2] & 0xF8) == 0x78 && (q[2] & 7) != 4 && q[4] == 0x0F &&
+                    (q[5] & 0xFE) == 0x48 && q[6] == 0x8D && (q[7] & 0xF8) == 0x50 && (q[7] & 7) == (q[2] & 7) &&
+                    (q[0] & 1) == (q[5] & 1) && q[3] == (uint8_t)(q[8] + 0x18) && ((q[2] & 7) | ((q[0] & 1) << 3)) == vr) n8 = q[8];
+                /* editor: lea rdx,[rV+N] ; cmp qword [rdx+0x18],0xF */
+                else if ((q[0] & 0xFE) == 0x48 && q[1] == 0x8D && (q[2] & 0xF8) == 0x50 && (q[2] & 7) != 4 &&
+                         q[4] == 0x48 && q[5] == 0x83 && q[6] == 0x7A && q[7] == 0x18 && q[8] == 0x0F &&
+                         ((q[2] & 7) | ((q[0] & 1) << 3)) == vr) n8 = q[3];
+                if (!n8) continue;
+                if (nm && nm != n8) { g_vname_err = "visor name offset ambiguous"; return NULL; }
+                nm = n8; sites++; break;
+            }
+        }
+        if (!nm) { g_vname_err = "visor name offset not found"; return NULL; }
+        o_vname = nm; g_vname_err = NULL;
+    }
     return NULL;
 }
 static const char *g_vis_err;
@@ -339,8 +425,13 @@ static const char *find_all(uint8_t *base)
 /* ---------------------------------------------------------------- tag test */
 static const char *ms_cstr(const MsString *s) { return s->cap > 15 ? s->u.ptr : s->u.buf; }
 
-/* one pass over the entity's tags: bit 0 = the sensor tag, bit 1 = the no-target tag (0.3) */
-static int tag_bits(const uint8_t *e)
+/* 0.6: names from visor_off_<name> tags (pointers into the tag strings, valid during this pass only) */
+#define VOFF_MAX 8
+typedef struct { const char *n[VOFF_MAX]; size_t len[VOFF_MAX]; int k; } VOff;
+
+/* one pass over the entity's tags: bit 0 = the sensor tag, bit 1 = the no-target tag (0.3); 0.6: vo (may be NULL)
+   gets the visor_off_ names */
+static int tag_bits_vo(const uint8_t *e, VOff *vo)
 {
     const uint8_t *c = e + o_tags;
     if (*(const uint8_t *const *)(c + TC_SELF_A) != c || *(const uint8_t *const *)(c + TC_SELF_B) != c) return 0;
@@ -351,9 +442,14 @@ static int tag_bits(const uint8_t *e)
         const MsString *s = (const MsString *)(t + TAG_STR);
         if (s->size == cfg_taglen && !memcmp(ms_cstr(s), cfg_tag, cfg_taglen)) r |= 1;
         else if (cfg_nt && s->size == cfg_nttaglen && !memcmp(ms_cstr(s), cfg_nttag, cfg_nttaglen)) r |= 2;
+        else if (vo && cfg_vofflen && s->size > cfg_vofflen && s->size < cfg_vofflen + 64 && vo->k < VOFF_MAX &&
+                 !memcmp(ms_cstr(s), cfg_voff, cfg_vofflen)) {
+            vo->n[vo->k] = ms_cstr(s) + cfg_vofflen; vo->len[vo->k] = s->size - cfg_vofflen; vo->k++;
+        }
     }
     return r;
 }
+static int tag_bits(const uint8_t *e) { return tag_bits_vo(e, NULL); }
 static int has_tag(const uint8_t *e) { return tag_bits(e) & 1; }
 
 /* the sensor's owner, only if it really is the owner's sensor (actor+SENSOR == s) */
@@ -440,14 +536,54 @@ static int vis_sync(uint8_t *s, int tagged)
     return n;
 }
 
+/* 0.6: mark the visors named by the unit's visor_off_ tags, unmark the rest. Returns how many words changed. */
+static volatile LONG g_vis_named;
+static int vis_named(uint8_t *s, const VOff *vo)
+{
+    if (!cfg_vis || !o_vvec || !o_vname || !cfg_vofflen) return 0;
+    uint8_t **b = *(uint8_t ***)(s + o_vvec), **e = *(uint8_t ***)(s + o_vvec + 8);
+    if (!b || e < b || (size_t)(e - b) > 64) return 0;
+    int n = 0;
+    for (; b < e; b++) {
+        uint8_t *v = *b;
+        if (!v) continue;
+        uint16_t *w = (uint16_t *)(v + o_vref);
+        int off = 0;
+        if (vo->k) {
+            const MsString *nm = (const MsString *)(v + o_vname);
+            if (nm->size && nm->size < 64 && nm->cap >= nm->size) {
+                const char *c = ms_cstr(nm);
+                for (int i = 0; i < vo->k && !off; i++)
+                    if (vo->len[i] == nm->size && !_strnicmp(vo->n[i], c, nm->size)) off = 1;
+            }
+        }
+        if (off) { if (!(*w & V_NAMED)) { *w |= V_NAMED; n++; InterlockedIncrement(&g_vis_named); } }
+        else if (*w & V_NAMED) { *w &= (uint16_t)~V_NAMED; n++; InterlockedDecrement(&g_vis_named); }
+    }
+    return n;
+}
+
+/* 0.5 [Visors] Crewed: every call of visor IsActive lands here. A visor with the held mark is inactive, occupied seat
+   or not; anything else goes to the engine function unchanged. */
+typedef uint8_t (*IsActiveFn)(void *visor);
+static IsActiveFn orig_isactive;
+static uint8_t hk_isactive(void *visor)
+{
+    if (visor && (*(uint16_t *)((uint8_t *)visor + o_vref) & (V_HELD | V_NAMED))) return 0;      /* 0.6: V_NAMED too */
+    return orig_isactive(visor);
+}
+
 /* off byte: 0/1 = engine value, untouched; 2/3 = held off by the tag, engine value = byte - 2 */
 static void sync(uint8_t *s, uint8_t *e)
 {
     uint8_t b = s[o_off];
-    int bits = tag_bits(e);
+    VOff vo; vo.k = 0;
+    int bits = tag_bits_vo(e, &vo);
     nt_sync(e, bits & 2);
     {   int vn = vis_sync(s, bits & 1);
         if (vn && cfg_log) logf_("visors: entity %p sensor %p, %d visor(s) %s (%ld marked)", (void *)e, (void *)s, vn, (bits & 1) ? "hidden" : "shown", g_vis_marked); }
+    {   int vn = vis_named(s, &vo);
+        if (vn && cfg_log) logf_("visor_off: entity %p sensor %p, %d visor(s) switched (%d tag(s), %ld off)", (void *)e, (void *)s, vn, vo.k, g_vis_named); }
     if (bits & 1) {
         if (b >= 2) return;
         s[o_off] = (uint8_t)(2 + b);
@@ -509,8 +645,9 @@ static uint64_t hk_cquant(void *sv)
     uint8_t *s = sv, *e = owner_of(s);
     if (e && check_due(s)) {
         if (!g_client_seen) { g_client_seen = 1; logf_("  visors: client sensors are ticking (first one: entity %p)", (void *)e); }
-        int vn = vis_sync(s, has_tag(e));
-        if (vn && cfg_log) logf_("visors (client): entity %p sensor %p, %d visor(s) changed (%ld marked)", (void *)e, (void *)s, vn, g_vis_marked);
+        VOff vo; vo.k = 0;
+        int vn = vis_sync(s, tag_bits_vo(e, &vo) & 1) + vis_named(s, &vo);
+        if (vn && cfg_log) logf_("visors (client): entity %p sensor %p, %d visor(s) changed (%ld marked, %ld off)", (void *)e, (void *)s, vn, g_vis_marked, g_vis_named);
     }
     return orig_cquant(sv);
 }
@@ -540,6 +677,12 @@ static void load_ini(const char *ini)
     cfg_check_ms = ms < 0 ? 0 : ms > 60000 ? 60000 : (uint32_t)ms;
     cfg_nt = GetPrivateProfileIntA("NoTarget", "Enabled", 1, ini);                              /* 0.3 */
     cfg_vis = GetPrivateProfileIntA("Visors", "Enabled", 1, ini);                               /* 0.4 */
+    cfg_vis_crewed = GetPrivateProfileIntA("Visors", "Crewed", 1, ini);                         /* 0.5 */
+    GetPrivateProfileStringA("Visors", "OffPrefix", cfg_voff, buf, sizeof buf, ini);                /* 0.6 */
+    {   size_t k = strlen(buf);
+        while (k && (buf[k - 1] == ' ' || buf[k - 1] == '\t')) buf[--k] = 0;
+        if (k < sizeof cfg_voff) { for (size_t i = 0; i < k; i++) buf[i] = (char)tolower((unsigned char)buf[i]); strcpy(cfg_voff, buf); }
+        cfg_vofflen = strlen(cfg_voff); }
     GetPrivateProfileStringA("NoTarget", "Tag", cfg_nttag, buf, sizeof buf, ini);
     {   size_t k = strlen(buf);
         while (k && (buf[k - 1] == ' ' || buf[k - 1] == '\t')) buf[--k] = 0;
@@ -563,6 +706,47 @@ static int patch_slot(void **slot, void *hook)
     *slot = hook;
     VirtualProtect(slot, sizeof *slot, old, &old);
     return 1;
+}
+
+/* 0.5: a 14-byte stub  jmp [rip+0] ; dq hk_isactive  within rel32 reach of every call site, then each E8 rewritten to
+   it. Every site is checked to still call the engine function first (another dll may have moved it): if one does not,
+   none is patched. */
+static const char *patch_isactive(void)
+{
+    uint8_t *lo = g_sites[0], *hi = g_sites[0];
+    for (int i = 1; i < g_nsites; i++) { if (g_sites[i] < lo) lo = g_sites[i]; if (g_sites[i] > hi) hi = g_sites[i]; }
+    for (int i = 0; i < g_nsites; i++)
+        if (g_sites[i][0] != 0xE8 || rel32(g_sites[i], 5) != g_isactive) return "a call site no longer calls IsActive";
+    uint8_t *stub = NULL;
+    SYSTEM_INFO si; GetSystemInfo(&si);
+    uintptr_t gran = si.dwAllocationGranularity ? si.dwAllocationGranularity : 0x10000;
+    uintptr_t start = ((uintptr_t)g_base & ~(gran - 1));
+    for (uintptr_t d = gran; d < 0x70000000u && !stub; d += gran) {                 /* below the exe, then above it */
+        if (start > d) stub = VirtualAlloc((void *)(start - d), 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        if (!stub) {
+            uintptr_t up = ((uintptr_t)(g_text.p + g_text.n) + d) & ~(gran - 1);
+            stub = VirtualAlloc((void *)up, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        }
+        if (stub) {
+            long long a = (long long)(stub - (hi + 5)), b = (long long)(stub - (lo + 5));
+            if (a < INT32_MIN || a > INT32_MAX || b < INT32_MIN || b > INT32_MAX) { VirtualFree(stub, 0, MEM_RELEASE); stub = NULL; }
+        }
+    }
+    if (!stub) return "no memory near the exe for the stub";
+    stub[0] = 0xFF; stub[1] = 0x25; *(uint32_t *)(stub + 2) = 0;                   /* jmp qword [rip+0] */
+    *(uint64_t *)(stub + 6) = (uint64_t)(uintptr_t)hk_isactive;
+    DWORD old;
+    VirtualProtect(stub, 0x1000, PAGE_EXECUTE_READ, &old);
+    FlushInstructionCache(GetCurrentProcess(), stub, 14);
+    orig_isactive = (IsActiveFn)g_isactive;
+    for (int i = 0; i < g_nsites; i++) {
+        uint8_t *p = g_sites[i];
+        if (!VirtualProtect(p + 1, 4, PAGE_EXECUTE_READWRITE, &old)) return "VirtualProtect on a call site failed";
+        *(int32_t *)(p + 1) = (int32_t)(stub - (p + 5));
+        VirtualProtect(p + 1, 4, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), p, 5);
+    }
+    return NULL;
 }
 
 static void install(void)
@@ -592,6 +776,18 @@ static void install(void)
         }
         logf_("  visors ON: a held unit's visors are marked inactive (visor +0x%X bit 15, vector at sensor +0x%X): no sight cones | client sensors %s",
               o_vref, o_vvec, cl ? "hooked too" : vt_client ? "NOT hooked" : "none in this exe");
+        if (!cfg_vis_crewed) logf_("  visors crewed: Crewed=0 (a visor whose crew seat is occupied stays active)");
+        else if (g_crew_err) logf_("  visors crewed NOT active: %s", g_crew_err);
+        else {
+            const char *pe = patch_isactive();
+            if (pe) logf_("  visors crewed NOT active: %s", pe);
+            else logf_("  visors crewed ON: visor IsActive exe+0x%llX, %d call site(s) sent through the held-mark test (occupied seats hidden too)",
+                       OFF(g_isactive), g_nsites);
+        }
+        if (!cfg_vofflen) logf_("  visor_off: OffPrefix empty, off");
+        else if (g_vname_err) logf_("  visor_off NOT active: %s", g_vname_err);
+        else logf_("  visor_off ON: tag %s<visor name> switches that visor off (name at visor +0x%X, mark bit 14)%s",
+                   cfg_voff, o_vname, (cfg_vis_crewed && !g_crew_err) ? "" : " - seatless visors only (IsActive not wrapped)");
     }
 }
 
@@ -622,6 +818,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
 static int g_clears;
 static void fake_clear(void *s) { (void)s; g_clears++; }
 static uint64_t fake_quant(void *s) { (void)s; return 0; }
+static int g_fake_calls;
+static uint8_t fake_isactive(void *v) { (void)v; g_fake_calls++; return 1; }
 
 static __attribute__((aligned(16))) uint8_t g_sensor[0x400], g_actor[0x4000], g_tag[3][TAG_SIZE], g_brain[0x800];
 static void set_tags(int n, const char **names)
@@ -630,7 +828,9 @@ static void set_tags(int n, const char **names)
     *(uint8_t **)(c + TC_SELF_A) = c; *(uint8_t **)(c + TC_SELF_B) = c;
     for (int i = 0; i < n; i++) {
         MsString *s = (MsString *)(g_tag[i] + TAG_STR); memset(s, 0, sizeof *s);
-        s->size = strlen(names[i]); memcpy(s->u.buf, names[i], s->size + 1); s->cap = 15;
+        s->size = strlen(names[i]);
+        if (s->size > 15) { s->u.ptr = (char *)names[i]; s->cap = s->size; }                  /* 0.6: long tags on the heap, as the engine */
+        else { memcpy(s->u.buf, names[i], s->size + 1); s->cap = 15; }
     }
     *(uint8_t **)(c + TC_VEC_BEG) = g_tag[0]; *(uint8_t **)(c + TC_VEC_END) = g_tag[n];
 }
@@ -653,6 +853,11 @@ int main(int argc, char **argv)
         if (g_nt_err || o_brain != 0xDC8 || o_bflags != 0x398) { printf("  FAIL targetable bit not found as in 1.067\n"); bad = 1; }
         printf("  visors: ref +0x%X vector +0x%X client vtable %s %s\n", o_vref, o_vvec, vt_client ? "found" : "none", g_vis_err ? g_vis_err : "");
         if (g_vis_err || o_vref != 0x62 || o_vvec != 0x2D8) { printf("  FAIL visor offsets not found as in 1.067\n"); bad = 1; }
+        printf("  visors crewed: IsActive exe+0x%llX, %d call site(s) %s\n", g_isactive ? OFF(g_isactive) : 0ull, g_nsites, g_crew_err ? g_crew_err : "");
+        for (int i = 0; i < g_nsites; i++) printf("    call site exe+0x%llX\n", OFF(g_sites[i]));
+        if (g_crew_err || g_nsites < 1) { printf("  FAIL visor IsActive callers not found\n"); bad = 1; }
+        printf("  visor name: +0x%X %s\n", o_vname, g_vname_err ? g_vname_err : "");
+        if (g_vname_err || o_vname != 0x40) { printf("  FAIL visor name offset not found as in 1.069 (+0x40)\n"); bad = 1; }
     } else { o_off = 0x18; o_owner = 0x260; o_sensor = 0xDD0; o_tags = 0x1D0; }
     if (!o_bflags) { o_brain = 0xDC8; o_bflags = 0x398; }
     *(uint8_t **)(g_actor + o_brain) = g_brain; *(uint32_t *)(g_brain + o_bflags) = 0x8001;
@@ -811,6 +1016,49 @@ int main(int argc, char **argv)
         VK("visors: client sensor, tag -> marked, off byte untouched", R(0) == 0x8000 && g_sensor[o_off] == 0 && g_vis_marked == 3);
         set_tags(1, plain); hk_cquant(g_sensor);
         VK("visors: client sensor, tag gone -> shown", R(0) == 0 && R(2) == 3 && g_vis_marked == 0);
+        /* 0.5 [Visors] Crewed: the IsActive wrapper (engine function faked: "active" for every visor) */
+        orig_isactive = fake_isactive; set_tags(1, plain); hk_quant(g_sensor);
+        int c0 = hk_isactive(vis[0]) && hk_isactive(vis[1]) && hk_isactive(vis[2]) && g_fake_calls == 3;
+        VK("crewed: untagged -> engine answer for all three", c0);
+        set_tags(2, held); hk_quant(g_sensor); g_fake_calls = 0;
+        int c1 = !hk_isactive(vis[0]) && !hk_isactive(vis[1]) && !hk_isactive(vis[2]) && g_fake_calls == 0;
+        VK("crewed: held -> inactive, occupied seat (visor 2) too", c1 && OCC(2) == 1);
+        set_tags(1, plain); hk_quant(g_sensor); g_fake_calls = 0;
+        int c2 = hk_isactive(vis[2]) && g_fake_calls == 1 && R(2) == 3;
+        VK("crewed: tag gone -> engine answer again, seat count kept", c2);
+        g_fake_calls = 0; int c3 = hk_isactive(NULL) == 1 && g_fake_calls == 1;
+        VK("crewed: null visor passed to the engine", c3);
+        /* 0.6 visor_off_<name>: visor 0 "main", 1 "Radar" (no seat), 2 "driver" (occupied seat) */
+        if (!o_vname) o_vname = 0x40;
+        {   const char *vn[3] = { "main", "Radar", "driver" };
+            for (int i = 0; i < 3; i++) { MsString *m = (MsString *)(vis[i] + o_vname); memset(m, 0, sizeof *m);
+                m->size = strlen(vn[i]); memcpy(m->u.buf, vn[i], m->size + 1); m->cap = 15; } }
+        R(0) = 0; R(1) = 0; R(2) = 1; OCC(2) = 1; g_vis_marked = 0; g_vis_named = 0;
+        const char *ro[] = { "drop_pod", "visor_off_radar" }, *ro2[] = { "visor_off_radar", "sensor_off", "visor_off_driver" },
+                   *rx[] = { "visor_off_rada", "visor_off_radars", "visor_off_" };
+        set_tags(1, plain); hk_quant(g_sensor);
+        VK("visor_off: no tag, untouched", R(0) == 0 && R(1) == 0 && R(2) == 1 && g_vis_named == 0);
+        set_tags(2, ro); hk_quant(g_sensor); g_fake_calls = 0;
+        int n1 = hk_isactive(vis[0]) && !hk_isactive(vis[1]) && hk_isactive(vis[2]) && g_fake_calls == 2;
+        VK("visor_off: visor_off_radar -> only Radar (any case) marked + inactive", R(1) == 0x4000 && R(0) == 0 && R(2) == 1 && g_vis_named == 1 && n1);
+        hk_quant(g_sensor);
+        VK("visor_off: ticks while tagged, no double count", R(1) == 0x4000 && g_vis_named == 1);
+        set_tags(3, ro2); hk_quant(g_sensor);
+        VK("visor_off: + sensor_off + visor_off_driver", R(0) == 0x8000 && R(1) == 0xC000 && R(2) == 0xC001 && g_vis_named == 2 && g_vis_marked == 3);
+        set_tags(2, ro); hk_quant(g_sensor);
+        VK("visor_off: sensor_off + driver tag gone, radar stays", R(0) == 0 && R(1) == 0x4000 && R(2) == 1 && g_vis_named == 1 && g_vis_marked == 0);
+        set_tags(1, plain); hk_quant(g_sensor); g_fake_calls = 0;
+        int n2 = hk_isactive(vis[1]) && g_fake_calls == 1;
+        VK("visor_off: tag gone -> unmarked, engine answer", R(1) == 0 && g_vis_named == 0 && n2);
+        set_tags(3, rx); hk_quant(g_sensor);
+        VK("visor_off: near names / empty name match nothing", R(0) == 0 && R(1) == 0 && R(2) == 1 && g_vis_named == 0);
+        set_tags(2, ro); orig_cquant = fake_quant; g_sensor[o_off] = 0; hk_cquant(g_sensor);
+        VK("visor_off: client sensor marks it too, off byte untouched", R(1) == 0x4000 && g_sensor[o_off] == 0 && g_vis_named == 1);
+        set_tags(1, plain); hk_cquant(g_sensor);
+        VK("visor_off: client sensor, tag gone", R(1) == 0 && g_vis_named == 0);
+        cfg_vofflen = 0; set_tags(2, ro); hk_quant(g_sensor);
+        VK("visor_off: OffPrefix empty does nothing", R(1) == 0 && g_vis_named == 0);
+        cfg_vofflen = 10; set_tags(1, plain); hk_quant(g_sensor);
         *(uint8_t ***)(g_sensor + o_vvec) = NULL; *(uint8_t ***)(g_sensor + o_vvec + 8) = NULL;
         #undef VK
         #undef R

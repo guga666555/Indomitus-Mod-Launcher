@@ -48,9 +48,9 @@ FINAL = {
              ("TraceTag", "ai_trace"), ("TraceLines", "2000"), ("CeasefireVeto", "1"), ("CostLine", "0")],
     "MeleeStance": [("Enabled", "1"), ("Log", "1"), ("SkipLinked", "1"), ("DrawFromBelt", "1"), ("SkipDirectControl", "1"),
                     ("SkipTags", "tp_jetpack,hidden,melee_disabled,disable_melee,valkyrie,sensor_off"),
-                    ("IgnoreTargetTags", "hidden,melee_disabled,valkyrie,sensor_off"), ("DiagManual", "0"), ("HookTiming", "1"),
+                    ("IgnoreTargetTags", "hidden,melee_disabled,valkyrie,sensor_off,air_vehicle"), ("DiagManual", "0"), ("HookTiming", "1"),
                     ("FastPass", "1"), ("ClientGate", "1"), ("Tag", "melee_stance"), ("AlwaysTag", "melee_always"),
-                    ("AutoMeleeTag", "melee_infantry,melee_auto"),
+                    ("AutoMeleeTag", "melee_infantry,melee_auto"), ("AutoMeleeAI", "1"),
                     ("MeleeAmmoTags", "melee_light,melee_heavy,medium_inf_melee_target,medium_veh_melee_target,heavy_veh_melee_target"),
                     ("DrawOnToggle", "1"), ("DrawCooldownMs", "3000"), ("DrawButton", "melee_toggle")],
     "Charge": [("Enabled", "1"), ("Tag", "has_melee_weapon"), ("MeleeInHand", "1"), ("PlayerUnits", "1"), ("CooldownMs", "2000"),
@@ -64,7 +64,7 @@ FINAL = {
     "ShieldMelee": [("Enabled", "0"), ("SeeThroughTag", "forcefield")],
     "Downed": [("Enabled", "1"), ("Tag", "start_personage")],
     "BlowReach": [("Enabled", "1"), ("Near", "45"), ("Medium", "45"), ("Far", "45")],
-    "AutoDraw": [("Enabled", "1"), ("PlayerUnits", "0"), ("HoldMs", "3000"), ("Distance", "100"), ("Item", "melee"), ("Probe", "1"),
+    "AutoDraw": [("Enabled", "1"), ("PlayerUnits", "0"), ("HoldMs", "2000"), ("Distance", "100"), ("Item", "melee"), ("Probe", "1"),
                  ("ProbeMs", "300"), ("ProbeCooldownMs", "4000"), ("NoMeleeMs", "20000"), ("ProbeAnyRange", "0"), ("KnownMs", "300000"),
                  ("OrderPoll", "1"), ("PollMs", "250"), ("BlindCheckMs", "8000"), ("Proximity", "1"), ("EscalateMs", "1500"),
                  ("LeaveFactor", "1.5"), ("Tick", "1"), ("TickMs", "100"), ("FightOrder", "1"), ("FightCooldownMs", "1500"),
@@ -78,15 +78,19 @@ FINAL = {
     "meleechase": [("enabled", "1"), ("log", "1"), ("console", "0"), ("verbose", "1"), ("crash_log", "1"), ("log_chase", "1"),
                    ("melee_tag", "melee"), ("vehicle_melee_tag", "veh_melee"), ("vehicle_chase", "1"), ("repath_fraction", "0.25"),
                    ("repath_min_m", "1"), ("repath_max_m", "10"), ("repath_interval_ms", "500"), ("repath_interval_close_ms", "200"),
-                   ("close_range_m", "10"), ("contact_factor", "0.5"), ("lead_seconds", "0.6"), ("lead_max_m", "6"),
+                   ("close_range_m", "10"), ("contact_factor", "0.5"), ("hull_goal", "1"), ("hull_goal_reach", "0.9"),
+                   ("ring_step_m", "1"), ("ring_max_m", "25"), ("ring_slack_m", "1"), ("ring_still_m", "0.5"), ("ring_fail_ms", "1500"),
+                   ("lead_seconds", "0.6"), ("lead_max_m", "6"),
                    ("pursue_retreating", "1"), ("retreat_speed_mps", "0.3"), ("chase_always", "1"), ("chase_run_mode", "2"),
-                   ("hold_ranged_in_melee", "1"), ("hold_ranged_reach_factor", "1.0"), ("smooth_repath", "1"), ("weapon_priority", "1"),
+                   ("hold_ranged_in_melee", "1"), ("hold_ranged_reach_factor", "1.0"), ("hull_melee", "1"), ("hull_melee_min_facing", "-2"),
+                   ("chassis_halt", "1"), ("chassis_halt_tags", "chassis_halt"),
+                   ("smooth_repath", "1"), ("weapon_priority", "1"),
                    ("prop_prioritize_melee", "ai_prioritize_melee"), ("prop_prioritize_ranged", "ai_prioritize_ranged")],
     "PenFilter": [("Enabled", "1"), ("Log", "1"), ("LogVerdicts", "400"), ("PierceTag", "pierce"), ("ExemptTags", "melee_light,melee_heavy,melee"),
                   ("HookRowFilter", "1"), ("HookAimCheck", "1"), ("HookAimPriority", "1"), ("HookExhaust", "1"), ("ExhaustStop", "1"),
                   ("HookApproach", "0"), ("AimPriority", AIM_PRIORITY), ("VerdictHoldMs", "8000"), ("HoldDistanceM", "15"),
                   ("CacheMs", "60000"), ("UnreachableMs", "3000"), ("PierceRule", "1"), ("PlayerUnits", "1"), ("SkipDirectControl", "1"),
-                  ("Facing", "1"), ("MeleeForceAim", "1")],
+                  ("Facing", "1"), ("MeleeForceAim", "1"), ("ShieldTag", "ion"), ("SkipVolumes", "ram,select")],
 }
 
 # a value of a module ini that 5.1 changes: the reason, written as a note line above the key (an override without a reason
@@ -94,11 +98,19 @@ FINAL = {
 OVERRIDES = {
     ("autodraw", "probeanyrange"): ("1", "0"),
     ("meleestance", "automeleetag"): ("melee_infantry", "melee_infantry,melee_auto"),   # Alex, Nov 21 2026
+    ("autodraw", "holdms"): ("3000", "2000"),   # Alex, Nov 30 2026: "can we change it from 3s to 2s" (gem_melee 0.1.25)
     ("penfilter", "aimpriority"): (AIM_PRIORITY_011, AIM_PRIORITY),                    # Alex, Nov 22 2026: guns before tracks
+    ("meleestance", "ignoretargettags"): ("hidden,melee_disabled,valkyrie,sensor_off", "hidden,melee_disabled,valkyrie,sensor_off,air_vehicle"),   # Alex, Nov 30 2026: aircraft are no melee targets (gem_melee 0.1.23)
 }
 
 # a key gem_melee adds to a module section (no snapshot ini has it): written right after the named key, under its note lines
 ADDED = {
+    ("meleestance", "automeleetag"): [("AutoMeleeAI", [
+        "gem_melee 0.1.25 (Alex, Nov 30 2026: \"do it for all units\"): 1 = the rule above holds for a human player's units only (brain",
+        "control = user, the {if user_control} test); every AI-controlled human may melee: the fight-range auto-draw ([AutoDraw], 5 m)",
+        "puts its melee weapon in hand and a melee weapon in hand lets it charge ([Charge]). [Zerg] (the 80 m charge) still needs its",
+        "own Tag. 0 = every unit needs a stance or an AutoMeleeTag tag (0.1.24). The code default is 0: keep this key.",
+    ])],
     ("charge", "moverefreshfraction"): [("MoveRefreshMaxUnits", [
         "gem_melee 0.1.1 (port edit S23; Alex, Nov 21 2026: a stance marine sent in from far kept running to where the enemy had been):",
         "... and never more than this many units (0 = no upper limit, the 0.7.42 rule). With the share alone a run ordered 53 m out",
@@ -147,12 +159,68 @@ ADDED = {
         "never more. Switching the stance off cancels the unit's queue while an order of the dll's is in it, then the gun comes",
         "back. 0 = always appended (0.1.5).",
     ])],
+    ("meleechase", "hold_ranged_reach_factor"): [("hull_melee", [
+        "gem_melee 0.1.21: 1 = the hull melee hooks of 0.1.14-0.1.19 are installed (a melee weapon of a walker / fauna unit with a",
+        "part of a wide target in reach is selected, counts as in range, reports its aim as settled and passes the shot's range",
+        "test). 0 = none of them goes in: such a unit swings only where the engine's own tests against the target's centre pass.",
+        "They install only together with hold_ranged_in_melee=1 (as before).",
+    ]), ("hull_melee_min_facing", [
+        "gem_melee 0.1.21: the aim status of such a weapon is answered 'settled' only when the nearest part of the target lies no",
+        "further off the unit's heading than this (cosine of the angle: 1 = dead ahead, 0 = 90 degrees to the side, -1 = straight",
+        "behind). -2 = no test (0.1.20: in the Nov 24 2026 game 6 of 30 logged swings went at a part behind the unit). The log's",
+        "`hull melee fire:` line counts the swings answered with the part behind the unit, and the ones this key refused.",
+    ]), ("chassis_halt", [
+        "gem_melee 0.1.28 (Alex, Dec 1 2026: \"vehicles doing melee actions that disable their chassis still slide forwards with",
+        "inertia\"): 1 = a tracked-chassis walker (dreadnought, Knight, stalk tank) whose chassis is switched off ({chassis_work 0})",
+        "while it carries one of chassis_halt_tags stops in that same tick: speed, turn rate, velocity and the engine's roll-on",
+        "(up to ~2 s of drive after the switch-off, then a coast) are zeroed before the chassis' move step. Foot chassis (ogryns,",
+        "Bullgryn, Bloodcrusher) are not touched. 0 = the hook is not installed (0.1.27 behaviour).",
+    ]), ("chassis_halt_tags", [
+        "gem_melee 0.1.28: entity tags (comma list, at most 8 words of at most 47 characters); a unit carrying one stops at once",
+        "whenever its chassis is off. 0.1.29 (Alex, Dec 1 2026: \"disable the roll on for engine breaks, stuns and leg loss for",
+        "walkers too\"): chassis_halt, which every dreadnought, Knight and stalk tank adds at spawn (mech_main.inc, the stalk tank",
+        "blocks), so engine breaks, stuns, leg loss and swings all stop them dead. 0.1.28 listed the swing tags",
+        "melee_sync_anm_is_playing,dread_stomp_busy,attacking. Needs weapon_priority=1 (the entity tag list is found with it).",
+    ])],
+    ("meleechase", "contact_factor"): [("hull_goal", [
+        "gem_melee 0.1.27 (Alex, Dec 1 2026: \"they themselves will walk into the range in which they can hit a vehicle and swing\"):",
+        "1 = against a vehicle-class target (vehicle, walker, fauna; not aircraft) a melee unit walks to a ring round the target's",
+        "centre and swings when it stands on it. The ring starts at reach x hull_goal_reach and grows by ring_step_m each time an",
+        "approach to it ends with neither the unit nor the target moving (no path: the ring lay inside the target), so the unit",
+        "ends up against the hull. No tank part is measured for the walk (0.1.26 stopped a dreadnought 10 m from a Leman Russ).",
+        "Humans keep contact_factor. 0 = off (0.1.25 behaviour).",
+    ]), ("hull_goal_reach", [
+        "gem_melee 0.1.27: the first ring = this share of the unit's melee reach (its longest melee weapon's range).",
+    ]), ("ring_step_m", [
+        "gem_melee 0.1.27: metres the ring grows after an approach that found no path.",
+    ]), ("ring_max_m", [
+        "gem_melee 0.1.27: the ring never grows past this (metres round the target's centre).",
+    ]), ("ring_slack_m", [
+        "gem_melee 0.1.27: a unit this close to its ring (metres) stands on it: it holds and its melee weapons are in reach.",
+    ]), ("ring_still_m", [
+        "gem_melee 0.1.27: unit and target moved less than this (metres) since the last approach = that approach found no path.",
+    ]), ("ring_fail_ms", [
+        "gem_melee 0.1.27: only an approach that follows the last one within this many ms counts as a failed one.",
+    ])],
     ("penfilter", "facing"): [("MeleeForceAim", [
         "gem_melee 0.1.12 (Alex, Nov 22 2026: dreadnoughts stood in front of a Baneblade and did not swing): the melee weapon of",
         "a vehicle-brain unit (walker, fauna) is a gun on a fixed foresight; against a vehicle the engine's aim solver can refuse",
         "every near part (elevation limit, no ballistic solution), and without an aim nothing fires. 1 = such a pick keeps its",
         "aim when the solver refuses it (the part is inside the picker's range check; a swing needs no firing solution).",
-        "0 = the solver's answer stands. The [pen] M log line counts both."])],
+        "0 = the solver's answer stands. The [pen] M log line counts both."]),
+        ("ShieldTag", [
+        "gem_melee 0.1.24 (Alex, Nov 30 2026: the Avenger shot at Knights it cannot penetrate; \"i want units to shoot the ion",
+        "shield even if they cant pen the knights\"): volume tag of shield panels (Knight ion shield `ion_s<seg>_<row>`). A panel",
+        "is up while the target carries one of the tags it shares with other panels (the Knight script adds `ion_front` /",
+        "`ion_right` / `ion_rear` / `ion_left` while that arc is on). Hook A: when no hull volume can be pierced but a panel is up,",
+        "the ammo is allowed (B then judges each pick on the real trace: the panel hit first = pierce). Hook X: panels never",
+        "count, so a pick whose tries all reached the hull ends in REJECT and stops the weapon. A held verdict is dropped as soon",
+        "as the set of up panels changes (arc turned, shield collapsed or back). Needs the chase module's entity tag test.",
+        "Empty = off."]),
+        ("SkipVolumes", [
+        "gem_melee 0.1.24: volume names or tags that are never armour (vehicle.ext makes `ram` and `select` clear boxes with no",
+        "thickness). Until 0.1.23 hook A counted the `ram` box as a volume every round pierces, so A allowed every ammo against",
+        "every vehicle and X never ended in REJECT. Empty = count them again (the 0.1.23 behaviour)."])],
 }
 
 # note lines written right above a key of a module ini (its own comments stay as they are)
@@ -200,7 +268,7 @@ SECTION_NOTES = {
 }
 
 HEADER = [
-    "GEM Melee 0.1.20 settings: gem_melee.dll = GEM MeleeStance 0.7.42 (stance) + GEM MeleeChase 0.5.4 (chase) + GEM PenFilter 0.1.1",
+    "GEM Melee 0.1.29 settings: gem_melee.dll = GEM MeleeStance 0.7.42 (stance) + GEM MeleeChase 0.5.4 (chase) + GEM PenFilter 0.1.1",
     "(pen) in one dll. Lives next to gem_melee.dll (the Indomitus launcher payload folder; a hosted MP server reads its copy in",
     "<payload>\\server\\). Read by call_to_arms.exe, call_to_arms_ed.exe and call_to_arms_server.exe.",
     "",
@@ -360,6 +428,10 @@ def port_reads(sec, key):
         with open(os.path.join(GM, "src", "pen", "pen.c"), "rb") as f:
             t = f.read().decode("latin1")
         return re.search(r'(?:\bGI\(\s*|GetPrivateProfileStringA\(\s*"PenFilter"\s*,\s*)"%s"' % re.escape(key), t, re.I) is not None
+    if sec.lower() == "meleechase":                           # gem_melee 0.1.21: chase reads its keys through ini_int / ini_float / ini_str("key", ...)
+        with open(os.path.join(GM, "src", "chase", "mc", "main.c"), "rb") as f:
+            t = f.read().decode("latin1")
+        return re.search(r'\bini_(?:int|float|str)\(\s*"%s"' % re.escape(key), t, re.I) is not None
     with open(os.path.join(GM, "src", "stance", "stance.c"), "rb") as f:
         t = f.read().decode("latin1")
     return re.search(r'GetPrivateProfile(?:Int|String)A\(\s*"%s"\s*,\s*"%s"' % (re.escape(sec), re.escape(key)), t, re.I) is not None

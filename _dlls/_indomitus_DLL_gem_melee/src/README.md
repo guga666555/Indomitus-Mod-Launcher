@@ -1,4 +1,4 @@
-# GEM Melee 0.1.20
+# GEM Melee 0.1.29
 
 `gem_melee.dll` is GEM MeleeStance 0.7.42, GEM MeleeChase 0.5.4 and GEM PenFilter 0.1.1 in one engine hook DLL for Call to
 Arms: Gates of Hell 1.069 (the Indomitus launcher payload; game, editor and dedicated server, one file for all three exes).
@@ -104,7 +104,139 @@ each); entity tag `melee_hold` (the vehicle melee button's off side) = ranged pr
 front (it cannot shoot, so the order never ends) and the dll's melee order waited behind it. `front_kind` 5 = someone else's
 eAttack in front: the dll's order takes its place (flags 5).
 
-Test results of this build (after the review fixes, design\reports\REVIEW_fixes.md, and the start-up fix, design\reports\
+0.1.29 (Dec 1 2026, Alex: "disable the roll on for engine breaks, stuns and leg loss for walkers too"). Only the default of
+`[meleechase] chassis_halt_tags` changes: `chassis_halt`, a tag every dreadnought, Knight and stalk tank adds at spawn (mod:
+mech_main.inc `{"mech_tank"}`, the two stalk tank blocks in 40k_vehicle_specifics.inc). So the 0.1.28 halt now applies to every
+chassis-off of those units (engine or mover break, crew stun, leg loss, engine switched off, swings), not only to swings. No code
+path changed. Sentinels (eChassisTrack, `mobility_tank`) carry no tag and roll on as before.
+Offline (zig 0.14.0, GOH_BIN = the D: install): INI OK 167 keys, PORT CHECK OK (chase rehashed, no new rule), self-test ALL OK,
+PARITY: only the five P-1 reference runs fail (D: vs C: game path); hook ON with `tags chassis_halt` on all three exes, 48
+patches per exe. dll 345600 bytes, sha256 25ee1682; ini 8b45fa0a. Not run in game.
+
+0.1.28 (Dec 1 2026, Alex picked "GEM Melee fix" for "vehicles doing melee actions that disable their chassis still slide forwards
+with inertia"). A moving tracked-chassis walker (eChassisTrack: dreadnoughts, Knights, Blood Pact stalk tanks) whose swing script
+runs `{chassis_work 0}` gets the engine's roll-on from the base chassis tick: up to ~2 s of drive at the brake rate toward Fast
+speed, veering in the second half, then a coast.
+- chase (`install_halt`, `halt_step`): a pre-hook on slot 70 of the one eChassisTrack vtable (the move step, called only by the base
+  chassis tick, inside the quant). When the chassis is off (+0x3C0 bit0) and still moving (speed +0x830 or turn +0x834 not 0, or a
+  roll-on running: +0x8BC bit0) and the owner entity carries a `[meleechase] chassis_halt_tags` tag (`melee_sync_anm_is_playing`
+  dreadnought / Knight swing, `dread_stomp_busy` Hellfire stomp, `attacking` stalk tanks), speed, turn, velocity (+0x20..+0x28)
+  and roll-on bits 0-3 are zeroed before the original runs: the unit stops in that tick and orders cannot drive it while the
+  chassis is off. eChassisHumanCarrier shares the function but keeps its own slot; eChassisFoot (ogryns, Bullgryn, Bloodcrusher)
+  is not touched. Chassis on = one load and a branch. Log (40 per process): `unit P (id 0xN): chassis off with tag "x" - halted
+  (speed, turn before; roll-on was running / no roll-on; N halts so far)`.
+- Finders (each must match exactly once, else `chassis halt OFF (reason)`): the RTTI vtable once, its slot 70 starting with the
+  move step's head bytes (matched once in .text), the base tick's +0x1C0 / +0x64 / +0x830 block at fn+0xD, its chassis-off branch
+  (+0x3C0 bit0, +0x8BC bit0), the `{chassis_work}` handler (+0xDE0 / +0x10 / +0x3C0 bit0), vt[19]'s reset (+0x20..+0x28, the
+  +0x830 / +0x834 qword), vt[53] ClearVelocity (+0x20 / +0x24 / +0x28), the move step's speed, turn and roll-on tests; one pass
+  over .text. Needs chase's entity tag offset (`no entity tag offset` = OFF).
+- ini `[meleechase] chassis_halt=1` (0 = not installed), `chassis_halt_tags=melee_sync_anm_is_playing,dread_stomp_busy,attacking`
+  (at most 8 words). Tags are simulation state: every MP machine and the server should run this build (the host's placement wins).
+Offline (zig 0.14.0, GOH_BIN = the D: install): INI OK 167 keys, PORT CHECK OK (new chase rules V1-V3, C22 grown), self-test ALL OK,
+PARITY: only the five P-1 reference runs fail, identical to the baselines once the game path (D: vs C:) is normalised; 48 patches
+per exe (the new one `melee chassis halt slot` at exe+0x11060B0 / ed +0xF649A0 / server +0xE04A30). dll 345600 bytes, sha256
+5f4a8c7b; ini 1ad870f6. Not run in game.
+
+0.1.27 (Dec 1 2026, Alex on 0.1.26: "he's stopping to attack 10 m from the tank", "keep it simple"). Against a vehicle-class target
+(not aircraft) the walk measures no parts: the approach goal is a ring round the target's centre, first reach x `hull_goal_reach`
+(0.9), grown by `ring_step_m` (1 m) whenever the next approach comes within `ring_fail_ms` with neither unit nor target moved
+`ring_still_m` (no path), up to `ring_max_m`; on its ring (+ `ring_slack_m`) the unit holds and its melee weapons count as in reach
+of that target in the selection, evaluation, range, aim status and shot range hooks. Pen, log only: `hull point:` names the nearest
+part. Offline: INI OK 165 keys, port check OK (rules Y1-Y3), run-test OK, parity only the five path-only P-1 lines.
+
+0.1.26 (Dec 1 2026, Alex: "build 0.1.26 and the combined launcher"). Chase: against a vehicle-class target the approach goal circle =
+the target's hull depth on the unit's side (capped at 15 m) + reach x 0.9 (`hull_goal`, `hull_goal_reach`, `hull_goal_depth_max_m`;
+replaced by the ring in 0.1.27). Stance (`order_poll`): under a foreign non-attack front order an enemy inside Distance x
+LeaveFactor keeps the blade. Offline: INI OK 161 keys, port check OK (chase W1-W4, stance V1-V3), run-test ALL OK, parity only the
+five path-only P-1 lines.
+
+0.1.25 (Nov 30 2026, Alex: bots do not draw melee weapons at point blank; "do it for all units", "can we change it from 3s to
+2s"). Built on 0.1.24 (another session's Knight ion shield pen work: `dll_hooks.md` "GEM Melee 0.1.24").
+- stance: `[MeleeStance] AutoMeleeAI` (new key, code default 0, shipped 1): `may_melee` answers yes for every AI-controlled human
+  (brain +0x398 & 3 != 1, the `{if user_control}` test); a human player's unit still needs the stance or an AutoMeleeTag tag. So any
+  AI soldier with a melee weapon gets the fight-range auto-draw (enemy within `[AutoDraw] Distance` 5 m: guns refused, melee drawn,
+  back to the gun HoldMs after the last such sighting) and, with the melee weapon in hand, the charge within 2 x Distance. `[Zerg]`
+  (80 m) still needs its own Tag `melee_infantry`. Start-up log line `no-melee rule for human players' units only (AutoMeleeAI=1)`.
+- ini: `[AutoDraw] HoldMs` 3000 -> 2000.
+Offline: INI OK 158 keys, PORT CHECK OK (stance rules Y1-Y4), self-test ALL OK, PARITY OK apart from the five path-only P-1 lines.
+dll 331776 bytes, sha256 b94c00f6; ini 92196a28.
+
+0.1.23 (Nov 30 2026, Alex's editor check 4 on 0.1.22 - a walker under an aircraft - then "we can just have the melee orders
+ignore anything with an air_vehicle tag"). The 0.1.21 overhead rule held (no forced swing at the aircraft), but a melee-priority
+dreadnought took about 13 approach orders to melee reach in 12 s under a Valkyrie hovering 6.3 m away on the ground plane:
+`apply_priority` takes min(3D distance, `tgt_dist`), and `tgt_dist` falls back to the flat centre distance when every part is
+left out as overhead. A target entity tagged `air_vehicle` (script tag: every Valkyrie / Stormtalon / Fury / Thunderhawk /
+Marauder on spawn, conquest's airborne units) is no melee target any more:
+- chase, `vs_tick`: no melee priority against it (`apply_priority` is skipped) and the engine's own approach to melee reach is
+  cancelled (log, 20 lines: `target tagged air_vehicle - approach to melee reach (x m) cancelled`); no chase, no `log_no_melee`.
+- chase: `tgt_wide` is false for it and `hull_pt` (in place of `core_hull_point` in `tgt_dist`, `sel_wrap`, `rwt_wrap`,
+  `hull_melee_aimer`) answers -1, so none of the 0.1.14-0.1.19 hull-melee hooks acts on it; the hold-ranged-fire rule in
+  `st_wrap` never holds against it (a melee-priority unit under an aircraft kept its guns quiet within its melee reach).
+- stance: ini only, `[MeleeStance] IgnoreTargetTags` gains `air_vehicle` (`valkyrie` was already there).
+The tag name is fixed in the code (`g_tagAir`, like `melee_hold`). Tags are simulation state: every MP machine needs this build.
+Offline (zig 0.14.0, GOH_BIN = the D: install): INI OK 155 keys, PORT CHECK OK, self-test ALL OK, PARITY OK apart from the five P-1
+lines whose only difference from the baselines is the game path they print. dll 326656 bytes, sha256 3ad47166.
+
+0.1.22 (Nov 27 2026, Alex's MP test run on 0.1.20 crashed at 19:03; "Yes, build 0.1.22"). Access violation reading 0x31 at
+gem_melee.dll+0x1160C on the quant thread, `scene:quant:vehicle:buq > brain:beo(eMoveTask)`: the chase module's hook on the
+approach order's update (`mt_update`) took the target entity out of the unit's target record for the hull distance (0.1.10)
+and read its flags; the pointer was 1. MeleeChase had only ever compared that pointer outside the brain's own tick. The unit
+was a melee-priority fauna unit running at an infantry target 25 m away. 0.1.20 and 0.1.21 both have it.
+- `mt_update` no longer reads the record's entity. `vs_tick` (the brain's tick, where the engine reads that entity itself)
+  measures the hull distance and keeps it in the unit's track slot (`hull_note`: the distance, the sim clock, the pointer for
+  comparing); the order's update takes it from there while it is at most 1 s old and for the same target (`hull_cached`), else
+  the distance to the record's position, as MeleeChase 0.5.4 did. Log (10 lines): `approach order measures to the hull from the
+  brain's last tick`.
+- `ent_plausible`: every target entity pointer the hull-melee hooks take from a record, an aim description or a call argument
+  (`tgt_dist`, `tgt_wide`, `sel_wrap`, `rwt_wrap`, `hull_melee_aimer`) is read only when it is not a small number, is aligned and
+  starts with a vtable in the exe's .rdata (checked on the crash dump: the unit's first word is exe+0x1100E38).
+Why the record held 1 is not traced (the dump does not hold the brain's memory). Checked in the binary: the 0.1.20 hook has the
+flag read at +0x1160C, the 0.1.22 hook has no byte read at [reg+0x30] at all. Offline: `build.py all` exit 0.
+
+0.1.21 (Nov 27 2026, QC of 0.1.20: offline suite, the Nov 22-24 logs, a source review of the 0.1.1-0.1.20 edits; Alex: "Yes, build
+0.1.21"). Nothing here has been run in game yet.
+- stance, a downed unit gets no charge order: the charge path tested the TARGET for `start_personage`, never the unit, and the
+  engine's AddOrder refuses a downed unit. Alex's local game of Nov 22 has one player unit with 77 melee orders refused in a row
+  over 6.5 min (every 1.7 s, to the end of the match). `charge_note` queues nothing for a downed unit and `charge_flush` drops
+  its entry. The charge line now says `NOT BUILT (the order maker returned none)` when no order object came back (it said
+  `REFUSED by AddOrder` for both), and a refused / not built order gets a `  ^ not given: unit now has ...` line (40 per mission).
+- stance, order pile-up through the late path: the first scan of a quant cleared `g_sm_defer` before `charge_flush` skipped the
+  scanning unit's own entry, so that unit's kept re-aim / replace was never done inside the quant; after 0.6 s it was appended,
+  and for the dll's own run order in front (front_kind 1) without the one-order limit: a pair of orders per round, up to 16.
+  Now the skipped entry re-arms the flush for the next scan of the quant, and the late path gives nothing while one order of
+  the dll's already waits (log `no order, one of the dll's already waits behind its own run order (no scan came by ...)`,
+  counted with `its own fight` on `hb: re-aims`). Neither log of Nov 22 shows the pile-up (`appended for want of a scan 0`).
+- stance, orders known by address only: `front_kind` drops orders that have left the queue from `own[]` (and all of them when
+  the queue is empty), the in-place re-aim needs the dll's newest order (`last_o`) still queued, and `last_of` no longer gives
+  a slot away while its run is being re-aimed in place (a chase of over 60 s). A freed order's address comes back for other
+  orders; with an old address in the list someone else's order could be replaced (flags 5) or re-aimed. Narrower, not closed:
+  an address reused inside one unit's queue between two charge orders is still taken for the dll's.
+- stance, the stance switched off: a unit outside the stance is queued only with its melee weapon in hand, so an entry flushed
+  after it put the weapon away (a `melee_auto` marine after the switch-off click) is dropped; it drew the melee weapon again.
+- stance: the lead samples and the per-mission line budgets are cleared with the other tables on a new battle.
+- chase, hold at the hull: `chase_always` (melee units close in to 90 % of their reach) gave a new approach every tick to a unit
+  between 0.9 and 1.0 x reach of a part of a wide target, undoing the 0.1.12 hold and pushing it into the hull. In reach of a
+  part of a wide target that is not getting away, the hold stands. Against a target measured to its centre nothing changes.
+- chase, forced fire: the fire line was answered clear for every melee aimer in reach, also when the engine itself said aimed
+  or not ready; now only for a status this call forced (it has fired 0 times in every log so far).
+- chase, `[meleechase] hull_melee` (1; 0 = none of the 0.1.14-0.1.19 hooks is installed) and `hull_melee_min_facing` (-2 = no
+  test, the shipped value): the aim status is not forced when the nearest part lies further off the unit's heading than this
+  cosine. Shipped OFF: whether the engine turns a walker towards a target it holds at is not known, and a unit that stops
+  swinging is the bug of 0.1.10-0.1.17. The `hull melee fire:` line now counts the swings answered with the part behind the
+  unit (6 of 30 logged ones in the Nov 24 game) and the ones the key refused.
+- pen, the hull point (`core_hull_point`, what stance and chase measure melee reach to): parts tagged `no_target` (gun barrels,
+  track guards, skirts), parts more than 8 m above or below the unit (an aircraft overhead) and parts more than 30 m from the
+  target's own position (the Nov 24 log has a 6 m fist `in reach` of a target whose centre was 46 m away) are left out.
+- pen: a `+tag` part counts for the ammo verdict only while hook P can offer it; a blocked volume is remembered together with
+  the target's volume count (a cut limb shifts the indices, the entry was then another part's for up to CacheMs).
+Not changed, known: the weapon-selection redirect (`sel_wrap`, 0.1.14 / 0.1.19) has never fired in any log (the reviewer's
+reading of the call site: its aim argument is a point, not an entity); it stays installed because the evaluation-range hook
+goes in with it and does fire. `fire mode +0x0` on the game and server exes is a finder miss in a log-only field. The 0.1.20
+rule (someone else's attack order in front is replaced with flags 5) also drops what was shift-queued behind that order.
+Offline: `build.py all` exit 0 (INI OK 155 keys, PORT CHECK OK, self-test ALL OK, PARITY OK); 47 patches per exe as 0.1.20.
+
+Test results of the 0.1.0 build (sections 7's numbers are that build's: 26 patches, 270848 bytes; 0.1.21 has 47 patches, 324096
+bytes) (after the review fixes, design\reports\REVIEW_fixes.md, and the start-up fix, design\reports\
 STARTUP_batch.md): every offline test passes (`build.py all`:
 ini check, port check, self-test `ALL OK`, parity `PARITY OK`; section 7); the in-game checks of section 7 have not been run yet.
 

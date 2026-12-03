@@ -39,6 +39,13 @@ int chase_attach(void)                                                  /* gem_m
     if (g_repathMsClose < 50) g_repathMsClose = 50; if (g_repathMsClose > 10000) g_repathMsClose = 10000;
     g_closeRange = ini_float("close_range_m", 10.0f, 0.0f, 200.0f) * WORLD_SCALE;
     g_contact = ini_float("contact_factor", 0.5f, 0.1f, 1.0f);
+    g_hullGoal = ini_int("hull_goal", 1);                                    /* gem_melee 0.1.26 */
+    g_hullGoalReach = ini_float("hull_goal_reach", 0.9f, 0.1f, 1.0f);
+    g_ringStep = ini_float("ring_step_m", 1.0f, 0.2f, 10.0f) * WORLD_SCALE;            /* gem_melee 0.1.27 */
+    g_ringMax = ini_float("ring_max_m", 25.0f, 1.0f, 100.0f) * WORLD_SCALE;
+    g_ringSlack = ini_float("ring_slack_m", 1.0f, 0.1f, 10.0f) * WORLD_SCALE;
+    g_ringStill = ini_float("ring_still_m", 0.5f, 0.05f, 5.0f) * WORLD_SCALE;
+    g_ringFailMs = (uint32_t)ini_int("ring_fail_ms", 1500);
     g_leadSec = ini_float("lead_seconds", 0.6f, 0.0f, 5.0f);
     g_leadMax = ini_float("lead_max_m", 6.0f, 0.0f, 50.0f) * WORLD_SCALE;
     g_pursue = ini_int("pursue_retreating", 1);
@@ -46,9 +53,13 @@ int chase_attach(void)                                                  /* gem_m
     g_chaseMode = ini_int("chase_run_mode", 2);
     g_wantHold = ini_int("hold_ranged_in_melee", 1);
     g_holdFactor = ini_float("hold_ranged_reach_factor", 1.0f, 0.2f, 5.0f);
+    g_hullMelee = ini_int("hull_melee", 1);                                   /* gem_melee 0.1.21 */
+    g_hmMinFace = ini_float("hull_melee_min_facing", -2.0f, -2.0f, 1.0f);
     if (g_chaseMode > 7) g_chaseMode = 2;
     g_recede = ini_float("retreat_speed_mps", 0.3f, 0.0f, 20.0f) * WORLD_SCALE;
     g_smooth = ini_int("smooth_repath", 1);
+    g_halt = ini_int("chassis_halt", 1);                                     /* gem_melee 0.1.28 */
+    ini_str("chassis_halt_tags", "chassis_halt", g_haltTagStr, sizeof g_haltTagStr);
     g_logChase = ini_int("log_chase", 1);
     g_wantPriority = ini_int("weapon_priority", 1);
     ini_str("prop_prioritize_melee", "ai_prioritize_melee", g_propMelee, sizeof g_propMelee);
@@ -76,6 +87,9 @@ int chase_attach(void)                                                  /* gem_m
         g_okPriority = prio && g_wantPriority;
         /* 0.5.4: the priority entity tags (vs_tick reads o_entTags, so before the hook goes live); not found = props only */
         int prioTags = g_okPriority && find_entity_tags();
+#ifndef FX_TEST
+        if (prioTags) core_ent_has_tag = ent_has_tag;                  /* gem_melee 0.1.24: pen reads shield arcs with it */
+#endif
         if (found && g_chaseMode >= 0 && !find_run_mode()) o_modeSlot = 0;
         g_okVehicle = found && install_vehicle();
         if (!g_okVehicle) g_okPriority = g_okClose = 0;
@@ -104,6 +118,7 @@ int chase_attach(void)                                                  /* gem_m
             else logf_("weapon priority entity tags    OFF (entity tag list not found) - def props only");
         }
         else logf_("weapon priority props          OFF (engine code not recognised)");
+        if (g_okVehicle) install_halt();                                  /* gem_melee 0.1.28: needs o_entTags (find_entity_tags) */
     }
     if (g_okVehicle) logf_("simulation change: every player of a multiplayer match needs this DLL");
     return g_okVehicle;                                                 /* gem_melee: chase module ON = vehicle part installed */

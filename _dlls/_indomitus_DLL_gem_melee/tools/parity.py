@@ -314,7 +314,8 @@ def p3_one(r, exe_path, inst_text, st_block, pen_block, chase_text):
     # both (the selection code is recognised on the editor exe only so far), each a 5-byte call redirect over the file's own bytes
     hull_names = ("melee weapon selection reach test", "melee range in the target evaluation", "melee range against a target",
                   "melee aim status slot", "melee fire line slot",   # 0.1.17: 5 + 5 aimer vtable slots (pointer writes)
-                  "melee shot range slot")                           # 0.1.18: 3 shooter vtable slots
+                  "melee shot range slot",                           # 0.1.18: 3 shooter vtable slots
+                  "melee chassis halt slot")                         # 0.1.28: the eChassisTrack move step slot
     hull = [p for i, p in enumerate(patches) if i not in used and p["mod"] == "chase" and p["name"] in hull_names]
     for p in hull:
         fb = exe.bytes_at(p["rva"], p["len"])
@@ -324,7 +325,7 @@ def p3_one(r, exe_path, inst_text, st_block, pen_block, chase_text):
             continue
         good = p["len"] == 5 and p["state"] == "WRITTEN" and fb is not None and fb == p["orig"] and fb[:1] == b"\xE8" and p["new"][:1] == b"\xE8"
         ok = r.check(good, f"P-3 {name}: gem_melee's own entry chase {p['name']} exe+0x{p['rva']:X}: a call redirect over the file's bytes") and ok
-    ok = r.check(len(hull) in (19, 21), f"P-3 {name}: hull-melee entries: {len(hull)} (6 range call sites, 10 aimer slots, 3 shooter slots, + the 2 selection hooks on the editor exe)") and ok
+    ok = r.check(len(hull) in (20, 22), f"P-3 {name}: hull-melee entries: {len(hull)} (6 range call sites, 10 aimer slots, 3 shooter slots, 1 chassis halt slot, + the 2 selection hooks)") and ok
     extra = [p for i, p in enumerate(patches) if i not in used and p not in hull]
     for p in extra:
         ok = r.check(False, f"P-3 {name}: unexpected entry {p['mod']} {p['name']} exe+0x{p['rva'] or 0:X} {p['state']}") and ok
@@ -427,7 +428,7 @@ time.sleep(0.3)
 print(log.read_text(encoding="latin-1") if log.exists() else "(no log)")
 '''
 LOADWANT = {
-    "plain": [r"\[core\] GEM Melee 0\.1\.20 \(stance 0\.7\.42, chase 0\.5\.4, pen 0\.1\.1\) loaded into python[^ ]*\.exe \(timestamp [0-9A-F]{8}\), ini .*gem_melee\.ini found$",
+    "plain": [r"\[core\] GEM Melee 0\.1\.29 \(stance 0\.7\.42, chase 0\.5\.4, pen 0\.1\.1\) loaded into python[^ ]*\.exe \(timestamp [0-9A-F]{8}\), ini .*gem_melee\.ini found$",
               r"\[core\] chase module off: python[^ ]*\.exe is not a call_to_arms exe$",
               r"\[core\] modules: chase OFF \(not a call_to_arms exe\), stance (ON|OFF), pen (ON|OFF) \| background thread ON \(",
               r"\[link\] R4 flip detector: ",
@@ -603,7 +604,7 @@ def live(r, log, tp_log=None):
     t = Path(log).read_text(encoding="latin-1")
     p4(r, t, LIVE)
     r.check(re.search(r"\[stance\] .*tick: .*vtable slot exe\+0xF381D0 hooked", t) is not None, "P-6 'tick: ... vtable slot exe+0xF381D0 hooked'")
-    r.check(re.search(r"\[core\] patches: (26|28|32|34|42|44|45|47) written, 0 refused", t) is not None, "P-6 '[core] patches: 26 (+ hull-melee redirects) written, 0 refused'")
+    r.check(re.search(r"\[core\] patches: (26|28|32|34|42|44|45|46|47|48) written, 0 refused", t) is not None, "P-6 '[core] patches: 26 (+ hull-melee redirects) written, 0 refused'")
     r.check(re.search(r"\[core\] runtime patch #\d+ stance H2 quant executor slot .* WRITTEN", t) is not None, "P-6 the [core] H2 runtime patch line")
     r.check(re.search(r"\[core\] code writes: (13|15|19|21) with the other threads suspended, 1 thread walk \(attach batch, ", t) is not None,
             "P-6 '[core] code writes: 13 with the other threads suspended, 1 thread walk (attach batch, ...' (STARTUP_batch)")

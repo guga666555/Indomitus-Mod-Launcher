@@ -1,4 +1,4 @@
-# GEM Fauna 0.12.3
+# GEM Fauna 0.13.1
 
 Engine extension DLL for Call to Arms: Gates of Hell (GEM, 1.067) that makes **fauna** - vehicle-class units whose def
 carries `{props "fauna_main"}` - behave like infantry in the HUD and in squads. Split out of GEM ScriptExt 0.7.0 (the fauna
@@ -20,12 +20,13 @@ fails only turns its feature off (see `gem_fauna.log`).
 | members copy the leader's walk/run (double-click) | `fauna_squad_pace` | simulation |
 | members keep their formation slot (the engine lets vehicle-class followers idle until the leader is 15 m away) | `fauna_squad_formation`, `fauna_formation_radius_cm=150` | simulation |
 | double-clicking a bandage in a fauna unit's inventory uses one and heals 15% of max health (nothing is used at full health) | `fauna_bandage`, `fauna_bandage_heal_percent=15` | simulation; multiplayer: the host uses it and sends the result |
-| AI-controlled fauna (not in direct control) below 50% health use a bandage from their inventory by themselves, at most every 10 s | `fauna_auto_bandage`, `fauna_auto_bandage_below=50`, `fauna_auto_bandage_cooldown=10` | simulation (host decides, same path as the double-click) |
+| every fauna (a bot's, a human player's, in direct control too; 0.12.5: before, only a bot's in multiplayer and conquest) below 50% health uses a bandage from their inventory by themselves, at most every 10 s; who does is an ini choice since 0.13.1 | `fauna_auto_bandage`, `fauna_auto_bandage_below=50`, `fauna_auto_bandage_cooldown=10`, `fauna_auto_bandage_who=all` | simulation (host decides, same path as the double-click) |
 | interaction events on a bandage heal, like a soldier being healed: `start_healing`, then `stop_healing` 3 s later (for the healing marker in the fauna's interaction script) | `fauna_healing_event_seconds=3`, `fauna_healing_event_start`, `fauna_healing_event_stop` | every peer (visual) |
 | double-click run makes a fauna sprint (the "Fast" entry of its chassis), also out of a squad and in walk mode | `fauna_double_click_sprint` | simulation |
 | the sprint request sticks on the fauna's foot chassis: double-click run, and **Shift in direct control** (stamina still limits it) | `fauna_sprint`, `fauna_sprint_debug` | simulation |
 | direct-control HUD: health and stamina rows (human view icons) instead of fuel and speed for fauna | `fauna_dc_hud`, `dc_health_icon`, `dc_stamina_icon`, `dc_vehicle_icon_1/2` | local (game, editor) |
 | over-head marker (the shield) picked by a def prop: `{props "icon_<name>"}` -> `interface/scene/squad/icon_<name>_00/_01/_02` (no faction part); any non-human unit, fauna or vehicle (0.12.2; fauna only before) | `fauna_head_icon` | local (game, editor) |
+| height of that marker from a def prop: `{props "iconheight_<N>"}` = N units above the unit's origin instead of the engine's 80 (any non-human unit; e.g. a tall walker); was the separate GEM IconHeight 0.1.0 | `icon_height`, `icon_height_prop=iconheight_`, `icon_height_default=80` | local, display only (game, editor) |
 | stamina bar in the vehicle panel (`bar_stamina` / `txt_stamina` / `pnl_stamina`) for fauna with a vitality `{Stamina}` block | `fauna_stamina_bar`, `stamina_bar_name`, `stamina_text_name`, `stamina_panel_name` | local |
 | direct control (foot chassis): a fauna walks into soldiers (ram / run over) and objects (crush) instead of stopping at their edge like a soldier; obstacles are tested with the fauna's own pather class (its obstacleID), not the soldier's | `fauna_dc_contact`, `fauna_dc_crush_objects`, `fauna_dc_pather` | **simulation** |
 | AI-controlled fauna do not contact (ram / crush / push) allied units - enemies and neutrals only | `fauna_ai_ally_contact`, `fauna_ai_ally_contact_vehicles` | **simulation** |
@@ -67,8 +68,10 @@ src/fx/bandage.c    find_bandage / install_bandage: UseItem operation step (vtab
                     RemoveMany one + HealPercent; inventory window click logged for fauna (diagnostics)
 src/fx/crashlog.c   vectored exception log, ExitProcess/TerminateProcess IAT trace
 src/fx/headicon.c   find_head_icon / install_head_icon: the over-head marker name builder (entry hook), icon_<name> prop
+src/fx/iconheight.c find_icon_height / install_icon_height: the marker's height add in the eButtonActor update
+                    (`addss xmm0,[80.0]` -> call stub), iconheight_<N> prop
 src/fx/main.c       init order: tag ctor + prop cond -> squads (sim: elect, formation) -> pace + sprint -> vitality -> bandages -> UI
-                    (+ stamina fields, head icon) -> box select (+ box create)
+                    (+ stamina fields, head icon) -> box select (+ box create) -> icon height
 src/fx/test_main.c  FX_TEST main
 ```
 
@@ -134,11 +137,18 @@ The first double-clicks on a fauna inventory are logged with the
 operatable/active flags, so a click the engine drops before it becomes an operation shows up in `gem_fauna.log`.
 
 **Automatic use (0.10.0).** The vitality extender's timer (every 0.3 s per unit; host side - it returns at once on a
-client) is wrapped at its single call site. After the engine's tick, a fauna that is not in direct control and is below
+client) is wrapped at its single call site. After the engine's tick, a fauna that is below
 `fauna_auto_bandage_below` % of max health walks its inventory the way `eInventoryRemoveCommand` does (GetBox, item view,
 Find with an empty filter, GetDef) and uses the first item with the `bandage` class tag exactly like a double-click
 (same heal, same multiplayer commands; a reserved stack or one in a holder is skipped for the next). After a bandage it
 waits `fauna_auto_bandage_cooldown` seconds; with no usable one it looks again after 3 s.
+Who may is `fauna_auto_bandage_who` (0.13.1): `all` (default) = any fauna, in direct control too, the 0.12.5 rule;
+`no_direct_control` = any fauna except one whose chassis has the manual flag set (the engine's IsManual, as the contact
+and sprint code read it), the 0.12.4 rule; `legacy` = the 0.10.0-0.12.3 test described next.
+There is no exception since 0.12.5: any fauna, in direct control too. Up to 0.12.3 a unit whose brain flags (+0x398)
+bits 0-1 were 1 was skipped as "in direct control"; that value is the controller kind: the multiplayer player's bless
+(`mp_player`, exe+0xD1F390 on 1.069) writes 1 for every unit of a human player and 0 for a bot's, so in multiplayer
+and conquest only bot fauna bandaged themselves.
 
 **Healing events (0.10.0).** A soldier's healing actions call the interaction events `start_healing` / `stop_healing`
 on him (scripts show the healing marker with them). A fauna's bandage heals at once, so GEM Fauna calls `start_healing`
@@ -244,6 +254,36 @@ itself picks icon_tank / icon_cannon / icon_airborne / icon_helicopter from the 
 rows and the selection rules stay fauna-only. Replaces the 0.6.0 `squad_view_<file>` prop, which targeted the role badges (`interface/scene/squad_view/`),
 not this marker; `src/fx/sqview.c` is no longer built and can be deleted.
 
+## Over-head icon height (0.13.0) - how it works
+
+The marker is placed by the `GameControl::eButtonActor` update (vtable slot 42; 1.069: game exe+0x4BCB20, editor
+exe+0x359E10; the same update calls the marker-name builder above with the same actor). It takes the position of the
+button's actor (`[button+0x1C8]`; the actor's own +0x74, or its carrier's), adds 80.0 to the height and projects that
+point to the screen, marker centred with its bottom edge on the point:
+`movss xmm0,[rax+8] ; addss xmm0,[rip+80.0] ; movss [rsp+d],xmm0` (game exe+0x4BCC60, editor exe+0x359F29). One
+number for every unit, so the marker of a tall walker sits inside the model (a Knight: between the legs).
+
+GEM Fauna turns the 8 bytes of that addss into `call stub ; nop3`. The stub keeps the flags, every volatile register
+and xmm0-5, calls `fx_icon_height(button)` and does `addss xmm0,<height>`: for a non-human unit whose def has
+`{props "iconheight_<N>"}` the height is N (whole units, 0..10000, first such prop wins), for every other unit
+`icon_height_default` (80 = the engine's own value, so the result is bit for bit what it was). The prop is read from
+the def on every call, one pass over its props like the icon rule; nothing is kept per def. The prop must not start
+with `icon_` (the icon rule would read it as a marker name: `icon_height_250` is wrong and gets a log line); a def can
+carry both, `{props "icon_sm_knight" "iconheight_250"}`. The height does not follow animation, and a unit riding a
+carrier keeps its own prop on the carrier's position.
+
+Finder (nothing is patched unless every step passes; a miss = one `OFF (...)` log line): exactly one
+`addss xmm,[rip+x]` in .text whose operand is the float 80.0 in .rdata, on xmm0; `movss xmm0,[rax+8]` right before
+and `movss [rsp+d],xmm0` right after it; the nearest `mov rax,[reg+d32] ; mov r64,[rax+d32]` before it gives the
+button register and the actor offset, and the same register and offset must come back after it as
+`mov rcx,[reg+d32] ; mov rax,[rcx] ; call [rax+x]`; the register must be a saved one. The server exe has no such
+code and logs `OFF (no height add ...)`.
+
+This was GEM IconHeight 0.1.0, a dll of its own (worked in game, Nov 30 2026). With this build `gem_iconheight.dll`
+leaves the payload. If both are loaded, the first one takes the site and the second finds the addss gone, logs one
+line and changes nothing (`OFF (the height add is already patched ...)` here, `NOT installed: no addss with the
+80.0 constant` there). Display only: no simulation change, a machine without it only draws the marker at 80.
+
 ## Direct-control contact (0.9.0) - how it works
 
 Under AI a foot-chassis fauna follows its path and walks into whatever stands on it; the physics contact between the two
@@ -297,7 +337,9 @@ Nothing runs per frame unless a fauna is selected or in direct control. Then: th
 once per selection, bar redrawn and caption written only on change), the direct-control rows (text only on change,
 icons only on a unit change), and the chassis speed wrappers (one cached per-def lookup for non-fauna calls). `is_fauna`
 caches its answer per def (64-entry direct-mapped table). Orders, election, selection and bandages run on player
-actions only; the over-head icon rule runs when the engine builds a marker name (one pass over the def's props). All debug logs are capped and off by default.
+actions only; the over-head icon rule runs when the engine builds a marker name (one pass over the def's props). The
+icon height rule runs once per drawn marker and frame: one pass over the def's props, a size test per prop and a
+compare only for names of the right length; soldiers return before the pass. All debug logs are capped and off by default.
 
 ## Dodging bigger units (0.12.0)
 
@@ -318,6 +360,26 @@ out. The fauna's FSM must have the vehicle "crush" transition (the vehicle FSM h
 `dodge: fauna ... runs the vehicle crush check` the first time it is evaluated for a fauna.
 
 ## History
+- 0.13.1 - Nov 30 2026, local build by Alex: everything since the released 0.12.3 in one dll = 0.12.5 (who
+  bandages by itself) + 0.13.0 (over-head icon height), and each of the two can be switched back to what 0.12.3
+  does: `icon_height=0`, and the new `fauna_auto_bandage_who` = `all` (default, the 0.12.5 rule) /
+  `no_direct_control` (the 0.12.4 rule) / `legacy` (the 0.12.3 test). The start-up log ends with a
+  `---- new since 0.12.3 ----` block: one `[ON ]` / `[off]` line per new behaviour with its ini key.
+  `tests/autobandage_gate_test.c` checks the three rules on fake units. Nothing else changes.
+- 0.13.0 - Nov 30 2026, local build by Alex on 0.12.3 (never released; in 0.13.1): the over-head marker's height from a def prop
+  `iconheight_<N>` (`src/fx/iconheight.c`, ini `icon_height`, `icon_height_prop`, `icon_height_default`), any
+  non-human unit; first use the Knights, whose marker sat between the legs. It is GEM IconHeight 0.1.0 folded in
+  (that dll worked in game the same day; it leaves the payload). Nothing else changes: with `icon_height=0` the dll
+  patches exactly what 0.12.3 patches. Tests: `fx_test` has an "icon height finders" line (required on the game and
+  editor exes), `tests/headicon_gate_test.c` two more cases (an `iconheight_` prop is never a marker name),
+  `tests/iconheight_test.c` (the rule and the stub on fake objects through a harness that plays the engine code
+  around the site; finder + patch + "second patch refused" on the mapped exes) and `tests/run_e2e.bat` (the built
+  dll in a host exe that carries a copy of the site, alone and with gem_iconheight.dll in both load orders).
+- 0.12.5 - local build by Alex (Nov 27 2026; never released; in 0.13.1): every fauna uses bandages by itself, a human player's and one in
+  direct control too. The auto bandage skipped a unit whose brain flags bits 0-1 were 1, meant as "in direct
+  control"; the engine sets that value on every unit of a human player (0 for a bot's), so in multiplayer and
+  conquest only bot fauna bandaged themselves. The test is removed (0.12.4, never run, replaced it with the chassis'
+  manual flag). Nothing else changes. Simulation: in multiplayer the host / server decides, so they need this build.
 - 0.12.3 - Nov 23 2026: the 0.12.2 rule made ready for release. The `icon_` prop is read from the def on every marker
   build, as up to 0.12.1, instead of from 0.12.2's per-def copy (keyed by the def's address and never cleared: a
   reloaded def or a reused address kept the old icon, and two threads could not share it safely). The `LOCAL BUILD`

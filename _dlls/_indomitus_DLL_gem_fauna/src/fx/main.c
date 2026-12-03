@@ -43,6 +43,16 @@ static void init(HMODULE self)
     g_uiDebug   = ini_int("ui_debug", 0);
     g_wantSprint = ini_int("fauna_double_click_sprint", 1);
     g_wantHeadIcon = ini_int("fauna_head_icon", 1);
+    g_wantIconHeight = ini_int("icon_height", 1);
+    {
+        char v[256]; v[0] = 0; ini_str("icon_height_prop", g_ihPrefix, v, sizeof v); v[sizeof v - 1] = 0;
+        for (char *c = v; *c; c++) if (*c >= 'A' && *c <= 'Z') *c += 32;
+        if (v[0] && strlen(v) < sizeof g_ihPrefix && strncmp(v, IH_NAME_PREFIX, sizeof IH_NAME_PREFIX - 1)) strcpy(g_ihPrefix, v);
+        else logf_("icon height: icon_height_prop \"%s\" refused (1-31 characters, not starting with " IH_NAME_PREFIX "): using \"%s\"", v, g_ihPrefix);
+        g_ihPrefixLen = strlen(g_ihPrefix);
+        int d = ini_int("icon_height_default", 80);
+        g_ihDefault = (float)(d < 0 ? 0 : d > IH_MAX ? IH_MAX : d);
+    }
     g_wantFaunaSprint = ini_int("fauna_sprint", 1);
     g_sprintDebug = ini_int("fauna_sprint_debug", 0);
     g_wantDcView = ini_int("fauna_dc_hud", 1);
@@ -72,6 +82,12 @@ static void init(HMODULE self)
     g_bandagePct = ini_int("fauna_bandage_heal_percent", 15);
     if (g_bandagePct < 1) g_bandagePct = 1; if (g_bandagePct > 100) g_bandagePct = 100;
     g_wantAutoBandage = ini_int("fauna_auto_bandage", 1);
+    {
+        char v[256]; v[0] = 0; ini_str("fauna_auto_bandage_who", "all", v, sizeof v); v[sizeof v - 1] = 0;
+        for (char *c = v; *c; c++) if (*c >= 'A' && *c <= 'Z') *c += 32;
+        g_autoWho = !strcmp(v, "legacy") ? AB_LEGACY : !strcmp(v, "no_direct_control") ? AB_NO_DIRECT : AB_ALL;
+        if (g_autoWho == AB_ALL && strcmp(v, "all")) logf_("auto bandage: fauna_auto_bandage_who \"%s\" not known (all / no_direct_control / legacy): using all", v);
+    }
     g_autoBelowPct = ini_int("fauna_auto_bandage_below", 50);
     if (g_autoBelowPct < 1) g_autoBelowPct = 1; if (g_autoBelowPct > 99) g_autoBelowPct = 99;
     g_autoCooldownS = ini_int("fauna_auto_bandage_cooldown", 10);
@@ -169,10 +185,18 @@ static void init(HMODULE self)
         if (g_okBandage) {
             int ev = g_healEventSecs > 0 && find_healing_event();
             int timer = (g_wantAutoBandage || ev) && find_bandage_auto() && install_bandage_auto();
+            if (timer && g_wantAutoBandage && g_autoWho == AB_NO_DIRECT && !(g_pairChassisOff && g_chManualOff) && !(g_vtFoot && g_footManualOff))
+                find_fauna_sprint();                                   /* the direct-control flag, when sprint and the ally filter are off */
             if (!timer) { g_ixCall = NULL; ev = 0; }                   /* a start without its stop would never end */
             g_okAutoBandage = timer && g_wantAutoBandage;
             if (!g_wantAutoBandage) logf_("fauna auto bandage             off (ini)");
-            else if (g_okAutoBandage) logf_("fauna auto bandage             ON (AI-controlled fauna below %d%% health use one, every %d s at most)", g_autoBelowPct, g_autoCooldownS);
+            else if (g_okAutoBandage && g_autoWho == AB_ALL)
+                logf_("fauna auto bandage             ON (every fauna below %d%% health uses one, every %d s at most; fauna_auto_bandage_who=all)", g_autoBelowPct, g_autoCooldownS);
+            else if (g_okAutoBandage && g_autoWho == AB_NO_DIRECT)
+                logf_("fauna auto bandage             ON (fauna not in direct control below %d%% health use one, every %d s at most; fauna_auto_bandage_who=no_direct_control%s)", g_autoBelowPct, g_autoCooldownS,
+                      (g_pairChassisOff && g_chManualOff) || (g_entChassisOff && g_footManualOff) ? "" : "; direct-control flag not found: direct-controlled fauna too");
+            else if (g_okAutoBandage)
+                logf_("fauna auto bandage             ON (AI-controlled fauna below %d%% health use one, every %d s at most; fauna_auto_bandage_who=legacy: as 0.12.3, a human player's fauna never does in multiplayer and conquest)", g_autoBelowPct, g_autoCooldownS);
             else logf_("fauna auto bandage             OFF (engine code not recognised)");
             if (g_healEventSecs <= 0) logf_("fauna healing events           off (ini)");
             else if (ev) logf_("fauna healing events           ON (interaction \"%s\" on a bandage heal, \"%s\" %d s later)", g_healEventStart, g_healEventStop, g_healEventSecs);
@@ -200,6 +224,27 @@ static void init(HMODULE self)
             logf_("fauna squads select their leader %s", g_okSqSel ? "ON (box select, like human squads)" : "OFF (engine code not recognised)");
         } else if (g_okUi) logf_("fauna squads select their leader off (ini)");
     }
+
+    /* local, display only: the over-head marker of a non-human unit sits iconheight_<N> units above its origin instead
+       of the engine's 80 (game and editor; the server has no such code). Needs only the def props found above. */
+    if (!g_wantIconHeight) logf_("over-head icon height            off (ini)");
+    else {
+        const char *why = find_icon_height();
+        g_okIconHeight = !why && install_icon_height();
+        if (g_okIconHeight) logf_("over-head icon height            ON (def prop \"%s<N>\" = N units above the origin; every other unit %g)", g_ihPrefix, (double)g_ihDefault);
+        else if (g_ihTaken) logf_("over-head icon height            OFF (the height add is already patched, call at exe+0x%llX%s - nothing changed)", EXE_OFF(g_ihTaken),
+                                  GetModuleHandleW(L"gem_iconheight.dll") ? ": gem_iconheight.dll is loaded and does the same, take it out of the payload" : "");
+        else logf_("over-head icon height            OFF (%s)", why ? why : "not patched, see the line above");
+    }
+
+    /* what this build does differently from the released 0.12.3, in one place; each has its ini switch */
+    logf_("---- new since 0.12.3 (ini switch in brackets; all off = 0.12.3) ----");
+    if (!g_okAutoBandage) logf_("[off] auto bandage for a human player's fauna: the auto bandage itself is %s [fauna_auto_bandage_who]", g_wantAutoBandage ? "OFF, see above" : "off (ini)");
+    else if (g_autoWho == AB_ALL) logf_("[ON ] auto bandage for every fauna: a bot's, a human player's, one in direct control too (0.12.5) [fauna_auto_bandage_who=all]");
+    else if (g_autoWho == AB_NO_DIRECT) logf_("[ON ] auto bandage for a human player's fauna too, but not for one in direct control (0.12.4) [fauna_auto_bandage_who=no_direct_control]");
+    else logf_("[off] auto bandage for a human player's fauna: as 0.12.3, only fauna of a bot in multiplayer and conquest [fauna_auto_bandage_who=legacy]");
+    if (g_okIconHeight) logf_("[ON ] over-head icon height from the def prop \"%s<N>\" (0.13.0) [icon_height=1]", g_ihPrefix);
+    else logf_("[off] over-head icon height (0.13.0): %s [icon_height=%d]", g_wantIconHeight ? "not installed in this exe, see above" : "off (ini)", g_wantIconHeight);
 }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved)

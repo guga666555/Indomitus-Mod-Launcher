@@ -14,6 +14,27 @@
 
 ; ---------------------------------------------------------------- infantry and melee
 
+[gem_melee]
+name=Melee
+group=Infantry and melee
+summary=Melee stance, charges and the automatic melee draw for infantry, melee chases for creatures and vehicles, and an AI that only fires armour-piercing ammo where it can get through (MeleeStance, MeleeChase and PenFilter in one DLL).
+- A soldier with the tag `melee_stance` (set by the melee toggle button) refuses his guns and fights hand to hand.
+- Soldiers in stance, or whose breed carries the tag `melee_infantry` or `melee_auto`, charge the enemies they see while their melee weapon is in hand.
+- AI melee infantry (`melee_infantry`) run in on enemy infantry from up to 80 m.
+- Every AI soldier with a melee weapon draws it when an enemy comes within about 5 m and takes the gun back 2 s after. A player's own units only follow the toggle.
+- Soldiers in stance can attack vehicles with melee ammo that carries a vehicle melee tag.
+- Paired melee blows start from further away (45 world units instead of the vanilla 17 / 29 / 35).
+- Buttons with `{instant}` and `{apply_to_all}` (melee toggle, overcharge, jetpack) work on several selected units at once.
+- Downed units (tag `start_personage`) are ignored by the AI and are not charged.
+- Drawing the melee weapon cancels a reload in progress, except for heavy weapons.
+- A creature or vehicle with a melee weapon (stuff tag `melee`, or `veh_melee` on vehicle weapon sets) re-plans its approach while the target moves and aims ahead of a running target. In melee range only the melee weapon attacks.
+- Melee walkers walk up to a vehicle's hull and swing there; reach is measured to the nearest part of a large target, not its centre.
+- Units with both melee and ranged weapons choose by the def props `ai_prioritize_melee` / `ai_prioritize_ranged`. The same words as entity tags switch it during the battle, and `melee_hold` keeps a unit at range (the vehicle melee button).
+- A walker with the tag `chassis_halt` stops dead whenever its chassis goes off (melee swing, engine or leg break, stun) instead of rolling on for up to 2 s. Meant for dreadnoughts, Knights and stalk tanks; creatures on a foot chassis (ogryns) are not affected.
+- Aircraft (tag `air_vehicle`) are never melee targets.
+- The AI does not fire `pierce` ammo at vehicle armour it cannot penetrate from where it stands, and aims at the most important part it can penetrate. Melee ammo is never filtered. A raised Knight ion shield panel (volume tag `ion`) can always be shot.
+- Needs GEM ContactDamage (melee hits on vehicles crash without it). Every player of a multiplayer match and the server need the same build.
+
 [gem_meleestance]
 name=MeleeStance
 group=Infantry and melee
@@ -80,8 +101,9 @@ name=Fauna
 group=Creatures
 summary=Creature units (vehicle-class units with the def prop `fauna_main`) behave like infantry in squads and in the HUD.
 - Squads: a creature squad gets a leader, the members keep their formation slots and copy the leader's walk or run. Selecting the squad selects its leader. Humans and creatures can share a squad.
-- HUD: a health row and a stamina bar in the unit panel, health and stamina instead of fuel and speed in direct control, and an over-head icon picked by a def prop `icon_<name>`.
-- Bandages: double-clicking a bandage in a creature's inventory heals 15% of its health. AI creatures below 50% health use one by themselves.
+- HUD: a health row and a stamina bar in the unit panel, and health and stamina instead of fuel and speed in direct control.
+- Over-head icon: any unit that is not a soldier shows the icon named by its def prop `icon_<name>`. A def prop `iconheight_<N>` puts that icon N units above the unit instead of the engine's 80, for tall walkers.
+- Bandages: double-clicking a bandage in a creature's inventory heals 15% of its health. Any creature below 50% health uses one by itself, at most every 10 seconds.
 - Script events `start_healing` and `stop_healing` fire on a bandage heal, as for a soldier.
 - Sprint: the double-click run order and Shift in direct control make a creature sprint, limited by its stamina.
 - In direct control a creature runs into soldiers and crushes objects instead of stopping at their edge.
@@ -96,7 +118,10 @@ summary=New weapon behaviours switched on by tags in the weapon and ammo files.
 - `converge` on a multi-barrel weapon: every barrel fires at the point the gun is aimed at. In vanilla the barrels fire parallel and never meet.
 - `bullets_per_shot_<N>`: one trigger pull fires N projectiles inside a cone (`bullet_spread_<deg>`).
 - Overcharge: while the firing unit has the tag `overcharge`, its weapon fires the ammo variant named `<ammo>.overcharge`.
-- `lock_on` on the weapon with `atgm` on its ammo: fire-and-forget missiles that keep tracking the target that was under the sight when they left.
+- `lock_on` on the weapon with `atgm` on its ammo: fire-and-forget missiles that keep tracking their target. The target is the unit under the sight when they leave or, with nothing under the sight, the unit the weapon was ordered to attack. The lock follows the target's body, so it also holds on aircraft that fly as an animation.
+- `turn_<N>` on a `lock_on` weapon: its missiles turn at N degrees per second instead of the engine's fixed 10, and keep chasing a target they have flown past.
+- `lock_lead` on a `lock_on` weapon: its missiles steer at the point where they will meet a moving target.
+- A `turn_<N>` or `lock_lead` missile whose target ends up more than 90 degrees off its nose loses the lock and flies straight on.
 - `drift_<N>` on the weapon: its rounds veer off their line with a steady sideways pull.
 
 [gem_bombbay]
@@ -130,6 +155,15 @@ group=Vehicles and weapons
 summary=Voice lines for vehicles that have no crew (walkers, drones, daemon engines).
 - A crewless vehicle whose def has a prop starting with `voice_` speaks with that voice set on every engine talk moment (select, move, attack, kill).
 - A vehicle that has a crew keeps the crew's voice.
+
+[gem_smokelauncher]
+name=SmokeLauncher
+group=Vehicles and weapons
+summary=The vehicle smoke launcher works on crewless vehicles and on vehicles without a gun.
+- In the base game the smoke button (`{extender "smokescreen"}`) needs a weapon on the vehicle and a crewman aboard.
+- `smoke_crewless` (tag or def prop): the vehicle needs no crew for its smoke launcher. It must be operatable instead, so a wrecked walker cannot use it.
+- `smoke_unarmed` (tag or def prop): the vehicle needs no weapon. A crewman must still be aboard unless it also has `smoke_crewless`.
+- The smoke grenades in the inventory and the cooldown work as in the base game.
 
 [gem_teleport]
 name=Teleport
@@ -169,8 +203,9 @@ summary=Every unit carries a tag for its owning player.
 [gem_sensortags]
 name=SensorTags
 group=Scripting for mod makers
-summary=Tags that switch a unit's sight off or hide it from enemy targeting.
-- `sensor_off`: the unit sees nothing and spots nothing for its side until the tag is removed.
+summary=Tags that switch a unit's sight off, switch off one of its visors, or hide it from enemy targeting.
+- `sensor_off`: the unit sees nothing and spots nothing for its side until the tag is removed. Its sight cones are not drawn either, crew aboard or not (call-ins waiting to arrive).
+- `visor_off_<name>`: switches off the one visor called `<name>` in the unit's `{sensor}` block. It sees nothing and draws no cone, while the unit's other visors keep working. Example: `visor_off_radar` while a radar dish is broken.
 - `no_target`: enemies do not shoot at the unit or walk up to it (used for drop pods until they land).
 
 [gem_usercontrol]

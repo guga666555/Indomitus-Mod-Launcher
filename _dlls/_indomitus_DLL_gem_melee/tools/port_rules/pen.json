@@ -243,7 +243,7 @@
      "to": 1166,
      "add_max": 8,
      "why": "gem_melee 0.1.9, +tag parts of AimPriority (Alex, Nov 22 2026: \"add in gun volumes before tracks\"): vol_extra: an unbroken no_target volume that carries a +tag",
-     "sha256": "e620a0df473030ecca6c1c489ea6eb4122d2270d6b84defeb555d5da436402ba"
+     "sha256": "8813faff873021f495b8a873ed5c05b807807c5a4360e8cb921c3a8a0268053a"
     },
     {
      "id": "G8",
@@ -329,9 +329,9 @@
      "id": "G18",
      "from": 2093,
      "to": 2093,
-     "add_max": 1,
-     "why": "gem_melee 0.1.9, +tag parts of AimPriority (Alex, Nov 22 2026: \"add in gun volumes before tracks\"): self-test: the fake picker vector gets its capacity field",
-     "sha256": "8714652c39480673e0e777e6354349797b08123a677ebc97bca7950fb21288b7"
+     "add_max": 3,
+     "why": "gem_melee 0.1.9, +tag parts of AimPriority (Alex, Nov 22 2026: \"add in gun volumes before tracks\"): self-test: the fake picker vector gets its capacity field | gem_melee 0.1.24: fk_etag / fk_ent_tag (fake entity tag test)",
+     "sha256": "5bf43d27f5175d71ac308f85600feca0ab09dbf42d6d5efadd199327bc1fc178"
     },
     {
      "id": "G19",
@@ -361,9 +361,9 @@
      "id": "G22",
      "from": 2189,
      "to": 2188,
-     "add_max": 83,
-     "why": "gem_melee 0.1.9, +tag parts of AimPriority (Alex, Nov 22 2026: \"add in gun volumes before tracks\"): self-test: the +tag block (gun before tracks, filtered pick, verdict, solver failure, no +)",
-     "sha256": "e063822bf1f8fa286889bbc9c353602ae484910067f842201c637e40b658fc2a"
+     "add_max": 145,
+     "why": "gem_melee 0.1.9, +tag parts of AimPriority (Alex, Nov 22 2026: \"add in gun volumes before tracks\"): self-test: the +tag block (gun before tracks, filtered pick, verdict, solver failure, no +) | 0.1.21: self-test cases for the hull point filters, the block cache's volume count and +tag parts with hook P off | gem_melee 0.1.24: silent SkipVolumes / shield panel test block",
+     "sha256": "4249d24024bddb5a3beeb166df29736f04bda5de9f097676bf3b715708bb31be"
     },
     {
      "id": "G23",
@@ -377,9 +377,9 @@
      "id": "H1",
      "from": 942,
      "to": 941,
-     "add_max": 19,
-     "why": "gem_melee 0.1.10, melee reach of vehicle-brain units against wide targets (Alex, Nov 22 2026: dreadnoughts walked up to a Baneblade and did not swing; ogryns hit a dreadnought only once it clipped into them): pf_hull_point: nearest volume centre of a target",
-     "sha256": "67e1fd7fb10f3ca8b1c27a8f168699b132f4370aa50f20ab903c433af1b077f5"
+     "add_max": 59,
+     "why": "gem_melee 0.1.10, melee reach of vehicle-brain units against wide targets (Alex, Nov 22 2026: dreadnoughts walked up to a Baneblade and did not swing; ogryns hit a dreadnought only once it clipped into them): pf_hull_point: nearest volume centre of a target | 0.1.21: pf_hull_point leaves out no_target parts, parts over 8 m above / below and parts over 30 m from the target's position | 0.1.27 (log only): hp_log names the nearest part and its distance from the target's centre",
+     "sha256": "f21ac76455cfc4d6e751e515f8197fd3f8652db13d30a20d1fc19127412b66a7"
     },
     {
      "id": "H2",
@@ -417,9 +417,9 @@
      "id": "N1",
      "from": 83,
      "to": 82,
-     "add_max": 1,
-     "why": "gem_melee 0.1.12 (patch_0112b.py: MeleeForceAim): static int  cfg_mforce = 1;             /* gem_melee 0.1.12 [PenFilter] MeleeForceAim: a vehicle brain's melee",
-     "sha256": "db7e2cc0bbc4de05a479ab2897ad90abf5765766347cf86774ef1fcffd864869"
+     "add_max": 4,
+     "why": "gem_melee 0.1.12 (patch_0112b.py: MeleeForceAim): static int  cfg_mforce = 1;             /* gem_melee 0.1.12 [PenFilter] MeleeForceAim: a vehicle brain's melee | gem_melee 0.1.24 (Alex, Nov 30 2026: Avenger shot at Knights it cannot pen; shoot the ion shield even if the hull cannot be pen'd): cfg_shield ShieldTag, cfg_skipv / n_skipv SkipVolumes",
+     "sha256": "b58b0f94affaac849b8fa6c618dfef4fefb8b930e22316f9e1c3aa9ba2fda930"
     },
     {
      "id": "N2",
@@ -436,6 +436,102 @@
      "add_max": 1,
      "why": "gem_melee 0.1.13 (patch_0113.py; Alex on 0.1.12: the flamer keeps the target, the fist is never looked at): (void)aim;",
      "sha256": "544f5390d4be48a694d0d4c94220ff2284c9b57724c14a153de27c612a5961f7"
+    },
+    {
+     "id": "Q11",
+     "from": 980,
+     "to": 980,
+     "add_max": 6,
+     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): block cache: the target's volume count is part of an entry (a cut limb shifts the volume indices)",
+     "sha256": "44d84240890b62fef0794474da93332d1b26d3d4dd1e756ff41c95fe90b765bf"
+    },
+    {
+     "id": "Q12",
+     "from": 991,
+     "to": 991,
+     "add_max": 1,
+     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): blk_hit: an entry made for another volume count is a miss",
+     "sha256": "6c7df176c13f84d0bac9edbb4d4461a180503c07a9047ecf43bc29bc7f16f264"
+    },
+    {
+     "id": "Q13",
+     "from": 1000,
+     "to": 1000,
+     "add_max": 1,
+     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): blk_put: records the volume count",
+     "sha256": "f9dc1055033defdb133f0e1f10cfc69211c09207482def479a36af075c51222a"
+    },
+    {
+     "id": "S1",
+     "from": 1005,
+     "to": 1022,
+     "add_max": 72,
+     "why": "gem_melee 0.1.24 (Alex, Nov 30 2026: Avenger shot at Knights it cannot pen; shoot the ion shield even if the hull cannot be pen'd): hold_t sig, hold_get_s / hold_put_s (+ the old two as sig-0 wrappers for the self-test), shield_sig per-def panel memo, vol_skip",
+     "sha256": "ed4361e253f032f7ef7f8b8320347ffc9547f04dff0560460657f629a5d6ea04"
+    },
+    {
+     "id": "S2",
+     "from": 1082,
+     "to": 1081,
+     "add_max": 1,
+     "why": "gem_melee 0.1.24 (Alex, Nov 30 2026: Avenger shot at Knights it cannot pen; shoot the ion shield even if the hull cannot be pen'd): prep_t sig / npanel",
+     "sha256": "ab8f90d02d0b1671ad9e270e2f31bd0fd84cdc053ed837c9f652fe16986e8525"
+    },
+    {
+     "id": "S3",
+     "from": 1106,
+     "to": 1105,
+     "add_max": 1,
+     "why": "gem_melee 0.1.24 (Alex, Nov 30 2026: Avenger shot at Knights it cannot pen; shoot the ion shield even if the hull cannot be pen'd): prep_fill computes the shield sig",
+     "sha256": "c39ec6ddd7a19466eaf30309d8ced7c4c7dc032279e4867993964849cee1da61"
+    },
+    {
+     "id": "S4",
+     "from": 1133,
+     "to": 1132,
+     "add_max": 1,
+     "why": "gem_melee 0.1.24 (Alex, Nov 30 2026: Avenger shot at Knights it cannot pen; shoot the ion shield even if the hull cannot be pen'd): vol_ok: SkipVolumes (ram / select) never pierceable",
+     "sha256": "aa0a3bc280e412433ff8cf3068188879ada5a903976c442b00c512d55529b4c9"
+    },
+    {
+     "id": "S5",
+     "from": 1190,
+     "to": 1193,
+     "add_max": 4,
+     "why": "gem_melee 0.1.24 (Alex, Nov 30 2026: Avenger shot at Knights it cannot pen; shoot the ion shield even if the hull cannot be pen'd): a_verdict: hold keyed by sig; an up shield panel = ALLOW",
+     "sha256": "7ca2d12a730be2a08c327a389675af8ddcafcaf41bb0830dd4846a1beb0ed683"
+    },
+    {
+     "id": "S6",
+     "from": 1205,
+     "to": 1204,
+     "add_max": 1,
+     "why": "gem_melee 0.1.24 (Alex, Nov 30 2026: Avenger shot at Knights it cannot pen; shoot the ion shield even if the hull cannot be pen'd): a_verdict log: shield ALLOW reason",
+     "sha256": "13e419ae38d4ef0b5d95a392cc3f0a167f8ced94e287fe57bca0f71a9818058c"
+    },
+    {
+     "id": "S7",
+     "from": 1537,
+     "to": 1537,
+     "add_max": 1,
+     "why": "gem_melee 0.1.24 (Alex, Nov 30 2026: Avenger shot at Knights it cannot pen; shoot the ion shield even if the hull cannot be pen'd): X: hold_put_s with sig (panels never count)",
+     "sha256": "d6564851efe35c0c9cdc3f132608b165dd6961a7cd8f9eab94516017aeed8b23"
+    },
+    {
+     "id": "S8",
+     "from": 1703,
+     "to": 1702,
+     "add_max": 5,
+     "why": "gem_melee 0.1.24 (Alex, Nov 30 2026: Avenger shot at Knights it cannot pen; shoot the ion shield even if the hull cannot be pen'd): load_ini: ShieldTag, SkipVolumes",
+     "sha256": "6d65273df98e9aa3d9509889ad90a9e3511b67cce7dfb8517d57df61ea71177c"
+    },
+    {
+     "id": "S9",
+     "from": 1904,
+     "to": 1903,
+     "add_max": 5,
+     "why": "gem_melee 0.1.24 (Alex, Nov 30 2026: Avenger shot at Knights it cannot pen; shoot the ion shield even if the hull cannot be pen'd): attach log line: shield panels / SkipVolumes",
+     "sha256": "80e7b7054832fa3e9e62247610bf7c33f997fe266363258c057e4628dda23953"
     }
    ]
   }

@@ -12,13 +12,22 @@
  *   "drift_<N>" on the weapon: rounds veer off with a constant sideways pull, N = degrees off at 100 units (the miss
  *            grows with distance). Unguided rounds: the launch origin slides sideways every tick (the engine's
  *            closed-form gravity stays intact). Locked rounds: the lock point walks sideways instead.
+ *   1.1.3, on a lock_on weapon:
+ *   "turn_<N>" (1 .. ini TurnMax deg/s): the dll steers the locked round itself at N deg/s instead of the engine's
+ *            hardcoded 10 deg/s, and keeps chasing after the round has passed the target (the engine would turn it
+ *            down toward the ground there). The engine's own turn is made a no-op: the aimer target it reads is set
+ *            straight ahead of the round's new velocity for the duration of the call.
+ *   "lock_lead": the round steers at the predicted intercept point (target velocity from its position change per
+ *            tick, intercept time from the closing geometry, capped at ini LeadMaxMs). Without turn_<N> such a round
+ *            is steered by the dll at LockTurn deg/s.
+ *   Rounds of weapons with neither tag run exactly the 1.1.2 code.
  *
  * Hooks (chainable, see common\gem_common.h): SpawnBullet (shared with GEM Converge / GEM Overcharge) computes the
  * lock for the bullet about to be created, Bullet::Launch binds it to that bullet, Bullet::Quant (per bullet tick)
  * swaps the locked point into the aimer's target for the duration of the engine's guidance and does the drift.
  */
 #define GEM_NAME    "GEM Guidance"
-#define GEM_VERSION "1.1.2"
+#define GEM_VERSION "1.1.5"
 #define GEM_SECT    L"guidance"
 #include "../common/gem_common.h"
 
@@ -108,6 +117,10 @@ static double g_lockTurn = 10.0;      /* deg/s, fallback steering when the engin
 static int g_lockLog = 10;
 static int g_allowNet = 0;
 static int g_driftMax = 45;
+static int g_turnMax = 720;           /* 1.1.3: largest N accepted in turn_<N> (deg/s) */
+static int g_leadMaxMs = 3000;        /* 1.1.3: lock_lead looks at most this far ahead (ms) */
+static int g_seekerCone = 90;         /* 1.1.3: a turn_<N> / lock_lead round whose target is more than this many deg
+                                         off its nose loses the lock for good and flies straight on (0 = never) */
 
 static int has_lock_tag(const uint8_t *stuff)
 {
@@ -135,6 +148,15 @@ typedef struct {
     int driftN;          /* weapon drift_<N> (0 = none), resolved on the first tick */
     float dperp[3];      /* drift direction (unit, perpendicular to the launch velocity) */
     double dtan;         /* drift slope: target offset = dtan * distance flown */
+    /* 1.1.3 (all zero for a round of a weapon without turn_<N> / lock_lead) */
+    int turnN;           /* weapon turn_<N> deg/s (0 = none), resolved on the first tick */
+    int lead;            /* weapon lock_lead */
+    int atgm;            /* ammo carries "atgm" (the engine's guided branch runs for it when the aimer exists) */
+    int lost;            /* target left the seeker cone: no more steering */
+    int havePrev;        /* prevT holds last tick's target point */
+    float prevT[3];      /* target point one tick ago (target velocity) */
+    int useVol;          /* 1.1.5: off / point are relative to the centre of the entity's volumes, not its origin */
+    float start[3];      /* launch origin (drift distance; origin itself is rebased by dll steering) */
 } Lock;
 #define MAX_LOCKS 64
 static Lock g_locks[MAX_LOCKS];
@@ -149,6 +171,110 @@ static Lock *lock_find(void *bullet)
 /* 1.1.2: how many lock slots are in use, so Bullet::Quant can leave at once when there is none */
 static int g_lockCount;
 static void lock_drop(Lock *l) { if (l->bullet) { l->bullet = NULL; g_lockCount--; } }
+
+/* 1.1.4: the weapon's target record. The shooter's range gate reads it:
+     mov rcx,[rcx+8] ; cmp dword [rcx+MODE],1 ; jne ; movsd xmm0,[rcx+PT] ; mov eax,[rcx+PT+8] ; jmp ; add rcx,TGT ; call pos
+   and pos() is  cmp dword [rcx+8],1 ; jne +9 ; mov rax,[rcx+18h] ; add rax,74h ; ret  (entity target -> entity position).
+   Same bytes and offsets (0x208 / 0xC8) in the 1.069 game, editor and server exes. Not found = the 1.1.3 behaviour. */
+#define TGT_OFF_MAX 600.0            /* an aim point farther than this from the ordered entity is not a point on it */
+static uint32_t g_tgtOff, g_tgtModeOff;
+static int find_weapon_target(void)
+{
+    static const uint8_t head[] = { 0x48, 0x8B, 0x49, 0x08, 0x83, 0xB9 };
+    static const uint8_t posfn[] = { 0x83, 0x79, 0x08, 0x01, 0x75, 0x09, 0x48, 0x8B, 0x41, 0x18, 0x48, 0x83, 0xC0, 0x74, 0xC3 };
+    g_tgtOff = g_tgtModeOff = 0;
+    uint8_t *p = g_text.p; size_t left = g_text.n;
+    int hits = 0; uint32_t tgt = 0, mode = 0;
+    while (left > 64) {
+        uint8_t *m = find_bytes(p, left - 48, head, sizeof head);
+        if (!m) break;
+        /* +6 mode disp32, +10 01, +11 75 xx, +13 F2 0F 10 81 disp32, +21 8B 81 disp32, +27 EB xx, +29 48 81 C1 imm32, +36 E8 rel32 */
+        if (m[10] == 0x01 && m[11] == 0x75 && m[13] == 0xF2 && m[14] == 0x0F && m[15] == 0x10 && m[16] == 0x81 && m[21] == 0x8B && m[22] == 0x81 &&
+            m[27] == 0xEB && m[29] == 0x48 && m[30] == 0x81 && m[31] == 0xC1 && m[36] == 0xE8) {
+            uint8_t *fn = m + 41 + *(int32_t *)(m + 37);
+            if (in_text(fn) && in_text(fn + sizeof posfn) && !memcmp(fn, posfn, sizeof posfn)) {
+                uint32_t md = *(uint32_t *)(m + 6), tg = *(uint32_t *)(m + 32);
+                if (md >= 0x40 && md < 0x1000 && tg >= 0x40 && tg < 0x1000) {
+                    if (hits && (md != mode || tg != tgt)) { hits = -1; break; }
+                    mode = md; tgt = tg; hits++;
+                }
+            }
+        }
+        left -= (size_t)(m + 1 - p); p = m + 1;
+    }
+    if (hits <= 0) { logf_("weapon target record not found (%s): a lock needs a hit under the sight line, as before 1.1.4", hits ? "ambiguous" : "no match"); return 0; }
+    g_tgtOff = tgt; g_tgtModeOff = mode;
+    logf_("weapon target record +0x%X (type +8, entity +0x18), target mode +0x%X", g_tgtOff, g_tgtModeOff);
+    return 1;
+}
+
+/* 1.1.5: the entity's hit volumes. An aircraft whose airframe is an animated bone (Valkyrie call-ins) keeps its entity
+   position at the call-in spot while the body flies, so a lock follows the centre of the entity's volumes, not its origin.
+   Engine (target position getter, all three 1.069 exes): entity+LIST = volume set, +0x10 / +0x18 = begin / end of a
+   vector of volume*; refresh(vol) brings vol+POS (world position, float3) up to date with its bone (vol+0x48, version
+   word bone+0x1EC):   add rcx,LIST ; call lookup ; mov rdi,rax ; test rax,rax ; je ; mov rcx,rax ; call refresh ; lea rax,[rdi+POS]
+   Not found = the lock follows the entity position, as before. */
+typedef void (*VolRefreshFn)(void *vol);
+static VolRefreshFn g_volRefresh;
+static uint32_t g_volListOff, g_volPosOff;
+#define VOL_MAX 96
+static int find_volumes(void)
+{
+    static const uint8_t head[] = { 0x48, 0x81, 0xC1 };
+    static const uint8_t mid[] = { 0x48, 0x8B, 0xF8, 0x48, 0x85, 0xC0, 0x74 };
+    static const uint8_t rf[] = { 0x48, 0x8B, 0x41, 0x48, 0x0F, 0xB7, 0x80, 0xEC, 0x01, 0x00, 0x00, 0x66, 0x39, 0x41, 0x08 };
+    g_volRefresh = NULL; g_volListOff = g_volPosOff = 0;
+    uint8_t *p = g_text.p; size_t left = g_text.n;
+    int hits = 0; uint32_t list = 0, pos = 0; uint8_t *fn = NULL;
+    while (left > 64) {
+        uint8_t *m = find_bytes(p, left - 48, head, sizeof head);
+        if (!m) break;
+        if (m[7] == 0xE8 && !memcmp(m + 12, mid, sizeof mid) && m[20] == 0x48 && m[21] == 0x8B && m[22] == 0xC8 && m[23] == 0xE8 &&
+            m[28] == 0x48 && m[29] == 0x8D && m[30] == 0x47) {
+            uint8_t *look = m + 12 + *(int32_t *)(m + 8), *r = m + 28 + *(int32_t *)(m + 24);
+            uint32_t li = *(uint32_t *)(m + 3), po = m[31];
+            int vec = 0;
+            if (in_text(look) && in_text(look + 0x30))
+                for (uint8_t *q = look; q < look + 0x28; q++) if (q[0] == 0x48 && q[1] == 0x8B && q[2] == 0x59 && q[3] == 0x10) vec = 1;
+            if (vec && in_text(r) && in_text(r + sizeof rf) && !memcmp(r, rf, sizeof rf) && li >= 0x100 && li < 0x2000 && po >= 0x40 && po < 0x80) {
+                if (hits && (li != list || po != pos || r != fn)) { hits = -1; break; }
+                list = li; pos = po; fn = r; hits++;
+            }
+        }
+        left -= (size_t)(m + 1 - p); p = m + 1;
+    }
+    if (hits <= 0) { logf_("entity volumes not found (%s): a lock follows the entity position, as before 1.1.5", hits ? "ambiguous" : "no match"); return 0; }
+    g_volListOff = list; g_volPosOff = pos; g_volRefresh = (VolRefreshFn)fn;
+    logf_("entity volumes +0x%X (vector +0x10), volume refresh = exe+0x%llX, world position +0x%X", g_volListOff, (unsigned long long)(fn - g_base), g_volPosOff);
+    return 1;
+}
+
+/* centre of the entity's volume positions (each brought up to date first); 0 = none usable. Only called inside the
+   engine's own shot (SpawnBullet) or bullet tick (Bullet::Quant), after the entity's vtable check; every pointer is
+   read guarded before the engine's refresh is handed the volume. */
+static int ent_vol_centre(const void *ent, float *out)
+{
+    if (!g_volRefresh || !ent) return 0;
+    uint8_t *b = NULL, *e = NULL;
+    if (!rd_mem((const uint8_t *)ent + g_volListOff + 0x10, &b, 8) || !rd_mem((const uint8_t *)ent + g_volListOff + 0x18, &e, 8)) return 0;
+    if (!b || e <= b || ((size_t)(e - b) & 7) || (size_t)(e - b) > 8 * 1024) return 0;
+    size_t n = (size_t)(e - b) / 8; if (n > VOL_MAX) n = VOL_MAX;
+    double s[3] = { 0, 0, 0 }; int cnt = 0;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t *vol = NULL, *bone = NULL; uint16_t ver; float vp[3];
+        if (!rd_mem(b + i * 8, &vol, 8) || !vol || !rd_mem(vol + 0x48, &bone, 8) || !bone || !rd_mem(bone + 0x1EC, &ver, 2) ||
+            !rd_mem(vol + g_volPosOff, vp, 12)) continue;
+#ifndef GEM_TEST
+        g_volRefresh(vol);
+#endif
+        memcpy(vp, vol + g_volPosOff, 12);
+        if (!(fabs(vp[0]) < 1e7 && fabs(vp[1]) < 1e7 && fabs(vp[2]) < 1e7)) continue;
+        s[0] += vp[0]; s[1] += vp[1]; s[2] += vp[2]; cnt++;
+    }
+    if (!cnt) return 0;
+    for (int i = 0; i < 3; i++) out[i] = (float)(s[i] / cnt);
+    return 1;
+}
 
 static void lock_target(const uint8_t *weapon, const double *aim)
 {
@@ -174,12 +300,40 @@ static void lock_target(const uint8_t *weapon, const double *aim)
             }
         }
     }
+    /* 1.1.4: nothing under the sight line (the launcher lags a moving aircraft, so its foresight ray passes beside it)
+       -> lock the entity the weapon was ordered to attack. Weapon target record weapon+g_tgtOff: +8 int type
+       (1 = entity), +0x18 entity*; weapon+g_tgtModeOff == 1 = direct control (the cursor point, no entity). Read here,
+       inside the engine's own shot (SpawnBullet), with guarded reads only. */
+    int ordered = 0;
+    if (!g_pending.ent && g_tgtOff) {
+        int mode = 1, type = 0; void *cand = NULL; float ep[3];
+        if (rd_mem(weapon + g_tgtModeOff, &mode, 4) && mode != 1 && rd_mem(weapon + g_tgtOff + 8, &type, 4) && type == 1 &&
+            rd_mem(weapon + g_tgtOff + 0x18, &cand, 8) && cand && cand != owner && rtti_name(cand, name, sizeof name) &&
+            rd_mem((uint8_t *)cand + ENT_POS, ep, 12) && fabs(ep[0]) < 1e7 && fabs(ep[1]) < 1e7 && fabs(ep[2]) < 1e7) {
+            double d2 = 0;
+            for (int i = 0; i < 3; i++) { g_pending.off[i] = g_pending.point[i] - ep[i]; d2 += (double)g_pending.off[i] * g_pending.off[i]; }
+            if (d2 > TGT_OFF_MAX * TGT_OFF_MAX) for (int i = 0; i < 3; i++) { g_pending.off[i] = 0; g_pending.point[i] = ep[i]; }
+            g_pending.ent = cand;
+            rd_mem(cand, &g_pending.entVt, 8);
+            ordered = 1;
+        }
+    }
+    /* 1.1.5: follow the centre of the entity's volumes (see find_volumes) */
+    float vc[3];
+    if (g_pending.ent && ent_vol_centre(g_pending.ent, vc)) {
+        double d2 = 0;
+        for (int i = 0; i < 3; i++) { g_pending.off[i] = (float)aim[i] - vc[i]; d2 += (double)g_pending.off[i] * g_pending.off[i]; }
+        if (d2 > TGT_OFF_MAX * TGT_OFF_MAX) for (int i = 0; i < 3; i++) g_pending.off[i] = 0;
+        for (int i = 0; i < 3; i++) g_pending.point[i] = vc[i] + g_pending.off[i];
+        g_pending.useVol = 1;
+    }
     g_pendingLock = 1;
     if (g_lockLog > 0) {
         g_lockLog--;
         int type = -1; if (beg && end > beg) rd_mem(beg, &type, 4);
-        logf_("lock: %s at %.1f %.1f %.1f (%d hit records, first type %d)", g_pending.ent ? name : "ground point", aim[0], aim[1], aim[2],
-              (beg && end > beg) ? (int)((end - beg) / 0x48) : 0, type);
+        logf_("lock: %s%s%s at %.1f %.1f %.1f (%d hit records, first type %d)", g_pending.ent ? name : "ground point", ordered ? " (order target)" : "",
+              g_pending.useVol ? " (volume centre)" : "",
+              g_pending.point[0], g_pending.point[1], g_pending.point[2], (beg && end > beg) ? (int)((end - beg) / 0x48) : 0, type);
     }
 }
 
@@ -239,6 +393,7 @@ static int lock_target_pos(Lock *l, float *out)
         const void *vt = NULL; float ep[3];
         if (rd_mem(l->ent, &vt, 8) && vt == l->entVt && rd_mem((uint8_t *)l->ent + ENT_POS, ep, 12) &&
             fabs(ep[0]) < 1e7 && fabs(ep[1]) < 1e7 && fabs(ep[2]) < 1e7) {
+            if (l->useVol && !ent_vol_centre(l->ent, ep)) { memcpy(out, l->point, 12); return 1; }   /* no volumes this tick: last point */
             for (int i = 0; i < 3; i++) l->point[i] = ep[i] + l->off[i];
         } else l->ent = NULL;          /* gone: keep flying to its last position */
     }
@@ -266,28 +421,46 @@ static uint32_t g_driftTestTick;        /* the test's clock */
 #else
 #define drift_now() ((uint32_t)GetTickCount())
 #endif
-typedef struct { const void *stuff; int n; uint32_t at; } DriftTagCache;
+/* 1.1.3: the same read also answers turn_<N> and lock_lead (one tag pass per weapon stuff and window) */
+typedef struct { const void *stuff; int n; uint32_t at; int turn; int lead; } DriftTagCache;
 static DriftTagCache g_driftCache[32];
 
-static int stuff_drift(const uint8_t *stuff)
+static const DriftTagCache *stuff_tag_info(const uint8_t *stuff)
 {
     uint32_t now = drift_now();
     int at = -1;
     for (int i = 0; i < 32; i++) if (g_driftCache[i].stuff == stuff) {
-        if ((uint32_t)(now - g_driftCache[i].at) < DRIFT_CACHE_MS) return g_driftCache[i].n;
+        if ((uint32_t)(now - g_driftCache[i].at) < DRIFT_CACHE_MS) return &g_driftCache[i];
         at = i; break;                                  /* expired: read the tags again, into the same slot */
     }
-    int n = 0;
+    int n = 0, turn = 0, lead = 0;
     const uint8_t *b = NULL, *e = NULL;
     if (rd_mem(stuff + g_stuffTagsBeg, &b, 8) && rd_mem(stuff + g_stuffTagsEnd, &e, 8) && b && e > b && (size_t)(e - b) <= TAG_SIZE * 256)
         for (const uint8_t *t = b; t < e; t += TAG_SIZE) {
             size_t len; const char *s = tag_str(t, &len);
             if (len > 6 && len < 64 && !_strnicmp(s, "drift_", 6)) { int v = atoi(s + 6); if (v >= 1 && v <= g_driftMax) n = v; }
+            else if (len > 5 && len < 64 && !_strnicmp(s, "turn_", 5)) { int v = atoi(s + 5); if (v >= 1) turn = v > g_turnMax ? g_turnMax : v; }
+            else if (len == 9 && !_strnicmp(s, "lock_lead", 9)) lead = 1;
         }
     static int slot;
     if (at < 0) { at = slot; slot = (slot + 1) % 32; }
-    g_driftCache[at] = (DriftTagCache){ stuff, n, now };
-    return n;
+    g_driftCache[at] = (DriftTagCache){ stuff, n, now, turn, lead };
+    return &g_driftCache[at];
+}
+
+static int stuff_drift(const uint8_t *stuff) { return stuff_tag_info(stuff)->n; }
+
+/* 1.1.3: ammo stuff carries the vanilla "atgm" tag (read once per locked round) */
+static int stuff_has_tag(const uint8_t *stuff, const char *tag)
+{
+    size_t tl = strlen(tag);
+    const uint8_t *b = NULL, *e = NULL;
+    if (!stuff || !rd_mem(stuff + g_stuffTagsBeg, &b, 8) || !rd_mem(stuff + g_stuffTagsEnd, &e, 8) || !b || e <= b || (size_t)(e - b) > TAG_SIZE * 256) return 0;
+    for (const uint8_t *t = b; t < e; t += TAG_SIZE) {
+        size_t len; const char *s = tag_str(t, &len);
+        if (len == tl && !_strnicmp(s, tag, len)) return 1;
+    }
+    return 0;
 }
 
 /* per-round drift draw from the launch geometry: unit direction perpendicular to v, strength tan(0..N deg) */
@@ -380,6 +553,133 @@ static void dreg_launch(void *bullet)
 /* Bullet::Quant: for a locked bullet the engine's atgm branch reads aimer+target; swap our point in for the
    duration of the call. Without an aimer (owner dead, item dropped) steer the velocity ourselves. */
 static BulletQuantFn g_bulletQuantOrig;
+
+/* ---- 1.1.3: dll steering for turn_<N> / lock_lead rounds ------------------------------------ */
+#define GD_DEG 0.017453292519943295
+static double gd_dot(const double *a, const double *b) { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]; }
+
+/* One steering step, plain double math on its arguments only (no engine reads, no clock, no per-machine state, so
+   lockstep machines agree and the offline test runs this very function).
+   p = round position, v = velocity (units per ms), t = target point, tv = target velocity (units per ms), ms = quant
+   length, turnDeg = max turn rate (deg/s), lead / leadMaxMs = aim at the intercept point (looked ahead at most
+   leadMaxMs), coneDeg = seeker cone (0 = none), ofs = offset added to the aim point after the lead (drift).
+   Out: vout = new velocity (same speed), aimOut = the point steered at.
+   Returns 0 = steered (or on course), 1 = aim point outside the seeker cone (vout = v), 2 = nothing to do. */
+static int gd_steer(const double p[3], const double v[3], const double t[3], const double tv[3], int ms, double turnDeg,
+                    int lead, int leadMaxMs, int coneDeg, const double ofs[3], double vout[3], double aimOut[3])
+{
+    double s = sqrt(gd_dot(v, v));
+    for (int i = 0; i < 3; i++) { vout[i] = v[i]; aimOut[i] = t[i] + ofs[i]; }
+    if (s < 1e-9 || ms <= 0) return 2;
+    if (lead) {
+        double r[3] = { t[0] - p[0], t[1] - p[1], t[2] - p[2] };
+        double a = gd_dot(tv, tv) - s * s, bq = 2.0 * gd_dot(r, tv), c = gd_dot(r, r), tt = -1.0;
+        if (fabs(a) < 1e-12) { if (bq < 0) tt = -c / bq; }
+        else {
+            double disc = bq * bq - 4.0 * a * c;
+            if (disc >= 0) {
+                double sq = sqrt(disc), t1 = (-bq - sq) / (2.0 * a), t2 = (-bq + sq) / (2.0 * a);
+                if (t1 > 0 && (t2 <= 0 || t1 < t2)) tt = t1; else if (t2 > 0) tt = t2;
+            }
+        }
+        if (tt < 0) tt = sqrt(c) / s;                     /* no intercept (faster target running away): lead by the flight time */
+        if (tt > leadMaxMs) tt = leadMaxMs;
+        for (int i = 0; i < 3; i++) aimOut[i] = t[i] + tv[i] * tt + ofs[i];
+    }
+    double vh[3] = { v[0] / s, v[1] / s, v[2] / s };
+    double w[3] = { aimOut[0] - p[0], aimOut[1] - p[1], aimOut[2] - p[2] };
+    double d = sqrt(gd_dot(w, w));
+    if (d < 1.0) return 2;
+    for (int i = 0; i < 3; i++) w[i] /= d;
+    double cs = gd_dot(vh, w);
+    if (cs > 1) cs = 1;
+    if (cs < -1) cs = -1;
+    double ang = acos(cs);
+    if (coneDeg > 0 && ang > coneDeg * GD_DEG) return 1;
+    double step = turnDeg * GD_DEG * ms / 1000.0;
+    double nd[3];
+    if (ang <= step) { for (int i = 0; i < 3; i++) nd[i] = w[i]; }
+    else {
+        /* turn by step inside the plane of v and the aim direction (exact angle, unlike a blend of the two) */
+        double pp[3] = { w[0] - vh[0] * cs, w[1] - vh[1] * cs, w[2] - vh[2] * cs };
+        double pn = sqrt(gd_dot(pp, pp));
+        if (pn < 1e-9) {                                   /* aim point straight behind: any side will do, pick one fixed by v */
+            double up[3] = { 0, 0, 1 }; if (fabs(vh[2]) > 0.9) { up[0] = 1; up[2] = 0; }
+            pp[0] = vh[1]*up[2] - vh[2]*up[1]; pp[1] = vh[2]*up[0] - vh[0]*up[2]; pp[2] = vh[0]*up[1] - vh[1]*up[0];
+            pn = sqrt(gd_dot(pp, pp));
+        }
+        double cst = cos(step), snt = sin(step);
+        for (int i = 0; i < 3; i++) nd[i] = vh[i] * cst + pp[i] / pn * snt;
+    }
+    double nn = sqrt(gd_dot(nd, nd));
+    if (nn < 1e-9) return 2;
+    for (int i = 0; i < 3; i++) vout[i] = nd[i] / nn * s;
+    return 0;
+}
+
+/* Quant of a locked turn_<N> / lock_lead round: the dll turns the velocity, then hands the round to the engine so
+   that it only moves it. Engine facts (1.068 game exe Bullet::Quant, exe+0x849009 on): an "atgm" round whose owner
+   has a held item turns its velocity toward [aimer+0x60] by at most 10 deg/s x quant ms and steps from its current
+   position (pos + v x ms); when the round is farther from the owner than that point is ("flew past") it turns toward
+   (0,0,-1) instead. Every other round flies the closed form origin + v x ticks. So:
+   - aimer and "atgm": the aimer target is set 100000 units straight ahead along the new velocity for the duration
+     of the call: the engine's turn is ~0 and its "flew past" test can never fire;
+   - otherwise: origin = current position and ticks = 0 before the call, so the closed form continues from here. */
+#define GD_AHEAD 100000.0
+static char quant_agile(Lock *l, uint8_t *b, float *tp)
+{
+    int ms = 0; if (g_quantMs) rd_mem(g_quantMs, &ms, 4);
+    if (ms <= 0 || ms > 1000) ms = 50;
+    float *v = (float *)(b + BUL_VEL), *pos = (float *)(b + BUL_POS);
+    double pd[3] = { pos[0], pos[1], pos[2] }, vd[3] = { v[0], v[1], v[2] }, td[3] = { tp[0], tp[1], tp[2] };
+    double tv[3] = { 0, 0, 0 }, ofs[3] = { 0, 0, 0 }, nv[3], aim[3];
+    if (l->havePrev) for (int i = 0; i < 3; i++) tv[i] = ((double)tp[i] - l->prevT[i]) / ms;
+    memcpy(l->prevT, tp, 12); l->havePrev = 1;
+    if (l->driftN > 0) {
+        double dx = pos[0] - l->start[0], dy = pos[1] - l->start[1], dz = pos[2] - l->start[2];
+        double flown = sqrt(dx*dx + dy*dy + dz*dz);
+        if (flown > 0 && flown < 1e6) for (int i = 0; i < 3; i++) ofs[i] = l->dperp[i] * l->dtan * flown;
+    }
+    int res = 2;
+    if (!l->lost) {
+        res = gd_steer(pd, vd, td, tv, ms, l->turnN > 0 ? (double)l->turnN : g_lockTurn, l->lead, g_leadMaxMs, g_seekerCone, ofs, nv, aim);
+        if (res == 1) l->lost = 1;
+        if (res == 0) for (int i = 0; i < 3; i++) v[i] = (float)nv[i];
+    }
+
+    double *aimTarget = NULL; double saved[3];
+    const uint8_t *owner = *(const uint8_t *const *)(b + BUL_OWNER);
+    uint8_t *part = NULL; void *item = NULL; uint8_t *aimer = NULL;
+    if (l->atgm && owner && rd_mem(owner + g_ownerItemOff, &part, 8) && part && (item = g_getHeldItem(part)) != NULL &&
+        rd_mem((uint8_t *)item + g_aimerOff, &aimer, 8) && aimer) {
+        double vv[3] = { v[0], v[1], v[2] }, sp = vnorm(vv);
+        aimTarget = (double *)(aimer + g_aimTargetOff);
+        memcpy(saved, aimTarget, 24);
+        for (int i = 0; i < 3; i++) aimTarget[i] = pos[i] + (sp > 1e-9 ? vv[i] : 0.0) * GD_AHEAD;
+    } else {
+        memcpy(b + BUL_ORIGIN, pos, 12);
+        *(int16_t *)(b + BUL_TICKS) = 0;
+    }
+    char alive = g_bulletQuantOrig(b);
+    if (aimTarget) memcpy(aimTarget, saved, 24);
+    memcpy(l->origin, b + BUL_ORIGIN, 12);                 /* the slot-reuse test at the next tick compares with this */
+    if (l->ticks++ == 0 && g_lockLog > 0)
+        logf_("lock tick: dll steering (turn %d deg/s%s, %s), target %.1f %.1f %.1f, bullet at %.1f %.1f %.1f", l->turnN > 0 ? l->turnN : (int)g_lockTurn,
+              l->lead ? ", lead" : "", aimTarget ? "engine turn neutralised" : "closed form rebased", tp[0], tp[1], tp[2], pos[0], pos[1], pos[2]);
+    if (!alive || (*(uint16_t *)(b + BUL_FLAGS) & 0x400)) {
+        if (g_lockLog > 0) {
+            double dx = pos[0] - tp[0], dy = pos[1] - tp[1], dz = pos[2] - tp[2];
+            double ox = pos[0] - l->start[0], oy = pos[1] - l->start[1], oz = pos[2] - l->start[2];
+            logf_("lock end: %d ticks, %.1f units from the target, flew %.0f units, turn %d deg/s%s%s", l->ticks, sqrt(dx*dx + dy*dy + dz*dz),
+                  sqrt(ox*ox + oy*oy + oz*oz), l->turnN > 0 ? l->turnN : (int)g_lockTurn, l->lead ? ", lead" : "", l->lost ? ", lock lost (seeker cone)" : "");
+        }
+        lock_drop(l);
+        DriftReg *r;
+        if (!alive && g_dregCount && (r = dreg_find(b)) != NULL) dreg_release(r);
+    }
+    return alive;
+}
+
 static char hook_bullet_quant(void *bullet)
 {
     if (!g_on) return g_bulletQuantOrig(bullet);
@@ -401,9 +701,18 @@ static char hook_bullet_quant(void *bullet)
        so the lock point itself walks sideways with the distance flown -> the miss grows with range */
     if (l->ticks == 0) {
         const uint8_t *wstuff = NULL; int n = 0;
-        if (rd_mem(b + BUL_WEAPON, &wstuff, 8) && wstuff) n = stuff_drift(wstuff);
+        if (rd_mem(b + BUL_WEAPON, &wstuff, 8) && wstuff) {
+            const DriftTagCache *ti = stuff_tag_info(wstuff);
+            n = ti->n; l->turnN = ti->turn; l->lead = ti->lead;     /* 1.1.3 */
+        }
         if (n > 0 && drift_params(l->origin, (const float *)(b + BUL_VEL), n, l->dperp, &l->dtan)) l->driftN = n;
+        if (l->turnN > 0 || l->lead) {
+            const uint8_t *ammo = NULL;
+            if (rd_mem(b + BUL_AMMO, &ammo, 8)) l->atgm = stuff_has_tag(ammo, "atgm");
+            memcpy(l->start, l->origin, 12);
+        }
     }
+    if (l->turnN > 0 || l->lead) return quant_agile(l, b, tp);      /* 1.1.3: dll steering */
     if (l->driftN > 0) {
         /* distance flown from our own launch record (the bullet's +0xFC field gave offsets far above tan(N)*d) */
         const float *pos = (const float *)(b + BUL_POS);
@@ -482,9 +791,13 @@ static int setup(int install)
         logf_("lock-on guidance / drift       OFF (engine code not recognised%s)", g_bulletLaunchOrig || g_bulletQuantOrig ? "; the hooks already in place pass straight through" : "");
         return 0;
     }
+    find_weapon_target();                             /* optional: without it only the sight-line lock */
+    find_volumes();                                   /* optional: without it a lock follows the entity position */
     g_on = 1;
     logf_("lock-on guidance / drift       ON (stuff tag \"%s\" on the weapon + \"atgm\" on the ammo; fallback turn %g deg/s; drift_N up to %d deg per 100 units; multiplayer %s)",
           g_lockTag, g_lockTurn, g_driftMax, g_allowNet ? "allowed" : "off");
+    logf_("agile lock-on                  ON (weapon tags turn_N up to %d deg/s and lock_lead, lead looks %d ms ahead at most, seeker cone %d deg%s)",
+          g_turnMax, g_leadMaxMs, g_seekerCone, g_seekerCone ? "" : " = off");
     log_mp_note(1);                                   /* drift always applies, so the dll always changes the simulation */
     if (!g_allowNet) logf_("lock-on stands down in network games (AllowMultiplayer=0); drift_N still applies there");
     return 1;
@@ -497,6 +810,12 @@ static void read_config(void)
     g_lockTurn = ini_int("LockTurn", 10);
     g_lockLog = g_verbose ? ini_int("LockLog", 10) : 0;
     g_driftMax = ini_int("DriftMax", 45);
+    g_turnMax = ini_int("TurnMax", 720);
+    if (g_turnMax < 1) g_turnMax = 1;
+    g_leadMaxMs = ini_int("LeadMaxMs", 3000);
+    if (g_leadMaxMs < 0) g_leadMaxMs = 0;
+    g_seekerCone = ini_int("SeekerCone", 90);
+    if (g_seekerCone < 0 || g_seekerCone >= 180) g_seekerCone = 0;
     g_allowNet = ini_int("AllowMultiplayer", 0);
 }
 

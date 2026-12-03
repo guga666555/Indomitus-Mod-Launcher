@@ -29,6 +29,7 @@
  *   fx/ui.c          vehicle panel health row + squad strip, ui_debug selection trace
  *   fx/dcview.c      direct-control HUD rows (health / stamina) for fauna
  *   fx/headicon.c    over-head marker icon from a def prop "icon_<name>"
+ *   fx/iconheight.c  height of that marker from a def prop "iconheight_<N>" (any non-human unit)
  *   fx/crashlog.c    crash / process-exit logging
  *   fx/main.c        init sequence, DllMain
  *   fx/test_main.c   FX_TEST only: offline finder check against exe files (tests/run_offline_check.sh)
@@ -49,7 +50,7 @@
 #include <string.h>
 #include <stdarg.h>
 
-#define FX_VERSION "0.12.3"
+#define FX_VERSION "0.13.1"
 #define FX_NAME    "GEM Fauna"
 #define FX_INI     L"\\gem_fauna.ini"
 #define FX_LOG     L"\\gem_fauna.log"
@@ -67,6 +68,7 @@
 #include "fx/ui.c"
 #include "fx/dcview.c"
 #include "fx/headicon.c"
+#include "fx/iconheight.c"
 #include "fx/crashlog.c"
 #include "fx/main.c"
 #include "fx/test_main.c"

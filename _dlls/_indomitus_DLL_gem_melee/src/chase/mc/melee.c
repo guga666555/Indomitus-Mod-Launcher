@@ -607,7 +607,7 @@ static int find_entity_tags(void)
 /* ------------------------------------------------------------------------------------ */
 /* vehicles: approach orders follow a moving target                                     */
 /* ------------------------------------------------------------------------------------ */
-typedef struct { void *order; uint8_t *ent, *brain; float cx, cy, r, reach; uint32_t next; uint8_t used, started, repath; } Chase;
+typedef struct { void *order; uint8_t *ent, *brain; float cx, cy, r, reach; uint32_t next; uint8_t used, started, repath, wide; } Chase;   /* gem_melee 0.1.27: wide = an approach to a hull ring */
 #define MAX_CHASE 512
 static Chase g_ch[MAX_CHASE];
 static int g_chHigh;                                                   /* slots [0, g_chHigh) may be used */
@@ -617,14 +617,18 @@ static volatile LONG g_regLogged, g_repLogged, g_stopLogged, g_pursueLogged;
 static _Thread_local void *t_apOrder;
 static _Thread_local float t_apX, t_apY, t_apR;
 /* set by vs_tick for the unit whose tick is running, read by ap_move */
-static _Thread_local int t_chase, t_haveV;
+static _Thread_local int t_chase, t_haveV, t_air;
+static _Thread_local int t_wide;                                     /* gem_melee 0.1.27: the target is vehicle-class: the approach goes to the unit's hull ring */
+static _Thread_local uint8_t *t_ent;                                 /* gem_melee 0.1.27: the unit of this brain tick */
+static _Thread_local void *t_tgt;                                    /* gem_melee 0.1.27: its target entity (compared only) */
 static _Thread_local float t_mel, t_vx, t_vy;
 
 static int ch_find(void *o) { for (int i = 0; i < g_chHigh; i++) if (g_ch[i].used && g_ch[i].order == o) return i; return -1; }
 static void ch_remove(int i) { g_ch[i].used = 0; InterlockedDecrement(&g_chLive); while (g_chHigh && !g_ch[g_chHigh - 1].used) g_chHigh--; }
 
 /* ---- target velocity: per chasing unit, the last sample of its target record (game time) ---- */
-typedef struct { uint8_t *ent; void *tgt; float x, y, vx, vy; uint32_t t; } Track;
+typedef struct { uint8_t *ent; void *tgt; float x, y, vx, vy; uint32_t t; float hd; uint32_t hd_ms; void *hd_tgt;
+                 float rg_r, rg_ux, rg_uy, rg_tx, rg_ty; uint32_t rg_ms; } Track;   /* gem_melee 0.1.22: hd = the hull distance vs_tick measured to hd_tgt at hd_ms (hull_note); 0.1.27: rg_* = the hull ring for tgt */
 #define MAX_TRACK 1024
 #define TRACK_STALE_MS 3000            /* a sample older than this is restarted with velocity 0 (track) */
 static Track g_tr[MAX_TRACK];
@@ -689,7 +693,7 @@ static void track(uint8_t *e, uint8_t *rec, float *vx, float *vy)
     }
     if (!t) t = spare;
     if (!t) { *vx = *vy = 0; return; }
-    if (t->ent != e || t->tgt != tgt) { t->ent = e; t->tgt = tgt; t->x = x; t->y = y; t->vx = t->vy = 0; t->t = now; }
+    if (t->ent != e || t->tgt != tgt) { t->ent = e; t->tgt = tgt; t->x = x; t->y = y; t->vx = t->vy = 0; t->t = now; t->hd_tgt = NULL; t->rg_r = 0; t->rg_ms = 0; }   /* 0.1.27: a new target starts a new ring */
     else {
         uint32_t dt = now - t->t;
         if (dt >= 100) {
@@ -709,21 +713,74 @@ static float dist2d(float ax, float ay, float bx, float by) { float dx = ax - bx
    into them): how far a target is for melee reach = to its centre, or for a vehicle-class target to the nearest of its volume
    centres (core_hull_point, set by the pen module), whichever is nearer. A wide hull keeps the centre out of a fist's reach.
    The record's entity is the one the brain's own tick reads in the same call; simulation state only, the same on every machine. */
+/* gem_melee 0.1.22 (Alex's MP test run of Nov 27 2026: access violation reading 0x31 in the approach order's update, the record's
+   entity pointer was 1): an entity pointer taken from a record or an aim description is read only when it can be one - not a small
+   number, aligned, and its first word a vtable in the exe's .rdata (every entity is an object of an exe class). */
+static int ent_plausible(const uint8_t *t)
+{
+    return (uintptr_t)t >= 0x10000 && !((uintptr_t)t & 7) && in_rdata(*(const void *const *)t);
+}
+/* gem_melee 0.1.23 (Alex: "we can just have the melee orders ignore anything with an air_vehicle tag"; a melee-priority walker
+   under a Valkyrie took 13 approach orders in 12 s, measured flat to its centre): a target tagged air_vehicle (every Valkyrie /
+   Stormtalon / Fury / Thunderhawk / Marauder on spawn, conquest's airborne units) has no hull for melee reach, is not wide, gets no
+   approach to melee reach and does not make a unit hold its guns. Script tag = simulation state, the same on every machine. */
+static char g_tagAir[48] = "air_vehicle";
+static int ent_has_tag(const uint8_t *e, const char *tag);
+static int ent_air(const uint8_t *t) { return g_tagAir[0] && ent_has_tag(t, g_tagAir); }
+static int tgt_air(uint8_t *rec)                                     /* caller: inside the engine call that owns the record */
+{
+    uint8_t *t = (o_recEnt && rec) ? *(uint8_t **)(rec + o_recEnt) : NULL;
+    return ent_plausible(t) && (t[ENT_FLAGS] & 2) && ent_air(t);
+}
+static float hull_pt(uint8_t *e, uint8_t *t, float *pt) { return ent_air(t) ? -1.0f : core_hull_point(e, t, pt); }
+/* Only for the brain's own tick and its target evaluation (vs_tick, the SetTarget / range hooks): there the engine reads the record's
+   entity in the same call. The approach order's update (mt_update) uses hull_cached instead. */
 static float tgt_dist(uint8_t *e, uint8_t *rec, float tx, float ty)
 {
     float *p = (float *)(e + ENT_POS), d = dist2d(p[0], p[1], tx, ty);
     uint8_t *t = (core_hull_point && o_recEnt && rec) ? *(uint8_t **)(rec + o_recEnt) : NULL;
-    if (t && t != e && (t[ENT_FLAGS] & 2) && !(t[ENT_FLAGS] & 4)) {
-        float pt[3], h = core_hull_point(e, t, pt);
+    if (ent_plausible(t) && t != e && (t[ENT_FLAGS] & 2) && !(t[ENT_FLAGS] & 4)) {
+        float pt[3], h = hull_pt(e, t, pt);
         if (h >= 0.0f && h < d) d = h;
     }
     return d;
 }
-/* gem_melee 0.1.13: the target of this record is a vehicle-class entity (vehicle, walker, fauna), not a human */
+/* gem_melee 0.1.13: the target of this record is a vehicle-class entity (vehicle, walker, fauna), not a human; 0.1.23: nor an aircraft */
 static int tgt_wide(uint8_t *rec)
 {
     uint8_t *t = (o_recEnt && rec) ? *(uint8_t **)(rec + o_recEnt) : NULL;
-    return t && (t[ENT_FLAGS] & 2) && !(t[ENT_FLAGS] & 4);
+    return ent_plausible(t) && (t[ENT_FLAGS] & 2) && !(t[ENT_FLAGS] & 4) && !ent_air(t);
+}
+/* gem_melee 0.1.22: the hull distance for the approach order's update. MeleeChase only ever compared a record's entity outside the
+   brain's tick (track); 0.1.10 read it in mt_update for the hull distance, where nothing says it is still an entity (the crash
+   above). vs_tick measures the distance where the engine reads the entity itself and keeps it in the unit's track slot - floats,
+   the sim clock, the pointer for comparing; mt_update takes it from there while it is fresh and for the same target, else the
+   distance to the record's position (0.5.4). Simulation state only. Caller holds g_cs. */
+#define HULL_FRESH_MS 1000
+static volatile LONG g_hullCacheLogged;
+static Track *track_find(uint8_t *e)
+{
+    size_t h = (size_t)(((uintptr_t)e >> 4) * 2654435761u) % MAX_TRACK;
+    for (int k = 0; k < MAX_TRACK; k++) {
+        Track *c = &g_tr[(h + k) % MAX_TRACK];
+        if (c->ent == e) return c;
+        if (!c->ent) return NULL;
+    }
+    return NULL;
+}
+static void hull_note(uint8_t *e, uint8_t *rec, float hd)
+{
+    Track *c = track_find(e);
+    if (c) { c->hd = hd; c->hd_ms = *g_simTime; c->hd_tgt = *(void **)(rec + o_recEnt); }
+}
+static float hull_cached(uint8_t *e, uint8_t *rec, float centre)
+{
+    Track *c = track_find(e);
+    if (!c || !c->hd_tgt || c->hd_tgt != *(void **)(rec + o_recEnt) || (uint32_t)(*g_simTime - c->hd_ms) > HULL_FRESH_MS || !(c->hd < centre)) return centre;
+    if (g_logChase && InterlockedIncrement(&g_hullCacheLogged) <= 10)
+        logf_("melee unit %p: approach order measures to the hull from the brain's last tick (%.1f m, centre %.1f m, %u ms old)",
+              (void *)e, c->hd / WORLD_SCALE, centre / WORLD_SCALE, (uint32_t)(*g_simTime - c->hd_ms));
+    return c->hd;
 }
 
 /* where to aim: the target's position plus lead_seconds of its velocity (at most lead_max_m) */
@@ -761,12 +818,77 @@ static float unit_reach(uint8_t *e, float *ranged)
     return mel;
 }
 
+/* gem_melee 0.1.27 (Alex on 0.1.26, Dec 1 2026: "he's stopping to attack 10 m from the tank"; "why are we doing all this measuring
+   ... they themselves will walk into the range in which they can hit a vehicle and swing"). 0.1.26 set the approach goal from the
+   nearest volume centre and stopped the walk once a part counted in reach; a part 7.4 m out from a Leman Russ's centre stopped the
+   dreadnought 10 m from the hull. Against a vehicle-class target (vehicle, walker, fauna; not aircraft) the walk no longer looks at
+   parts: the goal is a ring round the target's centre that the unit can reach. It starts at reach x hull_goal_reach and grows by
+   ring_step_m each time an approach to it ends with neither the unit nor the target moving (the pather found no path: the ring lay
+   inside the target plus the unit's own size), so the unit ends up against the hull. The unit holds while it stands on its ring and
+   the target is not getting away, and a unit on its ring has its melee weapons in range of that target (ring_at in the swing hooks).
+   One ring per unit and target (the track slot), started anew with a new target. Simulation state only (sim clock, positions), the
+   same on every machine. Humans keep reach x contact_factor. */
+static int g_hullGoal = 1;                                           /* [meleechase] hull_goal */
+static float g_hullGoalReach = 0.9f;                                 /* [meleechase] hull_goal_reach: first ring = reach x this */
+static float g_ringStep = 1.0f * WORLD_SCALE, g_ringMax = 25.0f * WORLD_SCALE;   /* ring_step_m, ring_max_m */
+static float g_ringSlack = 1.0f * WORLD_SCALE, g_ringStill = 0.5f * WORLD_SCALE; /* ring_slack_m (on the ring), ring_still_m (did not move) */
+static uint32_t g_ringFailMs = 1500;                                 /* ring_fail_ms: the next approach within this = the last one found no path */
+static volatile LONG g_ringLogged, g_ringGrowLogged, g_ringHoldLogged, g_ringInLogged;
+static float ring_r(Track *tr, float mel)                            /* caller holds g_cs */
+{
+    if (!(tr->rg_r > 0.0f)) { tr->rg_r = mel * g_hullGoalReach; if (tr->rg_r < 0.5f * WORLD_SCALE) tr->rg_r = 0.5f * WORLD_SCALE; }
+    return tr->rg_r;
+}
+/* the unit stands on its ring round target t (t compared only, centre = the unit's distance to t's centre); any thread */
+static int ring_at(uint8_t *e, void *t, float centre)
+{
+    if (!g_hullGoal || !e || !t) return 0;
+    EnterCriticalSection(&g_cs);
+    Track *tr = track_find(e);
+    int at = tr && tr->tgt == t && tr->rg_r > 0.0f && centre <= tr->rg_r + g_ringSlack;
+    LeaveCriticalSection(&g_cs);
+    return at;
+}
+/* a melee weapon's distance to target t for its reach: the nearest part (pt), or wr (in reach) when the unit stands on its hull ring of t */
+static float melee_reach_d(uint8_t *e, uint8_t *t, float *pt, float wr)
+{
+    float h = hull_pt(e, t, pt);
+    if ((h >= 0.0f && h <= wr) || !(wr > 0.0f) || (t[ENT_FLAGS] & 4) || !(t[ENT_FLAGS] & 2) || ent_air(t)) return h;
+    float *p = (float *)(e + ENT_POS), *q = (float *)(t + ENT_POS);
+    if (!ring_at(e, t, dist2d(p[0], p[1], q[0], q[1]))) return h;
+    if (h < 0.0f) { pt[0] = q[0]; pt[1] = q[1]; pt[2] = q[2]; }
+    if (g_logChase && InterlockedIncrement(&g_ringInLogged) <= 20)
+        logf_("melee unit %p: on its hull ring of the target (centre %.1f m, nearest part %.1f m) - melee weapon in reach (range %.1f m)",
+              (void *)e, dist2d(p[0], p[1], q[0], q[1]) / WORLD_SCALE, h / WORLD_SCALE, wr / WORLD_SCALE);
+    return wr;
+}
 static void *ap_move(void *circle, uint64_t flags)
 {
     float *c = (float *)((uint8_t *)circle + 8);                       /* x, y, radius */
     if (t_chase && t_mel > 0 && c[2] <= t_mel + WORLD_SCALE) {         /* an approach to melee reach */
         float r = t_mel * g_contact;
         if (r < 0.5f * WORLD_SCALE) r = 0.5f * WORLD_SCALE;
+        if (t_wide && t_ent) {                                          /* gem_melee 0.1.27: vehicle-class target: the hull ring */
+            float *p = (float *)(t_ent + ENT_POS), r0 = -1.0f, rn = -1.0f, du = dist2d(p[0], p[1], c[0], c[1]);
+            uint32_t now = *g_simTime;
+            EnterCriticalSection(&g_cs);
+            Track *tr = track_find(t_ent);
+            if (tr && tr->tgt == t_tgt) {
+                r = ring_r(tr, t_mel);
+                if (tr->rg_ms && (uint32_t)(now - tr->rg_ms) <= g_ringFailMs && r < g_ringMax && du > r + g_ringSlack
+                    && dist2d(p[0], p[1], tr->rg_ux, tr->rg_uy) < g_ringStill && dist2d(c[0], c[1], tr->rg_tx, tr->rg_ty) < g_ringStill) {
+                    r0 = r; r += g_ringStep; if (r > g_ringMax) r = g_ringMax; tr->rg_r = rn = r;
+                }
+                tr->rg_ux = p[0]; tr->rg_uy = p[1]; tr->rg_tx = c[0]; tr->rg_ty = c[1]; tr->rg_ms = now ? now : 1;
+            }
+            LeaveCriticalSection(&g_cs);
+            if (g_logChase && rn > 0.0f && InterlockedIncrement(&g_ringGrowLogged) <= 60)
+                logf_("melee unit %p: the last approach to %.1f m round the target's centre ended with the unit and the target in place (no path) - hull ring %.1f -> %.1f m",
+                      (void *)t_ent, r0 / WORLD_SCALE, r0 / WORLD_SCALE, rn / WORLD_SCALE);
+            else if (g_logChase && rn < 0.0f && InterlockedIncrement(&g_ringLogged) <= 40)
+                logf_("melee unit %p: approach to its hull ring, %.1f m round the target's centre (unit %.1f m from the centre, reach %.1f m)",
+                      (void *)t_ent, r / WORLD_SCALE, du / WORLD_SCALE, t_mel / WORLD_SCALE);
+        }
         c[2] = r;                                                       /* drive into contact, not to the edge of reach */
         if (t_haveV) lead_point(c[0], c[1], t_vx, t_vy, &c[0], &c[1]);  /* and to where the target is going */
     }
@@ -812,18 +934,19 @@ static void log_tag_priority(uint8_t *e, int prio)
    a baneblade"): entity tag melee_hold = ranged priority whatever the def props / other tags say, and vs_tick cancels an approach
    to melee reach. The unit still punches what comes into reach. */
 static char g_tagHold[48] = "melee_hold";
-static int ent_melee_hold(uint8_t *e)
+static int ent_has_tag(const uint8_t *e, const char *tag)
 {
     if (!o_entTags || !e) return 0;
-    uint8_t *b = *(uint8_t **)(e + o_entTags), *en = *(uint8_t **)(e + o_entTags + 8);
+    uint8_t *b = *(uint8_t *const *)(e + o_entTags), *en = *(uint8_t *const *)(e + o_entTags + 8);
     if (!b || en < b || (size_t)(en - b) > TAG_SIZE * 1024) return 0;
-    size_t n = strlen(g_tagHold);
+    size_t n = strlen(tag);
     for (uint8_t *t = b; t + TAG_SIZE <= en; t += TAG_SIZE) {
         const MsString *s = (const MsString *)(t + TAG_NAME);
-        if (s->size == n && !_strnicmp(ms_cstr(s), g_tagHold, n)) return 1;
+        if (s->size == n && !_strnicmp(ms_cstr(s), tag, n)) return 1;
     }
     return 0;
 }
+static int ent_melee_hold(uint8_t *e) { return ent_has_tag(e, g_tagHold); }
 static int unit_priority(uint8_t *e)
 {
     if (ent_melee_hold(e)) return 1;                                   /* gem_melee 0.1.19 */
@@ -855,7 +978,7 @@ static int apply_priority(uint8_t *brain, uint8_t *e, uint8_t *rec, float mel, f
     float *p = (float *)(e + ENT_POS), *t = (float *)(rec + o_recX);
     float dx = p[0] - t[0], dy = p[1] - t[1], dz = p[2] - t[2];
     float dist = __builtin_sqrtf(dx * dx + dy * dy + dz * dz);
-    { float h = tgt_dist(e, rec, t[0], t[1]); if (h < dist) dist = h; }   /* gem_melee 0.1.10: a wide target's hull, not its centre */
+    if (!(g_hullGoal && tgt_wide(rec))) { float h = tgt_dist(e, rec, t[0], t[1]); if (h < dist) dist = h; }   /* gem_melee 0.1.10: a wide target's hull, not its centre; 0.1.27: not with the hull ring (vs_tick holds on the ring) */
     float want = dist >= reach ? reach : -1.0f, *cur = (float *)(brain + o_approach);
     if (*cur != want) {
         if (g_logChase && InterlockedIncrement(&g_prioLogged) <= 20)
@@ -892,7 +1015,7 @@ static void log_no_melee(uint8_t *e)
 
 static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
 {
-    t_chase = 0; t_haveV = 0; t_mel = 0;
+    t_chase = 0; t_haveV = 0; t_mel = 0; t_air = 0; t_wide = 0; t_ent = NULL; t_tgt = NULL;
     mission_check();                                                    /* 0.5.2 */
     uint8_t *brain = *(uint8_t **)((uint8_t *)s + o_vStateBrain);
     uint8_t *e = brain ? *(uint8_t **)(brain + o_vBrainEntity) : NULL;
@@ -903,19 +1026,42 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
             uint8_t **rb = *(uint8_t ***)(brain + o_vRecBeg), **re = *(uint8_t ***)(brain + o_vRecEnd);
             if (rb && rb < re) rec = *rb;
         }
-        int prio = g_okPriority ? apply_priority(brain, e, rec, mel, rng) : 0;
+        int air = rec && tgt_air(rec);                                  /* gem_melee 0.1.23: an aircraft is no melee target */
+        int prio = (g_okPriority && !air) ? apply_priority(brain, e, rec, mel, rng) : 0;
         int hold = ent_melee_hold(e);                                   /* gem_melee 0.1.19 */
-        if (mel != 0) {
+        if (air) {
+            float *cur = (float *)(brain + o_approach);
+            t_air = 1;
+            if (mel > 0 && *cur >= 0 && *cur <= mel + WORLD_SCALE) {     /* the engine's own approach to melee reach: none */
+                static volatile LONG airLogged;
+                if (g_logChase && InterlockedIncrement(&airLogged) <= 20)
+                    logf_("melee unit %p: target tagged %s - approach to melee reach (%.1f m) cancelled", (void *)e, g_tagAir, *cur / WORLD_SCALE);
+                *cur = -1.0f;
+            }
+        } else if (mel != 0) {
             t_chase = 1; t_mel = mel;
             if (rec && g_okClose) {
                 float vx, vy;
                 EnterCriticalSection(&g_cs); track(e, rec, &vx, &vy); LeaveCriticalSection(&g_cs);
                 t_vx = vx; t_vy = vy; t_haveV = 1;
+                {   /* gem_melee 0.1.22: the hull distance for this unit's approach order (hull_cached) */
+                    float hd = tgt_dist(e, rec, *(float *)(rec + o_recX), *(float *)(rec + o_recY));
+                    EnterCriticalSection(&g_cs); hull_note(e, rec, hd); LeaveCriticalSection(&g_cs);
+                }
                 /* the vanilla brain approaches only when the target is outside weapon range, and stands still inside it.
                    A melee unit (melee-only, or melee priority) instead chases whenever the target is outside 90% of its
                    reach (chase_always), and always when the target backs off (pursue_retreating). */
                 float *cur = (float *)(brain + o_approach), *p = (float *)(e + ENT_POS);
                 float tx = *(float *)(rec + o_recX), ty = *(float *)(rec + o_recY);
+                float ringR = -1.0f;                                    /* gem_melee 0.1.27: the hull ring (ap_move) */
+                if (g_hullGoal && mel > 0 && tgt_wide(rec)) {
+                    void *tg = *(void **)(rec + o_recEnt);
+                    EnterCriticalSection(&g_cs);
+                    { Track *tr = track_find(e); if (tr && tr->tgt == tg) ringR = ring_r(tr, mel); }
+                    LeaveCriticalSection(&g_cs);
+                    if (ringR > 0.0f) { t_wide = 1; t_ent = e; t_tgt = tg; }
+                }
+                int atRing = t_wide && dist2d(p[0], p[1], tx, ty) <= ringR + g_ringSlack && receding(p[0], p[1], tx, ty, vx, vy) <= g_recede;
                 int meleeUnit = prio == 2 || (prio == 0 && !(rng > 0));
                 /* gem_melee 0.1.10 / 0.1.12: in reach of a wide target's hull (but not of its centre) and it is not getting away: no
                    approach, the unit fights where it stands instead of pushing into the hull. 0.1.12 (Alex on 0.1.11: the dreadnoughts
@@ -924,13 +1070,18 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
                    cannot hurt the target - and the threshold is the reach itself. */
                 if (mel > 0 && *cur >= 0 && ((prio != 1 && meleeUnit) || *cur <= mel + WORLD_SCALE)) {
                     static volatile LONG hullLogged, farLogged;
-                    float dc = dist2d(p[0], p[1], tx, ty), dh = tgt_dist(e, rec, tx, ty);
-                    if (dh <= mel && dh < dc && receding(p[0], p[1], tx, ty, vx, vy) <= g_recede) {
+                    float dc = dist2d(p[0], p[1], tx, ty), dh = t_wide ? dc : tgt_dist(e, rec, tx, ty);
+                    if (atRing) {                                       /* gem_melee 0.1.27: on its hull ring: fight where it stands */
+                        if (g_logChase && InterlockedIncrement(&g_ringHoldLogged) <= 20)
+                            logf_("melee unit %p: on its hull ring of the target (centre %.1f m, ring %.1f m, reach %.1f m) - holding",
+                                  (void *)e, dc / WORLD_SCALE, ringR / WORLD_SCALE, mel / WORLD_SCALE);
+                        *cur = -1.0f;
+                    } else if (!t_wide && dh <= mel && dh < dc && receding(p[0], p[1], tx, ty, vx, vy) <= g_recede) {
                         if (g_logChase && InterlockedIncrement(&hullLogged) <= 20)
                             logf_("melee unit %p: in reach of the target's hull (nearest part %.1f m, centre %.1f m, reach %.1f m, approach range %.1f m) - holding",
                                   (void *)e, dh / WORLD_SCALE, dc / WORLD_SCALE, mel / WORLD_SCALE, *cur / WORLD_SCALE);
                         *cur = -1.0f;
-                    } else if (dc <= mel * 3.0f && g_logChase && InterlockedIncrement(&farLogged) <= 20)
+                    } else if (!t_wide && dc <= mel * 3.0f && g_logChase && InterlockedIncrement(&farLogged) <= 20)
                         logf_("melee unit %p: approach to melee reach, out of reach of every part (nearest part %.1f m, centre %.1f m, reach %.1f m)",
                               (void *)e, dh / WORLD_SCALE, dc / WORLD_SCALE, mel / WORLD_SCALE);
                 }
@@ -941,8 +1092,10 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
                     *cur = -1.0f;
                 }
                 if (prio != 1 && mel > 0 && *cur < 0) {
-                    float d = tgt_dist(e, rec, tx, ty), back = receding(p[0], p[1], tx, ty, vx, vy);   /* gem_melee 0.1.10 */
-                    int always = g_chaseAlways && meleeUnit && d > mel * 0.9f;
+                    float d = t_wide ? dist2d(p[0], p[1], tx, ty) : tgt_dist(e, rec, tx, ty), back = receding(p[0], p[1], tx, ty, vx, vy);   /* gem_melee 0.1.10; 0.1.27: the centre with the hull ring */
+                    int atHull = t_wide ? atRing : (d <= mel && d < dist2d(p[0], p[1], tx, ty) && back <= g_recede);   /* gem_melee 0.1.21: in reach of a part of a wide target that is not getting away: the hold at the hull
+                                                                                                      stands (the 90 % rule gave a new approach every tick between 0.9 and 1.0 x reach and pushed the unit into the hull) */
+                    int always = g_chaseAlways && meleeUnit && (t_wide || d > mel * 0.9f) && !atHull;   /* 0.1.27: off the ring = chase */
                     int retreat = g_pursue && d > mel * g_contact && back > g_recede;
                     if (always || retreat) {
                         *cur = mel;
@@ -959,7 +1112,7 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
     uint64_t r = g_vsTickOrig(s, a, b, c);
     void *o = t_apOrder; t_apOrder = NULL;
     if (!o || !brain || *(void **)(brain + o_aiOrder) != o) return r;  /* no approach, or not (any more) the AI order */
-    if (!t_chase) { log_no_melee(e); return r; }
+    if (!t_chase) { if (!t_air) log_no_melee(e); return r; }
     if (!(t_apR > 0.0f) || t_apR > 2000.0f * WORLD_SCALE) return r;
     float *p = (float *)(e + ENT_POS);
     float self = dist2d(p[0], p[1], t_apX, t_apY);
@@ -972,7 +1125,7 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
     }
     if (i >= 0 && i < MAX_CHASE) {
         Chase ch = { o, e, brain, t_apX, t_apY, t_apR, t_mel > 0 ? t_mel : t_apR,
-                     *g_simTime + (self < g_closeRange ? g_repathMsClose : g_repathMs), 1, 0, 0 };
+                     *g_simTime + (self < g_closeRange ? g_repathMsClose : g_repathMs), 1, 0, 0, (uint8_t)t_wide };
         g_ch[i] = ch;
     }
     LeaveCriticalSection(&g_cs);
@@ -1032,7 +1185,7 @@ static uint64_t mt_update(void *o, uint64_t phase, uint64_t a, uint64_t b)
     if (rec && g_okClose) track(ch.ent, rec, &vx, &vy);
     float *pos = (float *)(ch.ent + ENT_POS);
     float tx = rec ? *(float *)(rec + o_recX) : 0, ty = rec ? *(float *)(rec + o_recY) : 0;
-    float self = rec ? tgt_dist(ch.ent, rec, tx, ty) : 0;              /* gem_melee 0.1.10: a wide target's hull, not its centre */
+    float self = rec ? hull_cached(ch.ent, rec, dist2d(pos[0], pos[1], tx, ty)) : 0;   /* gem_melee 0.1.10: a wide target's hull, not its centre; 0.1.22: as the brain's tick measured it, the record's entity is not read here */
     g_ch[i].next = now + (self < g_closeRange ? g_repathMsClose : g_repathMs);
     LeaveCriticalSection(&g_cs);
     if (!rec) return g_mtUpdateOrig(o, phase, a, b);
@@ -1040,7 +1193,7 @@ static uint64_t mt_update(void *o, uint64_t phase, uint64_t a, uint64_t b)
     float px, py; lead_point(tx, ty, vx, vy, &px, &py);
     float moved = dist2d(px, py, ch.cx, ch.cy), back = receding(pos[0], pos[1], tx, ty, vx, vy);
     /* in reach and the target is not getting away: stop and fight */
-    if (self <= ch.reach * 0.9f && back <= g_recede) {
+    if ((ch.wide ? dist2d(pos[0], pos[1], tx, ty) <= ch.r + g_ringSlack : self <= ch.reach * 0.9f) && back <= g_recede) {   /* 0.1.27: a ring approach stops on the ring */
         if (g_logChase && InterlockedIncrement(&g_stopLogged) <= 20)
             logf_("melee unit %p: target in reach (%.1f m) - stopping", (void *)ch.ent, self / WORLD_SCALE);
         return 1;
@@ -1143,7 +1296,7 @@ static uint64_t st_wrap(void *w, void *desc, uint64_t a, uint64_t mode, uint64_t
                heavy flamer took the target at 40 m and the engine never looked at the fist again): a ranged-priority unit holds its
                ranged weapons too when the target in melee reach is a vehicle-class entity, so the engine falls through to the melee
                weapon. Against infantry it keeps shooting, as before. */
-            if (mel > 0 && (!(g_okPriority && unit_priority(e) == 1) || tgt_wide(*rb))) {
+            if (mel > 0 && (!(g_okPriority && unit_priority(e) == 1) || tgt_wide(*rb)) && !tgt_air(*rb)) {   /* 0.1.23: never for an aircraft */
                 float *p = (float *)(e + ENT_POS), *t = (float *)(*rb + o_recX);
                 if ((void)p, tgt_dist(e, *rb, t[0], t[1]) <= mel * g_holdFactor) {       /* gem_melee 0.1.10 */
                     if (g_logChase && InterlockedIncrement(&g_holdLogged) <= 10)
@@ -1177,8 +1330,8 @@ static uint64_t sel_wrap(void *firer, void *aim, void *out, uint64_t flag)
     uint8_t *w = *(uint8_t **)((uint8_t *)firer + 0x10);
     if (!w || !weapon_is_melee(w)) return r;
     uint8_t *e = *(uint8_t **)(w + o_weapOwner), *t = *(uint8_t **)((uint8_t *)aim + 0x18);
-    if (!e || !t || t == e || (e[ENT_FLAGS] & 4) || !(e[ENT_FLAGS] & 2) || (t[ENT_FLAGS] & 4) || !(t[ENT_FLAGS] & 2)) return r;
-    float pt[3], h = core_hull_point(e, t, pt), rng = g_weaponRange(w);
+    if (!e || !ent_plausible(t) || t == e || (e[ENT_FLAGS] & 4) || !(e[ENT_FLAGS] & 2) || (t[ENT_FLAGS] & 4) || !(t[ENT_FLAGS] & 2)) return r;   /* 0.1.22: ent_plausible */
+    float pt[3], rng = g_weaponRange(w), h = melee_reach_d(e, t, pt, rng);   /* 0.1.27: or on its hull ring */
     if (h < 0.0f || !(rng > 0.0f) || h > rng) return r;
     InterlockedIncrement(&st_selKeep);
     if (g_logChase && InterlockedIncrement(&g_selLogged) <= 20)
@@ -1199,6 +1352,7 @@ static float evr_wrap(void *weapon)
     float *p = (float *)(e + ENT_POS), *t = (float *)(*rb + o_recX);
     float dx = p[0] - t[0], dy = p[1] - t[1], dz = p[2] - t[2], dc = __builtin_sqrtf(dx * dx + dy * dy + dz * dz);
     float dh = tgt_dist(e, *rb, t[0], t[1]);
+    if (!(dh <= r) && ring_at(e, *(void **)(*rb + o_recEnt), dist2d(p[0], p[1], t[0], t[1]))) dh = r;   /* 0.1.27: on its hull ring */
     if (!(dh <= r) || dc < r) return r;                               /* no part in reach, or the centre is in range anyway */
     InterlockedIncrement(&st_evrIn);
     if (g_logChase && InterlockedIncrement(&g_evrLogged) <= 20)
@@ -1221,13 +1375,13 @@ static float rwt_wrap(void *weapon, void *target)
 {
     float r = g_rwtOrig(weapon, target);
     uint8_t *w = (uint8_t *)weapon, *t = (uint8_t *)target;
-    if (!w || !t || !core_hull_point || !g_weaponRange || !o_weapOwner || !weapon_is_melee(w)) return r;
+    if (!w || !ent_plausible(t) || !core_hull_point || !g_weaponRange || !o_weapOwner || !weapon_is_melee(w)) return r;   /* 0.1.22: ent_plausible */
     uint8_t *e = *(uint8_t **)(w + o_weapOwner);
     if (!e || t == e || (e[ENT_FLAGS] & 4) || !(e[ENT_FLAGS] & 2) || (t[ENT_FLAGS] & 4) || !(t[ENT_FLAGS] & 2)) return r;
     float *p = (float *)(e + ENT_POS), *q = (float *)(t + ENT_POS);
     float dx = p[0] - q[0], dy = p[1] - q[1], dz = p[2] - q[2], dc = __builtin_sqrtf(dx * dx + dy * dy + dz * dz);
     if (dc + WORLD_SCALE <= r) return r;                               /* the centre is in range anyway */
-    float pt[3], h = core_hull_point(e, t, pt), wr = g_weaponRange(w);
+    float pt[3], wr = g_weaponRange(w), h = melee_reach_d(e, t, pt, wr);     /* 0.1.27: or on its hull ring */
     if (h < 0.0f || !(wr > 0.0f) || h > wr) return r;
     InterlockedIncrement(&st_rwt);
     if (g_logChase && InterlockedIncrement(&g_rwtLogged) <= 20)
@@ -1279,15 +1433,19 @@ static uint32_t o_wAimDesc, o_wFireMode;
 static void *g_hmAimer; static uint8_t *g_hmE, *g_hmW;       /* status call -> fire line call of the same weapon, same quant */
 static volatile LONG st_astForced, st_astNotReady, st_astAimed, st_blkCleared, g_astLogged, g_astNrLogged, g_blkLogged;
 static volatile LONG st_sptForced;                                  /* gem_melee 0.1.18 */
+static int g_hullMelee = 1;                                         /* gem_melee 0.1.21: [meleechase] hull_melee, 0 = none of the 0.1.14-0.1.19 hooks is installed */
+static float g_hmMinFace = -2.0f;                                   /* gem_melee 0.1.21: [meleechase] hull_melee_min_facing: the aim status is not answered when the nearest part lies further off the unit's heading (cosine; -2 = no test) */
+static volatile LONG st_astBehind, st_astFaceKept, g_astFaceLogged;
 static LONG g_astSumSeen; static DWORD g_astSumTick;
 static void ast_summary(void)
 {
     DWORD now = GetTickCount();
-    LONG sum = st_astForced + st_astNotReady + st_astAimed + st_blkCleared + st_sptForced;
+    LONG sum = st_astForced + st_astNotReady + st_astAimed + st_blkCleared + st_sptForced + st_astFaceKept;
     if (!g_logChase || now - g_astSumTick < 5000 || sum == g_astSumSeen) return;
     g_astSumTick = now; g_astSumSeen = sum;
-    logf_("hull melee fire: aim status answered 3 %ld times (the engine said aimed %ld, weapon not ready %ld), blocked fire line cleared %ld, shot range test answered %ld",
-          (long)st_astForced, (long)st_astAimed, (long)st_astNotReady, (long)st_blkCleared, (long)st_sptForced);
+    logf_("hull melee fire: aim status answered 3 %ld times (the engine said aimed %ld, weapon not ready %ld), blocked fire line cleared %ld, shot range test answered %ld"
+          " | answered with the part behind the unit %ld, not answered for its facing %ld",
+          (long)st_astForced, (long)st_astAimed, (long)st_astNotReady, (long)st_blkCleared, (long)st_sptForced, (long)st_astBehind, (long)st_astFaceKept);
 }
 static int hull_melee_aimer(void *aimer, uint8_t **pe, uint8_t **pw, float *ph, float *pwr, float *pface)
 {
@@ -1299,8 +1457,8 @@ static int hull_melee_aimer(void *aimer, uint8_t **pe, uint8_t **pw, float *ph, 
     uint8_t *d = w + o_wAimDesc;
     if (*(int32_t *)(d + DESC_TYPE) != 1) return 0;
     uint8_t *t = *(uint8_t **)(d + DESC_ENTITY);
-    if (!t || t == e || (t[ENT_FLAGS] & 4) || !(t[ENT_FLAGS] & 2)) return 0;
-    float pt[3] = { 0, 0, 0 }, h = core_hull_point(e, t, pt), wr = g_weaponRange(w);
+    if (!ent_plausible(t) || t == e || (t[ENT_FLAGS] & 4) || !(t[ENT_FLAGS] & 2)) return 0;   /* 0.1.22: ent_plausible */
+    float pt[3] = { 0, 0, 0 }, wr = g_weaponRange(w), h = melee_reach_d(e, t, pt, wr);   /* 0.1.27: or on its hull ring */
     if (h < 0.0f || !(wr > 0.0f) || h > wr) return 0;
     float *p = (float *)(e + ENT_POS), *fw = (float *)(e + ENT_POS - 0x24);          /* log only: the entity's X row, if the matrix sits before the position */
     float dx = pt[0] - p[0], dy = pt[1] - p[1], dl = __builtin_sqrtf(dx * dx + dy * dy), fl = __builtin_sqrtf(fw[0] * fw[0] + fw[1] * fw[1]);
@@ -1313,7 +1471,7 @@ static int ast_wrap(void *aimer)
     int st = g_astOrig(aimer);
     uint8_t *e = NULL, *w = NULL; float h = 0.0f, wr = 0.0f, face = 0.0f;
     if (!aimer || !core_hull_point || !hull_melee_aimer(aimer, &e, &w, &h, &wr, &face)) { if (g_hmAimer == aimer) g_hmAimer = NULL; return st; }
-    g_hmAimer = aimer; g_hmE = e; g_hmW = w;
+    g_hmAimer = NULL;                                                     /* gem_melee 0.1.21: the fire line is answered only for a status this call forces (it was answered for every melee aimer in reach, also when the engine itself said aimed or not ready) */
     if (st == 3 || st == 4) { InterlockedIncrement(&st_astAimed); ast_summary(); return st; }
     int gate = g_astGate(aimer, 0);                                       /* the engine's readiness gate, asked without its side effects */
     int mode = o_wFireMode ? *(int32_t *)(w + o_wFireMode) : -1;
@@ -1325,6 +1483,16 @@ static int ast_wrap(void *aimer)
         ast_summary();
         return st;
     }
+    if (face < 8.0f && face < g_hmMinFace) {                              /* gem_melee 0.1.21 */
+        InterlockedIncrement(&st_astFaceKept);
+        if (g_logChase && InterlockedIncrement(&g_astFaceLogged) <= 20)
+            logf_("melee unit %p: weapon %p in reach of the hull (nearest part %.1f m, range %.1f m): aim status %d kept, the part is not in front of the unit (facing %.2f, hull_melee_min_facing %.2f)",
+                  (void *)e, (void *)w, h / WORLD_SCALE, wr / WORLD_SCALE, st, face, g_hmMinFace);
+        ast_summary();
+        return st;
+    }
+    if (face < 0.0f) InterlockedIncrement(&st_astBehind);
+    g_hmAimer = aimer; g_hmE = e; g_hmW = w;
     InterlockedIncrement(&st_astForced);
     if (g_logChase && InterlockedIncrement(&g_astLogged) <= 30)
         logf_("melee unit %p: weapon %p in reach of the hull (nearest part %.1f m, range %.1f m): aim status %d -> 3 (fire mode %d, facing %.2f)",
@@ -1439,6 +1607,8 @@ static void install_spt(void)
 
 static void install_contact(void)
 {
+    if (!g_hullMelee) { logf_("hull melee                     off (ini: hull_melee=0, none of the hull melee hooks is installed)"); return; }   /* gem_melee 0.1.21 */
+    if (g_hmMinFace > -1.5f) logf_("hull melee fire                facing test ON (hull_melee_min_facing %.2f: no forced aim status for a part further off the unit's heading)", g_hmMinFace);
     install_rwt();                                                      /* gem_melee 0.1.16: all three exes */
     install_ast();                                                      /* gem_melee 0.1.17: all three exes */
     install_spt();                                                      /* gem_melee 0.1.18: all three exes */
@@ -1476,6 +1646,151 @@ static int install_hold(void)
         if (!redirect_call(g_stSites[i], (void *)st_wrap, (void **)&g_setTargetOrig, "weapon target", (void *)g_setTarget)) return i > 0;   /* gem_melee: + expect */
     install_contact();                                                  /* gem_melee 0.1.14: never fails the hold */
     return 1;
+}
+
+/* gem_melee 0.1.28 (Alex, Dec 1 2026: "vehicles doing melee actions that disable their chassis still slide forwards with inertia"):
+   a moving eChassisTrack unit (dreadnought, Knight, stalk tank) whose chassis {chassis_work 0} switches off starts the base tick's
+   roll-on (up to ~2 s of drive at the brake rate, then a coast). A pre-hook on the Track move step (vt[70], called only by the base
+   chassis tick, sim thread, inside the quant) zeroes speed, turn, velocity and the roll-on bits when the chassis is off and the
+   owner carries a [meleechase] chassis_halt_tags tag (0.1.29: chassis_halt, added at spawn by every walker: any chassis-off); the move step then moves nothing that tick and orders cannot drive it. Only
+   the Track vtable's slot (eChassisHumanCarrier shares the function, eChassisFoot has another layout). Script tags = simulation
+   state, the same on every machine. Every offset is proved by a pattern that matches once in the running exe, else OFF. */
+#define CHS_OWNER  0x10          /* chassis -> owner entity */
+#define CHS_VEL    0x20          /* float x, y, z: world velocity */
+#define CHS_OFF    0x3C0         /* dword, bit0 = chassis off */
+#define CHS_SPEED  0x830         /* float */
+#define CHS_TURN   0x834         /* float */
+#define CHS_ROLL   0x8BC         /* dword: bit0 roll-on, bits1-2 swerve, bit3 random */
+#define CHS_SLOT   70            /* Track vtable: the move step */
+#define ENT_ID     0xC0
+#define HALT_TAGS  8
+typedef uint64_t (*ChsStepFn)(void *chs);
+static ChsStepFn g_haltOrig;
+static void **g_vtTrack;
+static int g_halt = 1;                                              /* [meleechase] chassis_halt */
+static char g_haltTagStr[256] = "chassis_halt";   /* [meleechase] chassis_halt_tags; 0.1.29: one walker tag */
+static char g_haltTag[HALT_TAGS][48]; static int g_haltTagN;
+static volatile LONG g_haltLogged, st_halt;
+static __attribute__((noinline)) void halt_off(uint8_t *c)
+{
+    float sp = *(float *)(c + CHS_SPEED), tn = *(float *)(c + CHS_TURN);
+    uint32_t ro = *(uint32_t *)(c + CHS_ROLL);
+    if (sp == 0.0f && tn == 0.0f && !(ro & 1)) return;
+    if (*(void **)c != (void *)g_vtTrack) return;
+    uint8_t *e = *(uint8_t **)(c + CHS_OWNER);
+    if (!e) return;
+    int k = 0;
+    while (k < g_haltTagN && !ent_has_tag(e, g_haltTag[k])) k++;
+    if (k == g_haltTagN) return;
+    float *v = (float *)(c + CHS_VEL);
+    *(float *)(c + CHS_SPEED) = 0.0f; *(float *)(c + CHS_TURN) = 0.0f;
+    v[0] = 0.0f; v[1] = 0.0f; v[2] = 0.0f;
+    *(uint32_t *)(c + CHS_ROLL) = ro & ~0xFu;
+    LONG n = InterlockedIncrement(&st_halt);
+    if (g_logChase && InterlockedIncrement(&g_haltLogged) <= 40)
+        logf_("unit %p (id 0x%X): chassis off with tag \"%s\" - halted (speed %.3f, turn %.4f before; %s; %ld halts so far)",
+              (void *)e, *(uint32_t *)(e + ENT_ID), g_haltTag[k], sp, tn, (ro & 1) ? "roll-on was running" : "no roll-on", (long)n);
+}
+static uint64_t halt_step(void *chs)
+{
+    if (*(const uint32_t *)((uint8_t *)chs + CHS_OFF) & 1) halt_off((uint8_t *)chs);
+    return g_haltOrig(chs);
+}
+/* one pass over .text for every pattern: match count and first match (mask 'x' = byte, '?' = any; first byte fixed) */
+typedef struct { const uint8_t *pat; const char *mask; size_t n; int cnt; uint8_t *hit; } HaltPat;
+static void halt_scan(HaltPat *t, int nt)
+{
+    uint16_t first[256] = { 0 };
+    for (int j = 0; j < nt; j++) first[t[j].pat[0]] |= (uint16_t)(1u << j);
+    uint8_t *end = g_text.p + g_text.n;
+    for (uint8_t *p = g_text.p; p < end; p++)
+        for (unsigned m = first[*p]; m; m &= m - 1) {
+            HaltPat *q = &t[__builtin_ctz(m)];
+            if ((size_t)(end - p) < q->n) continue;
+            size_t i = 1;
+            while (i < q->n && (q->mask[i] == '?' || p[i] == q->pat[i])) i++;
+            if (i == q->n) { if (!q->cnt) q->hit = p; q->cnt++; }
+        }
+}
+static void install_halt(void)
+{
+    /* move step head: push rdi ; sub rsp,100 ; mov rax,[rcx] ; mov rdi,rcx ; call [rax+280] ; test al,al ; jne */
+    static const uint8_t head[] = { 0x40, 0x57, 0x48, 0x81, 0xEC, 0x00, 0x01, 0x00, 0x00, 0x48, 0x8B, 0x01, 0x48, 0x8B, 0xF9, 0xFF, 0x90, 0x80, 0x02, 0x00, 0x00, 0x84, 0xC0, 0x0F, 0x85 };
+    static const char headm[] = "xxxxxxxxxxxxxxxxxxxxxxxxx";
+    /* base tick +0xD: mov rcx,[rcx+10] ; ... ; mov eax,[rcx+1C0] ; shr eax,4 ; test al,1 ; jne ; cmp dword [rdi+64],0 ; jne ; movss xmm1,[rdi+830] */
+    static const uint8_t tk[] = { 0x48, 0x8B, 0x49, 0x10, 0xF2, 0x0F, 0x10, 0x41, 0x74, 0xF2, 0x0F, 0x11, 0x87, 0x48, 0x08, 0x00, 0x00, 0x8B, 0x41, 0x7C, 0x89, 0x87, 0x50, 0x08, 0x00, 0x00,
+        0x8B, 0x81, 0xC0, 0x01, 0x00, 0x00, 0xC1, 0xE8, 0x04, 0xA8, 0x01, 0x0F, 0x85, 0, 0, 0, 0, 0x83, 0x7F, 0x64, 0x00, 0x0F, 0x85, 0, 0, 0, 0, 0xF3, 0x0F, 0x10, 0x8F, 0x30, 0x08, 0x00, 0x00 };
+    static const char tkm[] = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx????xxxxxx????xxxxxxxx";
+    /* base tick, chassis off: lea rcx,[rdi+3C0] ; test byte [rcx],1 ; je ; lea rsi,[rdi+8BC] ; mov edx,[rbx] ; test dl,1 ; jne (start the roll-on) */
+    static const uint8_t of[] = { 0x48, 0x8D, 0x8F, 0xC0, 0x03, 0x00, 0x00, 0xF6, 0x01, 0x01, 0x74, 0, 0x48, 0x8D, 0xB7, 0xBC, 0x08, 0x00, 0x00, 0x8B, 0x13, 0xF6, 0xC2, 0x01, 0x0F, 0x85 };
+    static const char ofm[] = "xxxxxxxxxxx?xxxxxxxxxxxxxx";
+    /* {chassis_work}: mov rcx,[r8+DE0] ; cmp qword [rcx+10],0 ; je ; mov edx,[rcx+3C0] ; ... sete r8b (value 0) ; ... and edx,-2 ; or edx,r8d ; mov [rcx+3C0],edx */
+    static const uint8_t cw[] = { 0x49, 0x8B, 0x88, 0xE0, 0x0D, 0x00, 0x00, 0x48, 0x83, 0x79, 0x10, 0x00, 0x74, 0, 0x8B, 0x91, 0xC0, 0x03, 0x00, 0x00, 0x45, 0x33, 0xC0, 0x44, 0x38, 0x40, 0x28,
+        0x8B, 0xC2, 0x41, 0x0F, 0x94, 0xC0, 0x83, 0xE0, 0x01, 0x41, 0x3B, 0xC0, 0x74, 0, 0x48, 0x8B, 0x01, 0x83, 0xE2, 0xFE, 0x41, 0x0B, 0xD0, 0x89, 0x91, 0xC0, 0x03, 0x00, 0x00 };
+    static const char cwm[] = "xxxxxxxxxxxxx?xxxxxxxxxxxxxxxxxxxxxxxxxx?xxxxxxxxxxxxxxx";
+    /* vt[19] reset: movsd [rcx+20],xmm0 ; mov eax,[rip] ; mov [rcx+28],eax ; add rcx,5C ; call ; xor eax,eax ; mov [rbx+830],rax (speed + turn) */
+    static const uint8_t rs[] = { 0xF2, 0x0F, 0x11, 0x41, 0x20, 0x8B, 0x05, 0, 0, 0, 0, 0x89, 0x41, 0x28, 0x48, 0x83, 0xC1, 0x5C, 0xE8, 0, 0, 0, 0, 0x33, 0xC0, 0x48, 0x89, 0x83, 0x30, 0x08, 0x00, 0x00 };
+    static const char rsm[] = "xxxxxxx????xxxxxxxx????xxxxxxxxx";
+    /* vt[53] ClearVelocity: movss xmm0..2,[rip] ; movss [rcx+20],xmm0 ; movss [rcx+24],xmm1 ; movss [rcx+28],xmm2 ; ret */
+    static const uint8_t cv[] = { 0xF3, 0x0F, 0x10, 0x05, 0, 0, 0, 0, 0xF3, 0x0F, 0x10, 0x0D, 0, 0, 0, 0, 0xF3, 0x0F, 0x10, 0x15, 0, 0, 0, 0,
+        0xF3, 0x0F, 0x11, 0x41, 0x20, 0xF3, 0x0F, 0x11, 0x49, 0x24, 0xF3, 0x0F, 0x11, 0x51, 0x28, 0xC3 };
+    static const char cvm[] = "xxxx????xxxx????xxxx????xxxxxxxxxxxxxxxx";
+    /* move step: movss xmm0,[rdi+830] ; xorps xmm8,xmm8 ; ucomiss xmm0,xmm8 ; jp ; jne  /  movss xmm0,[rdi+834] ; ucomiss ; jp ; jne  /  lea rbx,[rdi+8BC] ; test al,al ; jne ; test byte [rbx],1 ; jne */
+    static const uint8_t sp[] = { 0xF3, 0x0F, 0x10, 0x87, 0x30, 0x08, 0x00, 0x00, 0x45, 0x0F, 0x57, 0xC0, 0x41, 0x0F, 0x2E, 0xC0, 0x7A, 0, 0x75 };
+    static const char spm[] = "xxxxxxxxxxxxxxxxx?x";
+    static const uint8_t tn[] = { 0xF3, 0x0F, 0x10, 0x87, 0x34, 0x08, 0x00, 0x00, 0x41, 0x0F, 0x2E, 0xC0, 0x7A, 0, 0x75 };
+    static const char tnm[] = "xxxxxxxxxxxxx?x";
+    static const uint8_t ro[] = { 0x48, 0x8D, 0x9F, 0xBC, 0x08, 0x00, 0x00, 0x84, 0xC0, 0x75, 0, 0xF6, 0x03, 0x01, 0x75 };
+    static const char rom[] = "xxxxxxxxxx?xxxx";
+    _Static_assert(sizeof headm - 1 == sizeof head && sizeof tkm - 1 == sizeof tk && sizeof ofm - 1 == sizeof of && sizeof cwm - 1 == sizeof cw && sizeof rsm - 1 == sizeof rs, "mask");
+    _Static_assert(sizeof cvm - 1 == sizeof cv && sizeof spm - 1 == sizeof sp && sizeof tnm - 1 == sizeof tn && sizeof rom - 1 == sizeof ro, "mask");
+    if (!g_halt) { logf_("chassis halt                   off (ini: chassis_halt=0)"); return; }
+    g_haltTagN = 0;
+    for (const char *s = g_haltTagStr; *s && g_haltTagN < HALT_TAGS; ) {        /* comma list, at most 8 words of at most 47 characters */
+        while (*s == ',' || *s == ' ' || *s == '\t') s++;
+        size_t n = 0;
+        while (s[n] && s[n] != ',') n++;
+        size_t t = n;
+        while (t && (s[t - 1] == ' ' || s[t - 1] == '\t')) t--;
+        if (t && t < sizeof g_haltTag[0]) { memcpy(g_haltTag[g_haltTagN], s, t); g_haltTag[g_haltTagN][t] = 0; g_haltTagN++; }
+        else if (t) logf_("chassis halt: tag \"%.*s...\" is longer than 47 characters - skipped", 20, s);
+        s += n;
+    }
+    if (!g_haltTagN) { logf_("chassis halt                   OFF (chassis_halt_tags is empty)"); return; }
+    if (!o_entTags) { logf_("chassis halt                   OFF (no entity tag offset)"); return; }
+    void **vt = find_vtable_rtti(".?AVeChassisTrack@Actor@@");
+    int nvt = 0;
+    if (vt) for (size_t j = 0; j + 8 <= g_rdata.n; j += 8) if (*(void **)(g_rdata.p + j) == vt[-1]) nvt++;
+    if (nvt != 1) { logf_("chassis halt                   OFF (eChassisTrack vtable: %d found, want 1)", nvt); return; }
+    uint8_t *fn = (uint8_t *)vt[CHS_SLOT];
+    HaltPat ps[] = { { head, headm, sizeof head, 0, NULL }, { tk, tkm, sizeof tk, 0, NULL }, { of, ofm, sizeof of, 0, NULL }, { cw, cwm, sizeof cw, 0, NULL },
+                     { rs, rsm, sizeof rs, 0, NULL }, { cv, cvm, sizeof cv, 0, NULL }, { sp, spm, sizeof sp, 0, NULL }, { tn, tnm, sizeof tn, 0, NULL }, { ro, rom, sizeof ro, 0, NULL } };
+    if (in_text(fn)) halt_scan(ps, (int)(sizeof ps / sizeof ps[0]));
+    if (!in_text(fn) || memcmp(fn, head, sizeof head) || ps[0].cnt != 1 || ps[0].hit != fn) {
+        logf_("chassis halt                   OFF (eChassisTrack vt[%d] exe+0x%llX is not the move step)", CHS_SLOT, EXE_OFF(fn)); return;
+    }
+    uint32_t mrva = func_of(fn);
+    int cT = ps[1].cnt, cO = ps[2].cnt, cC = ps[3].cnt, cR = ps[4].cnt, cV = ps[5].cnt, cS = ps[6].cnt, cN = ps[7].cnt, cB = ps[8].cnt;
+    uint8_t *hT = ps[1].hit, *hO = ps[2].hit, *hC = ps[3].hit, *hR = ps[4].hit, *hV = ps[5].hit, *hS = ps[6].hit, *hN = ps[7].hit, *hB = ps[8].hit;
+    uint32_t trva = cT == 1 ? func_of(hT) : 0;
+    const char *why = NULL;
+    if (cT != 1 || !trva || hT != g_base + trva + 0xD) why = "base tick (+0x1C0 / +0x64 / +0x830)";
+    else if (cO != 1 || func_of(hO) != trva) why = "base tick chassis-off branch (+0x3C0 bit0 / +0x8BC bit0)";
+    else if (cC != 1) why = "chassis_work handler (+0xDE0 / +0x10 / +0x3C0 bit0)";
+    else if (cR != 1 || !in_text(vt[19]) || func_of(hR) != func_of(vt[19])) why = "vt[19] reset (+0x20..+0x28, +0x830 / +0x834)";
+    else if (cV != 1 || hV != (uint8_t *)vt[53]) why = "vt[53] ClearVelocity (+0x20 / +0x24 / +0x28)";
+    else if (cS != 1 || !mrva || func_of(hS) != mrva) why = "move step speed test (+0x830)";
+    else if (cN != 1 || func_of(hN) != mrva) why = "move step turn test (+0x834)";
+    else if (cB != 1 || func_of(hB) != mrva) why = "move step roll-on test (+0x8BC bit0)";
+    if (why) { logf_("chassis halt                   OFF (%s not recognised: matches %d/%d/%d/%d/%d/%d/%d/%d)", why, cT, cO, cC, cR, cV, cS, cN, cB); return; }
+    g_vtTrack = vt;
+    if (!core_patch_ptr(CORE_MOD_CHASE, "melee chassis halt slot", vt + CHS_SLOT, fn, (void *)halt_step, (void **)&g_haltOrig)) {
+        logf_("chassis halt                   OFF (slot not written)"); return;
+    }
+    char tags[HALT_TAGS * 50]; size_t tl = 0; tags[0] = 0;
+    for (int k = 0; k < g_haltTagN; k++) tl += (size_t)snprintf(tags + tl, sizeof tags - tl, "%s%s", k ? "," : "", g_haltTag[k]);
+    logf_("chassis halt                   ON (eChassisTrack vtable exe+0x%llX slot %d move step exe+0x%llX; base tick exe+0x%llX, chassis_work exe+0x%llX, vt[19] exe+0x%llX, vt[53] exe+0x%llX; tags %s): a walker whose chassis is switched off with one of these tags stops at once",
+          EXE_OFF(vt), CHS_SLOT, EXE_OFF(fn), EXE_OFF(g_base + trva), EXE_OFF(hC), EXE_OFF(vt[19]), EXE_OFF(vt[53]), tags);
 }
 
 static int install_vehicle(void)

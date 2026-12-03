@@ -429,9 +429,14 @@ static char g_mml[2 + NAMT][TLEN]; static int n_mml;  /* stance tags + AutoMelee
 static struct { const uint8_t *unit; const void *tb, *te; uint32_t clk; int mm; } g_mmc[NMMC];
 static volatile LONG st_nomm, st_mmc_hit;             /* melee candidates refused to units that may not melee; cache hits */
 static int g_nmlines, g_nm_ref;                       /* g_nm_ref: the last ms_decide REJECT was a no-melee refusal (own log line) */
+static int cfg_am_ai = 0;                  /* gem_melee 0.1.25: [MeleeStance] AutoMeleeAI */
 static int may_melee(const uint8_t *ent)
 {
     if (!n_amtag) return 1;
+    if (cfg_am_ai) {                                                           /* gem_melee 0.1.25 (Alex: "do it for all units"): an AI-controlled human may melee */
+        const uint8_t *br = *(const uint8_t *const *)(ent + 0xDC8);
+        if (!br || (br[0x398] & 3) != 1) return 1;                             /* a human player's unit keeps the tag rule */
+    }
     uint32_t stamp = g_clock ? *g_clock + 1 : 0;
     const void *tb = *(const void *const *)(ent + cfg_enttags), *te = *(const void *const *)(ent + cfg_enttags + 8);
     uint32_t h = (uint32_t)(((uintptr_t)ent >> 4) * 2654435761u) % NMMC;
@@ -985,7 +990,7 @@ static last_t *last_of(const void *unit, int make)
     for (int i = 0; i < 16; i++) {
         last_t *l = &g_last[(h + i) % NLAST];
         if (l->unit == unit) return l;
-        if (make && (!l->unit || (uint32_t)(*g_clock - l->ms) > 60000)) { last_reset(l, unit); return l; }
+        if (make && (!l->unit || ((uint32_t)(*g_clock - l->ms) > 60000 && (!l->sm_ms || (uint32_t)(*g_clock - l->sm_ms) > 60000)))) { last_reset(l, unit); return l; }   /* gem_melee 0.1.21: an in-place re-aim (sm_ms) keeps the slot: a chase of over 60 s lost its record to a colliding unit */
     }
     if (!make) return NULL;
     last_reset(&g_last[h], unit);
@@ -1115,11 +1120,13 @@ static void sw_hb(void)
 }
 /* the unit's front order when its goal can be moved in place: the run order the dll gave THIS unit last (last_t.run_order, not
  * any address in the dll's order ring: a freed order's address comes back for other orders), started */
+static int queue_has(const uint8_t *ent, const void *o);
 static uint8_t *smooth_front(const uint8_t *ent, const last_t *l, uint32_t now)
 {
     if (!cfg_smooth || g_smooth < 0 || !l || !l->run_order || (l->nosmooth_ms && (uint32_t)(now - l->nosmooth_ms) < SMOOTH_HOLD_MS)) return NULL;
     uint8_t *fo = (uint8_t *)front_order(ent);
     if (!fo || fo != (uint8_t *)l->run_order || !smooth_vt(*(void ***)fo) || !(*(const uint32_t *)(fo + 0x18) & 0x10000)) return NULL;
+    if (!l->last_o || !queue_has(ent, l->last_o)) return NULL;   /* gem_melee 0.1.21: the dll's newest order left the queue (it was cancelled or ran out): the front order at the run order's old address is someone else's */
     return fo;
 }
 /* 1 = smooth_reaim would try this one: the same tests, nothing changed */
@@ -1249,26 +1256,32 @@ static int queue_has(const uint8_t *ent, const void *o)
 static int front_kind(const uint8_t *ent, last_t *l)
 {
     const uint8_t *fo = (const uint8_t *)front_order(ent);
-    if (!fo) return 0;
+    if (!fo) { if (l) { l->own_n = 0; l->last_o = NULL; } return 0; }   /* gem_melee 0.1.21: an empty queue holds none of the dll's orders */
     void **vt = *(void **const *)fo;
     int atk = vt == g_vt_fight || vt == g_vt_attack || vt == g_vt_attackb, mine = 0;
     int shoot = vt == g_vt_attack || vt == g_vt_attackb;      /* gem_melee 0.1.20: someone's attack order (not a hand fight) */
     if (l && l->last_o) {
         if (!queue_has(ent, l->last_o)) { l->own_n = 0; l->last_o = NULL; }
-        else for (int i = 0; i < l->own_n; i++) if (l->own[i] == (const void *)fo) mine = 1;
+        else {                                                  /* gem_melee 0.1.21: an order that left the queue is forgotten: a freed order's address comes back for other orders,
+                                                                   and someone else's order at an old address was taken for the dll's own (and replaced with flags 5) */
+            int k = 0;
+            for (int i = 0; i < l->own_n; i++) if (queue_has(ent, l->own[i])) l->own[k++] = l->own[i];
+            l->own_n = k;
+            for (int i = 0; i < l->own_n; i++) if (l->own[i] == (const void *)fo) mine = 1;
+        }
     }
     return mine ? (atk ? 2 : 1) : (shoot ? 5 : atk ? 3 : 4);  /* 0.1.20: 5 = someone else's eAttack: a stance unit cannot shoot, so that order never ends and the dll's order takes its place */
 }
 /* the charge order of p is not given: one order of the dll already waits behind the order in front (why = its front_kind, 2..4) */
 static void sw_skip(const pend_t *p, int why, uint32_t now)
 {
-    st_skip[why == 2 ? 1 : 0]++;
+    st_skip[why == 2 || why == 1 ? 1 : 0]++;
     if (!cfg_log || g_swlines >= SWLINES) return;
     g_swlines++;
     const uint8_t *fo = (const uint8_t *)front_order(p->unit);
     const char *nm = fo ? vt_name(*(void **const *)fo) : NULL;
     logf_("charge: [%u ms] unit %p -> enemy %p at %.0f: no order, one of the dll's already waits behind %s (%s)", now, (void *)p->unit, (void *)p->tgt, p->dist,
-          why == 2 ? "its own fight order" : "the order in front", nm ? nm : fo ? "class unknown" : "none");
+          why == 2 ? "its own fight order" : why == 1 ? "its own run order (no scan came by to replace it)" : "the order in front", nm ? nm : fo ? "class unknown" : "none");
 }
 /* 0.1.7: the stance is switched off: 5 = the order given now cancels the queue first, because an order of the dll's is still in it
  * (0.1.8: also when someone else's order is in front of it; what the unit was doing ends with the stance) */
@@ -1341,14 +1354,23 @@ static uint8_t *g_draw_action;
 static int draw_melee(uint8_t *action, void **vt, uint8_t *u);
 static int reload_cancel(uint8_t *u);                    /* 0.7.1 */
 
+static const char *queue_info(const uint8_t *u, char *buf, size_t cap);
+static int g_reflines;                      /* gem_melee 0.1.21: "not given" detail lines per mission */
 static void charge_flush(const uint8_t *scanning)
 {
     uint32_t now = *g_clock;
     for (int i = 0; i < NPEND; i++) {
         pend_t *p = &g_pend[i];
-        if (!p->used || p->clock == now || p->unit == scanning) continue;
+        if (!p->used || p->clock == now) continue;
+        if (p->unit == scanning) {                                  /* gem_melee 0.1.21: its own entry cannot be given during its own scan; when it waits for the quant, a later scan of this quant
+                                                                       flushes it (the hook cleared g_sm_defer before this call, so the first scanner's kept entry was never flushed inside the quant) */
+            const last_t *sl = g_flush_inquant ? last_of(p->unit, 0) : NULL;
+            if (sl && (sl->defer_ms || sl->rdefer_ms)) g_sm_defer++;
+            continue;
+        }
         void *u = ref_ent(p->uref), *t = ref_ent(p->tref);
-        if (u == p->unit && t == p->tgt && !is_linked(p->unit) && !in_manual(p->unit) && may_melee(p->unit)) {   /* 0.7.11: taken over since it was queued -> dropped (0.7.42: or may not melee any more) */
+        if (u == p->unit && t == p->tgt && !is_linked(p->unit) && !in_manual(p->unit) && may_melee(p->unit)
+            && !(cfg_down_on && vec_has(p->unit + cfg_enttags, cfg_downtag, 1) == 1)) {   /* 0.7.11: taken over since it was queued -> dropped (0.7.42: or may not melee any more; gem_melee 0.1.21: or is down, AddOrder refuses a downed unit) */
             /* a direct attack order fires whatever the unit HOLDS (it bypasses the ammo.set choice the stance filters),
              * so a unit whose melee weapon is not in hand yet (no charge tag, set by skin_weapon.inc for the held
              * melee weapon) gets a plain move order to the enemy instead; near it, the stance choice draws the melee
@@ -1368,6 +1390,8 @@ static void charge_flush(const uint8_t *scanning)
             void *ok;
             const char *kind;
             int phase = 0;
+            if (noweap && !p->ff && cfg_charge_inhand && !tag_stance(p->unit)) { st_charge_drop++; goto pend_done; }   /* gem_melee 0.1.21: outside the stance only a unit with its melee weapon in hand is queued (charge_note); it has put the weapon away since (the stance was switched off): no draw, no order */
+            int built = 1;                                              /* gem_melee 0.1.21: 0 = the order maker returned no order (log) */
             if (noweap && g_draw_action && !p->ff) {                    /* draw the melee weapon first (take-item order); next charge = move/attack */
                 int issued = draw_melee(g_draw_action, *(void ***)g_draw_action, p->unit);
                 ok = (void *)1; kind = issued ? "draw" : "draw-wait"; mv = 0;   /* draw-wait: a take-item order is still running (DrawCooldownMs) */
@@ -1394,8 +1418,9 @@ static void charge_flush(const uint8_t *scanning)
                     repl = fk == 1 || fk == 5; late = fk;                 /* gem_melee 0.1.20 */
                     if (repl && !g_flush_inquant) {
                         if (!waited) { if (!rl->rdefer_ms) rl->rdefer_ms = now ? now : 1; if ((uint32_t)(now - rl->rdefer_ms) < SMOOTH_DEFER_MS) { g_sm_defer++; continue; } }
-                        repl = 0; rl->rdefer_ms = 0; st_repl_late++;
-                        if (fk == 5 && rl->last_o && front_order(p->unit) != rl->last_o) { sw_skip(p, 3, now); goto pend_done; }   /* 0.1.20: could not take its place: at most one waits, as 0.1.8 */                /* no scan came by: appended, as 0.1.6 */
+                        repl = 0; rl->rdefer_ms = 0;
+                        if (!(rl->last_o && front_order(p->unit) != rl->last_o)) st_repl_late++;
+                        if (rl->last_o && front_order(p->unit) != rl->last_o) { sw_skip(p, fk == 5 ? 3 : 1, now); goto pend_done; }   /* gem_melee 0.1.21: also behind the dll's own run order (fk 1): it appended one pair per round, up to 16 orders */   /* 0.1.20: could not take its place: at most one waits, as 0.1.8 */                /* no scan came by: appended, as 0.1.6 */
                     }
                     if (repl) params[0] = 5;
                 }
@@ -1416,6 +1441,7 @@ static void charge_flush(const uint8_t *scanning)
                     order = usefight ? g_fight(p->tgt) : g_mkatk(p->tref, p->veh ? 1 : 0);   /* 0.7.1: vehicles get the double-click attack (flag -> order+0xC1) */
                     kind = usefight ? "melee" : (p->veh ? "attack-vehicle" : "attack"); phase = 2;
                 }
+                built = order != NULL;
                 ok = order ? g_addorder(p->unit, order, params) : NULL;
                 if (ok) { mine_add(order); if (phase == 1) run_o = order; }   /* gem_melee S25 */
                 if (ok) any_o = order;                                        /* 0.1.6 */
@@ -1437,7 +1463,8 @@ static void charge_flush(const uint8_t *scanning)
             if (cfg_log && (g_clines < CLINES || plog)) {
                 if (g_clines < CLINES) g_clines++; else g_pclines++;
                 logf_("charge: [%u ms] unit %p -> enemy %p at %.0f %s %s (orders %u, refused %u)", now, (void *)p->unit, (void *)p->tgt,
-                      p->dist, kind, ok ? "ordered" : "REFUSED by AddOrder", st_charge_go, st_charge_drop);
+                      p->dist, kind, ok ? "ordered" : built ? "REFUSED by AddOrder" : "NOT BUILT (the order maker returned none)", st_charge_go, st_charge_drop);
+                if (!ok && g_reflines < 40) { char qi[160]; g_reflines++; logf_("  ^ not given: unit now has %s", queue_info(p->unit, qi, sizeof qi)); }   /* gem_melee 0.1.21 */
                 if (plog) logf_("  ^ player unit%s", p->pl ? ", on the enemy the player ordered" : "");
                 if (led > 0.0f && phase == 1 && g_leadlines < 60) { g_leadlines++; logf_("  ^ lead: run goal %.0f units ahead of the enemy (it moves at %.0f units/s, on its heading for %u ms)", led, lspd, lkept); }   /* gem_melee S24 */
                 if (phase == 1) sw_log(&sw);                                                        /* 0.1.5 */
@@ -1481,6 +1508,7 @@ static void charge_note(const uint8_t *ctx, int inhand, int stance)
     const uint8_t *ammo = *(const uint8_t *const *)ctx;
     if (!ent || !ti || !ammo || !(ent[0x30] & 0x04) || is_linked(ent)) return;
     if (in_manual(ent)) return;                                /* 0.7.11: no charge orders for a unit under direct control */
+    if (cfg_down_on && vec_has(ent + cfg_enttags, cfg_downtag, 1) == 1) return;   /* gem_melee 0.1.21: the unit itself is down */
     uint8_t *tgt = *(uint8_t *const *)(ti + 0x18);
     if (!tgt || tgt == ent || !(tgt[0x30] & 0x02)) return;
     if (tgt[0xDA8] == ent[0xDA8]) return;                    /* same owner player: never charge a friend */
@@ -2054,7 +2082,20 @@ static void want_add_k(uint8_t *u, uint8_t *tgt, uint32_t now, int kind)
     free_->unit = u; free_->tgt = tgt; free_->ms = now; free_->used = 1; free_->esc = 0; free_->kind = kind;
 }
 static void want_add(uint8_t *u, uint8_t *tgt, uint32_t now) { want_add_k(u, tgt, now, 0); }
-static uint32_t st_gun_try, st_gun_draw, st_atk_back;
+static uint32_t st_gun_try, st_gun_draw, st_atk_back, st_gun_kept;
+/* gem_melee 0.1.26: a known hostile human (not linked, not downed, not ignored) within rng of u; live / self as in order_poll */
+static int enemy_within(uint8_t *u, int self, uint8_t *const *live, float rng)
+{
+    for (int j = 0; j < NKNOWN; j++) {
+        uint8_t *v = live[j];
+        if (!v || j == self || !hostile_is(u[0xDA8], v[0xDA8]) || !(v[0x30] & 0x04) || linked_raw(v)) continue;
+        if (dist3(u, v) > rng) continue;
+        if (cfg_down_on && vec_has(v + cfg_enttags, cfg_downtag, 1) == 1) continue;
+        if (ignored_target(v)) continue;
+        return 1;
+    }
+    return 0;
+}
 static int g_rblines;
 static int ranged_back(uint8_t *u, uint32_t now, uint8_t *atk_tgt);
 static void want_poll(const uint8_t *scanning, uint32_t now)
@@ -2163,7 +2204,15 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
                                  || !strcmp(onm, ".?AUeAttackBySelector@Order@@") || !strcmp(onm, ".?AUeWeaponFire@Order@@")
                                  || !strcmp(onm, ".?AUeWeaponAimTarget@Order@@")));
         int mine = 0; if (o) for (int j = 0; j < NMINE; j++) if (g_mine[j] == o) mine = 1;
-        if (o && !attackish && !mine) { ranged_back(u, now, NULL); continue; }   /* moving / other order: not ours to interrupt (0.7.26: but the gun comes back) */
+        if (o && !attackish && !mine) {                                       /* moving / other order: not ours to interrupt (0.7.26: but the gun comes back) */
+            /* gem_melee 0.1.26 (Alex's Nov 30 2026 test: 7 of 11 AI units took the gun back 0.35-0.94 s after the draw, enemy 1.5-2.6 m
+             * away): the draw's own take-item and the engine's eComplexOrder (AI units carry it nearly always) land here, before the
+             * scan below stamps fr_ms, so the hold read as run out. An enemy inside the leave range keeps the blade. */
+            unit_t *ks = unit_of(u, 0);
+            float krng = cfg_ad_dist * ((cfg_leave > 1.0f && ks && ks->gun[0] && vec_has(u + cfg_enttags, g_ctagl, 1) == 1) ? cfg_leave : 1.0f);
+            if (enemy_within(u, i, live, krng)) { unit_t *kf = unit_of(u, 1); if (kf) kf->fr_ms = now; st_gun_kept++; continue; }
+            ranged_back(u, now, NULL); continue;
+        }
         uint8_t *otgt = (o && attackish && !mine && tgt && tgt != u && (tgt[0x30] & 0x04) && tgt[0xDA8] != u[0xDA8] && !linked_raw(tgt)
                          && !(cfg_down_on && vec_has(tgt + cfg_enttags, cfg_downtag, 1) == 1) && !ignored_target(tgt)) ? tgt : NULL;
         if (otgt) { hostile_set(u[0xDA8], otgt[0xDA8]); known_note(otgt, now); }
@@ -2748,7 +2797,7 @@ static int ranged_back(uint8_t *u, uint32_t now, uint8_t *atk_tgt)
     uint32_t params[2] = { 1, *g_ordstamp };
     void *o = g_takeitem(tags), *ok = o ? g_addorder(u, o, params) : NULL;
     if (ok) st_gun_draw++;
-    if (cfg_log && g_rblines < 60) { char qi[160]; g_rblines++; logf_("ranged: [%u ms] unit %p nobody in fight range%s: take-item order for \"%s\" %s | unit now has %s (re-draws %u)", now, (void *)u, atk_tgt ? " and an attack order on a far enemy" : "", s->gun, ok ? "added" : "REFUSED", queue_info(u, qi, sizeof qi), st_gun_draw); }
+    if (cfg_log && g_rblines < 60) { char qi[160]; g_rblines++; logf_("ranged: [%u ms] unit %p nobody in fight range%s: take-item order for \"%s\" %s | unit now has %s (re-draws %u, kept for an enemy in range %u)", now, (void *)u, atk_tgt ? " and an attack order on a far enemy" : "", s->gun, ok ? "added" : "REFUSED", queue_info(u, qi, sizeof qi), st_gun_draw, st_gun_kept); }
     return ok != NULL;
 }
 /* 0.7.17: the weapon in hand carries a [ReloadCancel] KeepTags tag (heavy weapon) */
@@ -2799,6 +2848,8 @@ static void mission_flush(void)
     memset(g_want, 0, sizeof g_want);
     memset(g_mine, 0, sizeof g_mine);
     memset(g_hostile, 0, sizeof g_hostile);
+    memset(g_vel, 0, sizeof g_vel);                                                 /* gem_melee 0.1.21: the lead samples and the per-mission line budgets too */
+    g_swlines = g_smlines = g_leadlines = g_reflines = 0;
     g_poll_last = 0;
 }
 static uint32_t g_core_seen, st_epoch_flushes; static int g_core_init;   /* gem_melee: core new-battle counter last acted on */
@@ -3655,6 +3706,7 @@ static void load_ini(const char *ini)
     }
     GetPrivateProfileStringA("MeleeStance", "AlwaysTag", "melee_always", cfg_atag, sizeof cfg_atag, ini);
     GetPrivateProfileStringA("MeleeStance", "AutoMeleeTag", "melee_infantry", cfg_amtag, sizeof cfg_amtag, ini);   /* 0.7.42 (empty = 0.7.41) */
+    cfg_am_ai     = GetPrivateProfileIntA("MeleeStance", "AutoMeleeAI", 0, ini);                /* gem_melee 0.1.25 */
     cfg_ad_on     = GetPrivateProfileIntA("AutoDraw", "Enabled", 1, ini);
     cfg_ad_player = GetPrivateProfileIntA("AutoDraw", "PlayerUnits", 0, ini);
     cfg_ad_hold   = (uint32_t)GetPrivateProfileIntA("AutoDraw", "HoldMs", 3000, ini);
@@ -3804,6 +3856,8 @@ static void install(void)
               "auto-drawn for, held off its guns, sent a fight order or charged ([Zerg] included); direct control / linked units as before (log no-melee:)",
               g_amtag_s, g_tagl[0], n_tagl > 1 ? g_tagl[1] : "-");
     else logf_("  no-melee rule OFF (AutoMeleeTag empty): every human carrying a melee weapon may be switched to it (0.7.41)");
+    if (n_amtag && cfg_am_ai)                                                       /* gem_melee 0.1.25 */
+        logf_("  no-melee rule for human players' units only (AutoMeleeAI=1): every AI-controlled human may melee (fight-range auto-draw, charge with a melee weapon in hand); [Zerg] still needs its Tag");
     if (cfg_charge)
         logf_("  charge ON: Tag=%s MeleeInHand=%d PlayerUnits=%d CooldownMs=%u RetargetMs=%u RefreshMs=%u MinDistance=%.0f MaxDistance=%.0f | scan exe+0x%llX, "
               "MakeAttack exe+0x%llX, AddOrder exe+0x%llX, ref vt exe+0x%llX, range exe+0x%llX, clock exe+0x%llX, stamp exe+0x%llX",
@@ -4241,10 +4295,10 @@ int main(int argc, char **argv)
                 g_vt_mt = fvt; g_smooth = 1; cfg_smooth = 1; g_flush_inquant = 1;
                 if (!sl) lf |= 0x800000;
                 else {
-                sl->run_order = ford; sl->sm_ms = sl->wait_ms = sl->nosmooth_ms = 0;
+                sl->run_order = ford; sl->last_o = ford; sl->sm_ms = sl->wait_ms = sl->nosmooth_ms = 0;
                 if (smooth_front(lc.obj, sl, f_clock) != ford) lf |= 0x800000;
                 /* when to re-aim: la stands at (-200, 0) with nothing known of it, the unit 300 from it */
-                *ux = -500.0f; tl.phase = 1; tl.ms = f_clock - 1000; tl.oy = 0.0f; tl.run_order = ford;
+                *ux = -500.0f; tl.phase = 1; tl.ms = f_clock - 1000; tl.oy = 0.0f; tl.run_order = ford; tl.last_o = ford;
                 tl.ox = -150.0f; if (run_reaim(lc.obj, la.obj, &tl, 300.0f, 0, f_clock, &gate) != 1 || gate != cfg_smooth_ms) lf |= 0x1000000;   /* 50 off: over max(40, 30) */
                 gate = 7; tl.sm_ms = f_clock - 100; if (run_reaim(lc.obj, la.obj, &tl, 300.0f, 0, f_clock, &gate) != 0) lf |= 0x1000000;           /* re-aimed 100 ms ago: not yet */
                 tl.sm_ms = 0; tl.ox = -165.0f; if (run_reaim(lc.obj, la.obj, &tl, 300.0f, 0, f_clock, &gate) != 0 || gate != 7) lf |= 0x1000000;   /* 35 off: stays */
@@ -4272,7 +4326,7 @@ int main(int argc, char **argv)
                     pend_push(lc.obj, le.obj, 1100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
                     f_clock += SMOOTH_DEFER_MS; charge_flush(NULL);                                   /* no scan for 0.6 s: a new order, in place off for a while */
                     if (f_merges != mgd + 1 || f_orders != od + 1 || !sl->nosmooth_ms) lf |= 0x4000000;
-                    sl->nosmooth_ms = 0; sl->run_order = ford; g_flush_inquant = 1;
+                    sl->nosmooth_ms = 0; sl->run_order = ford; sl->last_o = ford; g_flush_inquant = 1;
                     o0 = f_orders; mv0 = f_moves - 1; mg0 = f_merges - 1; }
                 *(int32_t *)(ford + 0x3C) = 0;                                                        /* still planning its path: nothing now ... */
                 pend_push(lc.obj, le.obj, 1100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
@@ -4281,29 +4335,36 @@ int main(int argc, char **argv)
                 pend_push(lc.obj, le.obj, 1100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
                 if (f_orders != o0 + 1 || f_moves != mv0 + 2 || f_merges != mg0 + 1 || !sl->nosmooth_ms || sl->run_order != (void *)f_mvord || sl->sm_ms || sl->wait_ms
                     || smooth_front(lc.obj, sl, f_clock)) lf |= 0x8000000;
-                *(int32_t *)(ford + 0x3C) = 4; sl->nosmooth_ms = 0; sl->run_order = ford; f_cm_ret = 0; cm0 = f_cms; rl0 = f_rels; dl0 = f_dels;   /* the order refuses: nothing, carrier gone */
+                *(int32_t *)(ford + 0x3C) = 4; sl->nosmooth_ms = 0; sl->run_order = ford; sl->last_o = ford; f_cm_ret = 0; cm0 = f_cms; rl0 = f_rels; dl0 = f_dels;   /* the order refuses: nothing, carrier gone */
                 pend_push(lc.obj, le.obj, 1100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
                 if (f_orders != o0 + 1 || f_cms != cm0 + 1 || f_merges != mg0 + 1 || f_rels != rl0 + 1 || f_dels != dl0 + 1 || !sl->nosmooth_ms) lf |= 0x10000000;
                 f_cm_ret = 1; sl->nosmooth_ms = 0; cfg_smooth = 0;                                    /* Smooth=0: a new order */
                 pend_push(lc.obj, le.obj, 1100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
                 if (f_orders != o0 + 2 || f_merges != mg0 + 1) lf |= 0x20000000;
-                cfg_smooth = 1; sl->run_order = ford; sl->nolead_ms = 0;                              /* a stall re-order: a new order and the no-lead hold, never in place */
+                cfg_smooth = 1; sl->run_order = ford; sl->last_o = ford; sl->nolead_ms = 0;                              /* a stall re-order: a new order and the no-lead hold, never in place */
                 pend_push(lc.obj, le.obj, 1100.0f, 0, 1, f_clock); f_clock += 50; charge_flush(NULL);
                 if (f_orders != o0 + 3 || f_merges != mg0 + 1 || !sl->nolead_ms) lf |= 0x20000000;
-                sl->run_order = ford; sl->nolead_ms = 0;                                              /* a run at another enemy: a new order; that run again: in place */
+                sl->run_order = ford; sl->last_o = ford; sl->nolead_ms = 0;                                              /* a run at another enemy: a new order; that run again: in place */
                 pend_push(lc.obj, la.obj, 1100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
                 if (f_orders != o0 + 4 || f_merges != mg0 + 1) lf |= 0x40000000;
-                sl->run_order = ford;
+                sl->run_order = ford; sl->last_o = ford;
                 pend_push(lc.obj, la.obj, 1100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
                 if (f_orders != o0 + 4 || f_merges != mg0 + 2) lf |= 0x40000000;
                 sl->run_order = fbrain; sl->sm_ms = 0;                                                /* the front order is not the one this unit was given: a new order */
                 pend_push(lc.obj, la.obj, 1100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
                 if (f_orders != o0 + 5 || f_merges != mg0 + 2) lf |= 0x80000000u;
-                sl->run_order = ford; sl->sm_ms = 0;                                                  /* the unit is downed: its running order is left alone */
+                sl->run_order = ford; sl->last_o = ford; sl->sm_ms = 0;                                                  /* the unit is downed: its running order is left alone */
                 fake_vec(lc.obj + cfg_enttags, lc.tags, "melee_stance", "has_melee_weapon", "start_personage");
                 pend_push(lc.obj, la.obj, 1100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
-                if (f_merges != mg0 + 2) lf |= 0x80000000u;
+                if (f_merges != mg0 + 2 || f_orders != o0 + 5) lf |= 0x80000000u;                     /* gem_melee 0.1.21: and gets no order at all (AddOrder refuses a downed unit) */
                 fake_vec(lc.obj + cfg_enttags, lc.tags, "melee_stance", "has_melee_weapon", NULL);
+                {   /* gem_melee 0.1.21: outside the stance a queued unit that has put its melee weapon away gets no draw and no order */
+                    int og = f_orders;
+                    fake_vec(lc.obj + cfg_enttags, lc.tags, "melee_infantry", "mm_test", NULL);
+                    pend_push(lc.obj, la.obj, 1100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
+                    if (f_orders != og) lf |= 0x80000000u;
+                    fake_vec(lc.obj + cfg_enttags, lc.tags, "melee_stance", "has_melee_weapon", NULL);
+                }
                 {   /* 0.1.8: what the unit's front order is decides (front_kind). The fake brain gets a real order queue here: [ford, f_mvord] */
                     static void *fblk[2]; static void **fmap[1];
                     int sn1 = cfg_smooth, rp1 = cfg_replace, rm1 = cfg_runmode, o1; uint32_t r1 = st_repl, rl1 = st_repl_late, k0 = st_skip[0], k1 = st_skip[1], sp1 = st_stop; void **vf1 = g_vt_fight;
@@ -4344,6 +4405,22 @@ int main(int argc, char **argv)
                     pend_push(lc.obj, la.obj, 1100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
                     f_clock += SMOOTH_DEFER_MS; charge_flush(NULL);                                                         /* no scan for 0.6 s: appended, nothing cancelled outside the quant */
                     if (f_orders != o1 + 2 || f_fl[0] != 1 || f_fl[1] != 1 || st_repl_late != rl1 + 1 || st_repl != r1 + 3) lf |= 0x80000000u;
+                    {   /* gem_melee 0.1.21 */
+                        uint32_t kk1 = st_skip[1];                                                                         /* no scan for 0.6 s and one of the dll's orders already waits behind its own run order: nothing (it appended a pair per round) */
+                        g_flush_inquant = 0; g_sm_defer = 0; sl->last_o = f_mvord; sl->own[0] = ford; sl->own[1] = f_mvord; sl->own_n = 2; sl->rdefer_ms = 0; o1 = f_orders;
+                        pend_push(lc.obj, la.obj, 1100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
+                        f_clock += SMOOTH_DEFER_MS; charge_flush(NULL);
+                        if (f_orders != o1 || st_skip[1] != kk1 + 1 || st_repl_late != rl1 + 1) lf |= 0x80000000u;
+                        st_skip[1] = kk1;
+                        g_flush_inquant = 0; g_sm_defer = 0; sl->last_o = ford; sl->own[0] = ford; sl->own_n = 1; sl->rdefer_ms = 0; f_nfl = 0; o1 = f_orders;   /* the scanning unit's own kept entry: not given during its own scan, the next scan of the quant is asked to flush */
+                        pend_push(lc.obj, la.obj, 1100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
+                        g_sm_defer = 0; g_flush_inquant = 1; f_clock += 50; charge_flush(lc.obj);
+                        if (f_orders != o1 || !g_sm_defer) lf |= 0x80000000u;
+                        g_sm_defer = 0; charge_flush(NULL);                                                                /* another unit's scan: cancel and order */
+                        if (f_orders != o1 + 2 || f_fl[0] != 5 || st_repl != r1 + 4) lf |= 0x80000000u;
+                        sl->last_o = f_mvord; sl->own[0] = fbrain; sl->own[1] = ford; sl->own_n = 2;                       /* front_kind forgets an order that left the queue */
+                        if (front_kind(lc.obj, sl) != 1 || sl->own_n != 1 || sl->own[0] != (void *)ford) lf |= 0x80000000u;
+                    }
                     sl->last_o = f_mvord; sl->own[0] = f_mvord; sl->own_n = 1;                                              /* the stance switched off: 5 while an order of the dll's is still queued (here behind someone else's), then 1 */
                     if (stop_flags(lc.obj) != 5 || sl->last_o || st_stop != sp1 + 1 || stop_flags(lc.obj) != 1) lf |= 0x80000000u;
                     sl->last_o = fbrain; sl->own_n = 0; if (stop_flags(lc.obj) != 1 || st_stop != sp1 + 1) lf |= 0x80000000u;

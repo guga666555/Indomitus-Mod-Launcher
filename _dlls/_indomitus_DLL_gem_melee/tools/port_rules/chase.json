@@ -25,9 +25,9 @@
      "id": "C22",
      "from": 54,
      "to": 53,
-     "add_max": 8,
-     "why": "REVIEW F1 (fixer, Nov 20 2026): test-only chase_test_hook_fns() after the last include (mcu:53): the itest compares every chase pad / vtable value with the hook function it must lead to; never called in the dll",
-     "sha256": "3930754c8a0a107fe8e481b858083b238e3fe6b88f436205e1bc2c2b8f5b05a3"
+     "add_max": 9,
+     "why": "REVIEW F1 (fixer, Nov 20 2026): test-only chase_test_hook_fns() after the last include (mcu:53): the itest compares every chase pad / vtable value with the hook function it must lead to; never called in the dll | gem_melee 0.1.28: + chase_test_halt_fn (the eChassisTrack move step wrapper)",
+     "sha256": "6b7ecf320820188d35dbdc3512cbb169f2132fcb2a4253b44b5fffbf2af2b611"
     }
    ]
   },
@@ -212,43 +212,43 @@
     },
     {
      "id": "H1",
-     "from": 708,
-     "to": 707,
-     "add_max": 21,
-     "why": "gem_melee 0.1.10, melee reach of vehicle-brain units against wide targets (Alex, Nov 22 2026: dreadnoughts walked up to a Baneblade and did not swing; ogryns hit a dreadnought only once it clipped into them): tgt_dist: centre or nearest volume centre",
-     "sha256": "37ad52e4301476054c1cc36d038e2c132b6a1e8fa7d16dea9a50e8b2949645da"
+     "from": 707,
+     "to": 706,
+     "add_max": 74,
+     "why": "gem_melee 0.1.10, melee reach of vehicle-brain units against wide targets (Alex, Nov 22 2026: dreadnoughts walked up to a Baneblade and did not swing; ogryns hit a dreadnought only once it clipped into them): tgt_dist: centre or nearest volume centre | 0.1.22: ent_plausible, track_find / hull_note / hull_cached (the insertion now sits before snapshot line 707) | 0.1.23: ent_air / tgt_air / hull_pt (an air_vehicle target has no hull), tgt_wide false for it",
+     "sha256": "e9c8608c084c6a7fdf603475b9ea1a64a901bde5c15d4c4fdf43c4bf0dcf1ab7"
     },
     {
      "id": "H2",
      "from": 820,
      "to": 819,
      "add_max": 1,
-     "why": "gem_melee 0.1.10, melee reach of vehicle-brain units against wide targets (Alex, Nov 22 2026: dreadnoughts walked up to a Baneblade and did not swing; ogryns hit a dreadnought only once it clipped into them): apply_priority measures to the hull",
-     "sha256": "6f0ded3687bb7251df54b71fa473233d8643b1d7f47987ef91e61b18766e25aa"
+     "why": "gem_melee 0.1.10, melee reach of vehicle-brain units against wide targets (Alex, Nov 22 2026: dreadnoughts walked up to a Baneblade and did not swing; ogryns hit a dreadnought only once it clipped into them): apply_priority measures to the hull | 0.1.27: apply_priority measures no part against a vehicle-class target with the hull ring on",
+     "sha256": "93ad86f21fb6bd92664e84e3a95d2afdc74071a1bc2e988a01ad106689d8014c"
     },
     {
      "id": "H3",
      "from": 878,
      "to": 877,
-     "add_max": 23,
-     "why": "gem_melee 0.1.10, melee reach of vehicle-brain units against wide targets (Alex, Nov 22 2026: dreadnoughts walked up to a Baneblade and did not swing; ogryns hit a dreadnought only once it clipped into them): vs_tick: a melee unit in reach of the hull holds",
-     "sha256": "0009fc58e8852848cbdef4efe231cfb72ee6d819e6bcc560c4c35897362ad23f"
+     "add_max": 28,
+     "why": "gem_melee 0.1.10, melee reach of vehicle-brain units against wide targets (Alex, Nov 22 2026: dreadnoughts walked up to a Baneblade and did not swing; ogryns hit a dreadnought only once it clipped into them): vs_tick: a melee unit in reach of the hull holds | 0.1.27: on its ring = hold; no part-based hold against a vehicle-class target",
+     "sha256": "cca5cd083af7d7e9a04cbe257f9b3d7cabedd793c54f5c148ab6ccbb483a517e"
     },
     {
      "id": "H4",
      "from": 879,
-     "to": 879,
-     "add_max": 1,
-     "why": "gem_melee 0.1.10, melee reach of vehicle-brain units against wide targets (Alex, Nov 22 2026: dreadnoughts walked up to a Baneblade and did not swing; ogryns hit a dreadnought only once it clipped into them): vs_tick measures to the hull",
-     "sha256": "a0abe87218ed4b8a7a7f51a4c4417f735eb33d57649a8f05d2c0bb68f51f5d4d"
+     "to": 880,
+     "add_max": 4,
+     "why": "gem_melee 0.1.10, melee reach of vehicle-brain units against wide targets (Alex, Nov 22 2026: dreadnoughts walked up to a Baneblade and did not swing; ogryns hit a dreadnought only once it clipped into them): vs_tick measures to the hull | 0.1.21: the hold at the hull stands between 0.9 and 1.0 x reach (atHull) | 0.1.27: chase-always against a vehicle-class target = off the ring",
+     "sha256": "b9ef8e013387a0d9f450cb9b756cc83b64e97671c74626a7d59c4a987204080a"
     },
     {
      "id": "H5",
      "from": 968,
      "to": 968,
      "add_max": 1,
-     "why": "gem_melee 0.1.10, melee reach of vehicle-brain units against wide targets (Alex, Nov 22 2026: dreadnoughts walked up to a Baneblade and did not swing; ogryns hit a dreadnought only once it clipped into them): mt_update measures to the hull",
-     "sha256": "8de304ddba4edd22bf631fdab149410bdcf5acd8cd8b3d8815f43f79211ae413"
+     "why": "gem_melee 0.1.10, melee reach of vehicle-brain units against wide targets (Alex, Nov 22 2026: dreadnoughts walked up to a Baneblade and did not swing; ogryns hit a dreadnought only once it clipped into them): mt_update measures to the hull | 0.1.22: mt_update takes the hull distance from the track slot (hull_cached), the record's entity is not read there",
+     "sha256": "4fb1c9ca35596eb44bee37df60b1a892cada0e3963bb1d17c7ddb2ad73bed7a6"
     },
     {
      "id": "H6",
@@ -271,24 +271,24 @@
      "from": 1032,
      "to": 1032,
      "add_max": 5,
-     "why": "gem_melee 0.1.13 (patch_0113.py; Alex on 0.1.12: the flamer keeps the target, the fist is never looked at): /* not ranged priority (tag, else prop). gem_melee 0.1.13 (Alex: the dreadnoughts \"still stand in front not me",
-     "sha256": "404329a437694bf3fbb3fdfe8e8830da604218cd36f08fd10de5cb74f8d0b984"
+     "why": "gem_melee 0.1.13 (patch_0113.py; Alex on 0.1.12: the flamer keeps the target, the fist is never looked at): /* not ranged priority (tag, else prop). gem_melee 0.1.13 (Alex: the dreadnoughts \"still stand in front not me | 0.1.23: never holds against an air_vehicle target",
+     "sha256": "6587c137411a1dd64d91dc6b65ddcbf18bdc15962ca5b36d3dfe52563fef54c2"
     },
     {
      "id": "T1",
      "from": 1045,
      "to": 1044,
-     "add_max": 311,
-     "why": "gem_melee 0.1.14 (patch_0114.py; Alex on 0.1.13: the engine's centre-based selection / range tests keep the fist out): /* ---- gem_melee 0.1.14: a melee weapon in reach of a wide target's hull is selected and counts as in range -",
-     "sha256": "992f38eafbe03bc40b81d912183109ba42c9db015ee8fe241f01f91f3ff5792f"
+     "add_max": 328,
+     "why": "gem_melee 0.1.14 (patch_0114.py; Alex on 0.1.13: the engine's centre-based selection / range tests keep the fist out): /* ---- gem_melee 0.1.14: a melee weapon in reach of a wide target's hull is selected and counts as in range - | 0.1.21: fire line answered only for a forced status; facing counted / refused below hull_melee_min_facing; hull_melee switch | 0.1.22: ent_plausible on the target pointers of sel_wrap, rwt_wrap and hull_melee_aimer | 0.1.23: sel_wrap / rwt_wrap / hull_melee_aimer take hull_pt (no hull for an air_vehicle target) | 0.1.27: the swing hooks also answer in reach on the hull ring",
+     "sha256": "2668d3d00fb0a81c2bbc5966758b9f007e85b5def0f0a5320f5dd53fbed5e6d2"
     },
     {
      "id": "Z1",
      "from": 790,
      "to": 789,
-     "add_max": 16,
-     "why": "gem_melee 0.1.19 (patch_0119.py; Alex: cover the game exe + vehicle melee toggle: selection finder for all exes, melee_hold tag): /* gem_melee 0.1.19 (Alex: a melee toggle for vehicles; \"i cant imagine someone would want their bolter dread ",
-     "sha256": "a1f506e7cf25bf0977cb00542c59a946d6559d5d758fd914c024c2329cfdae9b"
+     "add_max": 17,
+     "why": "gem_melee 0.1.19 (patch_0119.py; Alex: cover the game exe + vehicle melee toggle: selection finder for all exes, melee_hold tag): /* gem_melee 0.1.19 (Alex: a melee toggle for vehicles; \"i cant imagine someone would want their bolter dread  | 0.1.23: ent_has_tag (ent_melee_hold on it)",
+     "sha256": "bf02e150fc773075b7f77b04ea917fa6a3698f5157dda2670b0544b1a9a19849"
     },
     {
      "id": "Z2",
@@ -299,12 +299,116 @@
      "sha256": "0fb1ee56d7a7befe45b5d3454e63b85d5c2469a7ed9da1b94ac98e8e0edd35ce"
     },
     {
-     "id": "Z3",
-     "from": 866,
-     "to": 865,
+     "id": "Q17",
+     "from": 865,
+     "to": 866,
+     "add_max": 13,
+     "why": "gem_melee 0.1.23 (Alex, Nov 30 2026: \"we can just have the melee orders ignore anything with an air_vehicle tag\"): vs_tick, no melee priority and no approach to melee reach against an air_vehicle target (takes in 0.1.19's Z3 line int hold = ent_melee_hold(e))",
+     "sha256": "c5d48293f3cd381a98c5bb9baa27c128a3348b038c7e3407c98144ce4d110ba3"
+    },
+    {
+     "id": "Q14",
+     "from": 627,
+     "to": 627,
+     "add_max": 2,
+     "why": "gem_melee 0.1.22 (Alex's MP test run of Nov 27 2026 crashed in mt_update: the target record's entity pointer was 1; \"Yes, build 0.1.22\"): Track keeps the hull distance the brain's tick measured (hd, hd_ms, hd_tgt) | 0.1.27: Track carries the ring",
+     "sha256": "9f567d19fc499bf5328bf94f3493a83003e9611ab8a27e8a1ecc144430782a96"
+    },
+    {
+     "id": "Q15",
+     "from": 692,
+     "to": 692,
      "add_max": 1,
-     "why": "gem_melee 0.1.19 (patch_0119.py; Alex: cover the game exe + vehicle melee toggle: selection finder for all exes, melee_hold tag): int hold = ent_melee_hold(e);                                   /* gem_melee 0.1.19 */",
-     "sha256": "9215de6500d66c3eca4befba91755944c6c382029c6e788ea6a8d6ea09439c59"
+     "why": "gem_melee 0.1.22 (Alex's MP test run of Nov 27 2026 crashed in mt_update: the target record's entity pointer was 1; \"Yes, build 0.1.22\"): track: a slot that changes owner or target forgets its hull distance | 0.1.27: a new target restarts the ring",
+     "sha256": "0d2d494379a97e246ac262a2317f16de0a2f7f3cdf95526373fb3b2383b1aae1"
+    },
+    {
+     "id": "Q16",
+     "from": 872,
+     "to": 871,
+     "add_max": 4,
+     "why": "gem_melee 0.1.22 (Alex's MP test run of Nov 27 2026 crashed in mt_update: the target record's entity pointer was 1; \"Yes, build 0.1.22\"): vs_tick measures the hull distance and keeps it for the approach order's update (hull_note)",
+     "sha256": "55429a4ab27070c3abca7e7b990252a72f90dbd75ebd3bcb6c33ed41e3a11bf1"
+    },
+    {
+     "id": "Q18",
+     "from": 620,
+     "to": 620,
+     "add_max": 4,
+     "why": "gem_melee 0.1.23 (Alex, Nov 30 2026: \"we can just have the melee orders ignore anything with an air_vehicle tag\"): thread-local t_air | 0.1.26: thread-local t_depth | 0.1.27: thread-locals t_wide / t_ent / t_tgt replace t_depth",
+     "sha256": "df2c58c5ab05d81027647ed7233372b2fbfbe80e115006b92fff146687cc4a3f"
+    },
+    {
+     "id": "Q19",
+     "from": 854,
+     "to": 854,
+     "add_max": 1,
+     "why": "gem_melee 0.1.23 (Alex, Nov 30 2026: \"we can just have the melee orders ignore anything with an air_vehicle tag\"): t_air cleared with t_chase | 0.1.26: t_depth cleared with it | 0.1.27: t_wide / t_ent / t_tgt cleared",
+     "sha256": "ed1e4fd78976596509af82a86b8d20a7c618f58d7e2413df3ce671d49bfb8a54"
+    },
+    {
+     "id": "Q20",
+     "from": 897,
+     "to": 897,
+     "add_max": 1,
+     "why": "gem_melee 0.1.23 (Alex, Nov 30 2026: \"we can just have the melee orders ignore anything with an air_vehicle tag\"): no log_no_melee for an air_vehicle target",
+     "sha256": "30c0be0d6ff1ca009f1c19116d6d3b10d5a43e6035335e3404f3a19d1376c498"
+    },
+    {
+     "id": "W1",
+     "from": 743,
+     "to": 742,
+     "add_max": 44,
+     "why": "gem_melee 0.1.26 (Alex's Nov 30 2026 editor runs: a melee-priority dreadnought stood 13 m from a parked Leman Russ, approach re-issued 4 times a second; two dreadnoughts stopped 9.4 m apart; \"walk into range to use it\"): hull_depth() + ini globals before ap_move: the target's hull depth on the unit's side, measured in the brain's tick | 0.1.27: hull_depth replaced by the hull ring (ring_r, ring_at, melee_reach_d)",
+     "sha256": "3d8229a07a4180729baaa1cde39c450e41b1aea79ebd5fe5b8c3b3e20008a48f"
+    },
+    {
+     "id": "W2",
+     "from": 749,
+     "to": 748,
+     "add_max": 21,
+     "why": "gem_melee 0.1.26 (Alex's Nov 30 2026 editor runs: a melee-priority dreadnought stood 13 m from a parked Leman Russ, approach re-issued 4 times a second; two dreadnoughts stopped 9.4 m apart; \"walk into range to use it\"): ap_move: against a vehicle-class target the goal circle = hull depth + reach x hull_goal_reach, logged | 0.1.27: ap_move gives a vehicle-class approach the hull ring, grown after an approach that found no path",
+     "sha256": "9a2960034cbaf71fb2e0ac9e7e08e08e03b589378e4f5f6aa71cc85001190e65"
+    },
+    {
+     "id": "W3",
+     "from": 877,
+     "to": 876,
+     "add_max": 9,
+     "why": "gem_melee 0.1.26 (Alex's Nov 30 2026 editor runs: a melee-priority dreadnought stood 13 m from a parked Leman Russ, approach re-issued 4 times a second; two dreadnoughts stopped 9.4 m apart; \"walk into range to use it\"): vs_tick: t_depth = hull_depth(e, rec) for ap_move | 0.1.27: vs_tick takes the ring and whether the unit stands on it",
+     "sha256": "54a5f509777d9e6f6c7b111d0870a007073b148312abc9795de572f191640cc3"
+    },
+    {
+     "id": "Y1",
+     "from": 610,
+     "to": 610,
+     "add_max": 1,
+     "why": "gem_melee 0.1.27 (Alex on 0.1.26, Dec 1 2026: a dreadnought stopped 10 m from a Leman Russ on a part measured 7.4 m out from its centre; \"they themselves will walk into the range in which they can hit a vehicle and swing\", \"keep it simple\"): Chase.wide: the approach goes to a hull ring",
+     "sha256": "db6fd338633bc9360262b7bf2d9e878e985f53fb1a677feb1e99bf0d6ae23818"
+    },
+    {
+     "id": "Y2",
+     "from": 910,
+     "to": 910,
+     "add_max": 1,
+     "why": "gem_melee 0.1.27 (Alex on 0.1.26, Dec 1 2026: a dreadnought stopped 10 m from a Leman Russ on a part measured 7.4 m out from its centre; \"they themselves will walk into the range in which they can hit a vehicle and swing\", \"keep it simple\"): the chase slot records t_wide",
+     "sha256": "f19ee5a2ea46d5b8245a861a58452bd0f6e10b3348dc437c7980cfc6a47fd168"
+    },
+    {
+     "id": "Y3",
+     "from": 976,
+     "to": 976,
+     "add_max": 1,
+     "why": "gem_melee 0.1.27 (Alex on 0.1.26, Dec 1 2026: a dreadnought stopped 10 m from a Leman Russ on a part measured 7.4 m out from its centre; \"they themselves will walk into the range in which they can hit a vehicle and swing\", \"keep it simple\"): mt_update: a ring approach stops on the ring, not on a measured part",
+     "sha256": "6319f38451db748919b3559d880abd7caaf4c901b332a6ee466c3f7764a6a540"
+    },
+    {
+     "id": "V1",
+     "from": 1051,
+     "to": 1050,
+     "add_max": 145,
+     "why": "gem_melee 0.1.28 (Alex, Dec 1 2026: \"vehicles doing melee actions that disable their chassis still slide forwards with inertia\"): chassis halt: CHS_* offsets, halt_off / halt_step (pre-hook on eChassisTrack vt[70], the move step: speed, turn, velocity and roll-on bits 0-3 zeroed when the chassis is off and the owner carries a chassis_halt_tags tag), halt_scan (one .text pass for all patterns) and install_halt (RTTI vtable once, slot 70 head bytes matching once, eight offset patterns each matching once, core_patch_ptr on the one Track slot), inserted before install_vehicle",
+     "sha256": "49e7c4aa0aa4c3f0c5ee5ba7e856b9381fbd7379d3b4ac04390e58d358d993ba"
     }
    ]
   },
@@ -368,6 +472,46 @@
      "add_max": 0,
      "why": "delete DllMain (the core's) [tightened by WP2]",
      "sha256": "d55ce933ac88cb040248084c933071d7454a2b3cb243df087647068c3947b0aa"
+    },
+    {
+     "id": "Q10",
+     "from": 60,
+     "to": 59,
+     "add_max": 2,
+     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): [meleechase] hull_melee / hull_melee_min_facing",
+     "sha256": "7e38b08c98a7bfb5fa20ba28164b1b69d91a4a11f37b87630237e1c4232f91be"
+    },
+    {
+     "id": "Q21",
+     "from": 90,
+     "to": 89,
+     "add_max": 3,
+     "why": "gem_melee 0.1.24: after find_entity_tags, hand ent_has_tag to the core (core_ent_has_tag) so pen can read the Knight ion shield arc tags",
+     "sha256": "b435aa77ead88d1544a368e61f9afdc828fc4d2a3e2c338c75ce65f39f6889f2"
+    },
+    {
+     "id": "W4",
+     "from": 53,
+     "to": 52,
+     "add_max": 7,
+     "why": "gem_melee 0.1.26 (Alex's Nov 30 2026 editor runs: a melee-priority dreadnought stood 13 m from a parked Leman Russ, approach re-issued 4 times a second; two dreadnoughts stopped 9.4 m apart; \"walk into range to use it\"): [meleechase] hull_goal / hull_goal_reach / hull_goal_depth_max_m | 0.1.27: ring_step_m / ring_max_m / ring_slack_m / ring_still_m / ring_fail_ms replace hull_goal_depth_max_m",
+     "sha256": "871aaab5f056a643d080db062431c31d0130f9e40763bd82c11d06a637d32e14"
+    },
+    {
+     "id": "V2",
+     "from": 63,
+     "to": 62,
+     "add_max": 2,
+     "why": "gem_melee 0.1.28 (Alex, Dec 1 2026: \"vehicles doing melee actions that disable their chassis still slide forwards with inertia\"): [meleechase] chassis_halt / chassis_halt_tags read next to the other keys",
+     "sha256": "7b893090712ca56b4574da1bb0daec5835ed748561ec6543f16f5e9e7c87a534"
+    },
+    {
+     "id": "V3",
+     "from": 118,
+     "to": 117,
+     "add_max": 1,
+     "why": "gem_melee 0.1.28 (Alex, Dec 1 2026: \"vehicles doing melee actions that disable their chassis still slide forwards with inertia\"): install_halt() after the vehicle part and the priority finders (needs o_entTags)",
+     "sha256": "d709e8695ce79cc78b2fbbe8b9fa544ce75274397a47c5c6c721e71fa6e332bc"
     }
    ]
   },

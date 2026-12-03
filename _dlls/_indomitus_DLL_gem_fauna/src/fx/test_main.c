@@ -46,6 +46,11 @@ int main(int argc, char **argv)
     int ui = find_ui();
     printf("ui finders: %s\n", ui ? "found" : "not found (expected for the dedicated server)");
     if (ui) printf("head icon finders: %s\n", find_head_icon() ? "found" : "NOT found");
+    {
+        const char *why = find_icon_height();                   /* game + editor: required; the server has no such code */
+        printf("icon height finders: %s%s\n", why ? "NOT found: " : "found", why ? why : "");
+        if (ui && why) ok = 0;
+    }
     if (ui) printf("direct-control HUD finders: %s\n", find_dcview() ? "found" : "NOT found");
     if (ui) {
         printf("CreateItem prologue (relocated into the stub): "); for (int i = 0; i < CI_PROLOGUE_LEN; i++) printf("%02X ", g_createItemFn[i]); printf("\n");

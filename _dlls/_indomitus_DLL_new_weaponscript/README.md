@@ -10,7 +10,7 @@ engine code first, and the three modules packaged into a single dll.
 |---|---|---|
 | `gem_converge.c` — `[converge]` — `[GEM Converge]` | barrel convergence (`converge`) + multi-shot (`bullets_per_shot_N`) | SpawnBullet |
 | `gem_overcharge.c` — `[overcharge]` — `[GEM Overcharge]` | ammo swap by unit tag (plasma overcharge) | eBulletShooter::Launch, SpawnBullet |
-| `gem_guidance.c` — `[guidance]` — `[GEM Guidance]` | fire-and-forget lock-on (`lock_on` + `atgm`) + drift (`drift_N`) | SpawnBullet, Bullet::Launch, Bullet::Quant |
+| `gem_guidance.c` — `[guidance]` — `[GEM Guidance]` | fire-and-forget lock-on (`lock_on` + `atgm`) + drift (`drift_N`); 1.1.3: own turn rate `turn_N` + intercept lead `lock_lead`; 1.1.4: an attack order locks the ordered target; 1.1.5: a lock follows the target's hit volumes | SpawnBullet, Bullet::Launch, Bullet::Quant |
 
 Each module is its own translation unit with its own copy of the finders and engine bindings, exactly as when they
 were three dlls, and `Enabled=0` in its section switches it off alone. `gem_weaponscript.c` holds DllMain, the exe

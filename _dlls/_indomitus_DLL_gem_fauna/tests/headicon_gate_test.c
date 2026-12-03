@@ -115,22 +115,25 @@ int main(void)
     const char *pHumanIcon[] = { "icon_should_not_matter" };
     const char *pIconOnly[]  = { "icon_" };                      /* prefix alone: not a name */
     const char *pCannonIcon[] = { "cannon", "icon_my_gun" };
+    const char *pKnight[]     = { "tank", "iconheight_250", "icon_sm_knight" };   /* 0.13.0: a height prop is never a name */
+    const char *pHeightOnly[] = { "tank", "iconheight_250" };
     FakeDef *dFI = make_def(pFaunaIcon, 3), *dFN = make_def(pFaunaNone, 2), *dTI = make_def(pTankIcon, 4),
             *dTN = make_def(pTankNone, 3), *dHI = make_def(pHumanIcon, 1), *dIO = make_def(pIconOnly, 1),
-            *dCI = make_def(pCannonIcon, 2), *dNone = make_def(NULL, 0);
+            *dCI = make_def(pCannonIcon, 2), *dNone = make_def(NULL, 0), *dKn = make_def(pKnight, 3), *dHO = make_def(pHeightOnly, 2);
     /* flags: 2 alive / in scene, 4 human, 8 vehicle class */
     FakeEnt *fauna = make_ent(dFI, 2 | 8), *faunaNo = make_ent(dFN, 2 | 8), *tank = make_ent(dTI, 2 | 8),
             *tank2 = make_ent(dTI, 2 | 8), *tankNo = make_ent(dTN, 2 | 8), *human = make_ent(dHI, 2 | 4),
             *iconOnly = make_ent(dIO, 2 | 8), *cannon = make_ent(dCI, 2 | 8), *noProps = make_ent(dNone, 2 | 8),
-            *deadTank = make_ent(dTI, 8), *noDef = make_ent(NULL, 2 | 8);
+            *deadTank = make_ent(dTI, 8), *noDef = make_ent(NULL, 2 | 8), *knight = make_ent(dKn, 2 | 8), *heightOnly = make_ent(dHO, 2 | 8);
 #ifdef EXPECT_0121
     const char *veh = "0.12.1 (fauna only)";
     const char *tankWant = "/interface/scene/squad/icon_tank(sm)", *cannonWant = "/interface/scene/squad/icon_cannon(sm)";
-    const char *editWant1 = tankWant, *editWant2 = tankWant;
+    const char *editWant1 = tankWant, *editWant2 = tankWant, *knightWant = tankWant;
 #else
     const char *veh = "0.12.2 and later (any non-human)";
     const char *tankWant = "/interface/scene/squad/icon_sm_cannon", *cannonWant = "/interface/scene/squad/icon_my_gun";
     const char *editWant1 = "/interface/scene/squad/icon_first_name", *editWant2 = "/interface/scene/squad/icon_second";
+    const char *knightWant = "/interface/scene/squad/icon_sm_knight";
 #endif
     printf("headicon gate test, expectations of %s, source " FX_HEADICON_SRC "\n", veh);
     check("fauna + icon_carnifex", fauna, 0, "icon_vehicle", "/interface/scene/squad/icon_carnifex");
@@ -139,6 +142,8 @@ int main(void)
     check("tank + icon_sm_cannon (second unit, same def)", tank2, 0, "icon_tank", tankWant);
     check("tank + icon_sm_cannon again", tank, 0, "icon_tank", tankWant);
     check("cannon + icon_my_gun", cannon, 0, "icon_cannon", cannonWant);
+    check("tank + iconheight_250 + icon_sm_knight (height prop first)", knight, 0, "icon_tank", knightWant);
+    check("tank + iconheight_250 only: not an icon name", heightOnly, 0, "icon_tank", "/interface/scene/squad/icon_tank(sm)");
     check("tank, no icon_ prop", tankNo, 0, "icon_tank", "/interface/scene/squad/icon_tank(sm)");
     check("tank, no icon_ prop again", tankNo, 0, "icon_tank", "/interface/scene/squad/icon_tank(sm)");
     check("vehicle with no props at all", noProps, 0, "icon_vehicle", "/interface/scene/squad/icon_vehicle(sm)");

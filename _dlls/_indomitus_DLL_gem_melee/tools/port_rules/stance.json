@@ -417,9 +417,9 @@
      "id": "S24m",
      "from": 3529,
      "to": 3528,
-     "add_max": 233,
-     "why": "0.1.2 S24 (Alex, Nov 21 2026: a stance marine 'keeps running to the old destination to intercept nothing'; 'Yes, build it'): intercept lead, the far charge run at enemy infantry goes to where the enemy will be ([Charge] Lead / LeadSeconds / LeadKeep / LeadRunSpeed / LeadMaxFraction; velocity from position samples; the re-aim test checks the running order's own prediction). self-test: velocity, lead point, led run order, re-aim rules, stall hold, hash, in-place re-aim (silent unless it fails) (ms:3528)",
-     "sha256": "ca6255b1b11c8f377995692099344820152dc31ff624a2ce303570e08ac4f0ad"
+     "add_max": 256,
+     "why": "0.1.2 S24 (Alex, Nov 21 2026: a stance marine 'keeps running to the old destination to intercept nothing'; 'Yes, build it'): intercept lead, the far charge run at enemy infantry goes to where the enemy will be ([Charge] Lead / LeadSeconds / LeadKeep / LeadRunSpeed / LeadMaxFraction; velocity from position samples; the re-aim test checks the running order's own prediction). self-test: velocity, lead point, led run order, re-aim rules, stall hold, hash, in-place re-aim (silent unless it fails) (ms:3528) | 0.1.21: self-test cases for the downed unit, the weapon put away outside the stance, the late one-waits rule, the scanning unit's kept entry and front_kind's own[] list",
+     "sha256": "dd9bc4f591b855526310582079769e8ae916505ee81153b1877748810fcf3213"
     },
     {
      "id": "S25a",
@@ -449,17 +449,17 @@
      "id": "S25d",
      "from": 890,
      "to": 889,
-     "add_max": 316,
-     "why": "0.1.3 S25 (Alex, Nov 21 2026 on 0.1.2: 'he only updates his pos once he gets to the original location'): in-place re-aim of a running charge run (the engine's squad-follow way: front order vt[13] / vt[14] with a carrier eMoveTask), so the goal follows the aim point without a stop ([Charge] Smooth / SmoothMs / SmoothFraction); new orders under the 'hybrid' rule. the block: smooth_vt, smooth_front, smooth_reaim, smooth_done, run_reaim (ms:890)",
-     "sha256": "a97a854a0990a6049aa5ed08389e8f0adddb8463d130a28fd234973904914545"
+     "add_max": 324,
+     "why": "0.1.3 S25 (Alex, Nov 21 2026 on 0.1.2: 'he only updates his pos once he gets to the original location'): in-place re-aim of a running charge run (the engine's squad-follow way: front order vt[13] / vt[14] with a carrier eMoveTask), so the goal follows the aim point without a stop ([Charge] Smooth / SmoothMs / SmoothFraction); new orders under the 'hybrid' rule. the block: smooth_vt, smooth_front, smooth_reaim, smooth_done, run_reaim (ms:890) | 0.1.21: smooth_front needs the dll's newest order still queued; sw_skip why 1; front_kind forgets orders that left the queue",
+     "sha256": "02290e5e906248d09bde920e8fe0dddcc7684b5c0b66711d25973bd5f56ae377"
     },
     {
      "id": "S25e",
      "from": 926,
      "to": 925,
-     "add_max": 25,
-     "why": "0.1.3 S25 (Alex, Nov 21 2026 on 0.1.2: 'he only updates his pos once he gets to the original location'): in-place re-aim of a running charge run (the engine's squad-follow way: front order vt[13] / vt[14] with a carrier eMoveTask), so the goal follows the aim point without a stop ([Charge] Smooth / SmoothMs / SmoothFraction); new orders under the 'hybrid' rule. charge_flush: the in-place re-aim comes before a new order (ms:925)",
-     "sha256": "02d58eaf938d3086426c28060b761c456a67e754dc46f5af34bcb4c78d6c8e67"
+     "add_max": 26,
+     "why": "0.1.3 S25 (Alex, Nov 21 2026 on 0.1.2: 'he only updates his pos once he gets to the original location'): in-place re-aim of a running charge run (the engine's squad-follow way: front order vt[13] / vt[14] with a carrier eMoveTask), so the goal follows the aim point without a stop ([Charge] Smooth / SmoothMs / SmoothFraction); new orders under the 'hybrid' rule. charge_flush: the in-place re-aim comes before a new order (ms:925) | 0.1.21: the late counter counts appended orders only",
+     "sha256": "13a4d34b71c5b910ef7257109b1e15052c011efd114f186683188e11bab8cae0"
     },
     {
      "id": "S25f",
@@ -580,6 +580,134 @@
      "add_max": 1,
      "why": "gem_melee 0.1.11, tag-scan cache (Alex, Nov 22 2026: \"Yes, cut the cost\"; 4.3-7.8 us per weapon pick): init_tag: the cache is cleared when the tag lists are rebuilt",
      "sha256": "7cf580f4e35c847bc3d09db8c4bd22ca1fa1483ed6601377e9cca61f3df46870"
+    },
+    {
+     "id": "Q1",
+     "from": 855,
+     "to": 855,
+     "add_max": 1,
+     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): last_of: a slot whose run is re-aimed in place (sm_ms) is not idle after 60 s",
+     "sha256": "ed6cce040c944be5daa7b8ad1e74e8062700c84eb911fa4e763064cad9ea286b"
+    },
+    {
+     "id": "Q2",
+     "from": 895,
+     "to": 894,
+     "add_max": 2,
+     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): queue_info forward declaration + g_reflines (the 'not given' detail lines)",
+     "sha256": "3837d25d279b73563057bf2d2e370d8ebd1d62933eeaf68736af7b10ebf9b14a"
+    },
+    {
+     "id": "Q3",
+     "from": 900,
+     "to": 900,
+     "add_max": 7,
+     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): charge_flush: the scanning unit's own kept entry re-arms g_sm_defer, so a later scan of the quant flushes it",
+     "sha256": "f5b5cf9befbcfe504dff03542d5a95c9cb2a02f01209ee1aa1b4320be1deee30"
+    },
+    {
+     "id": "Q4",
+     "from": 902,
+     "to": 902,
+     "add_max": 2,
+     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): charge_flush: a downed unit gets no charge order (AddOrder refuses it: 77 refused orders on one unit, Nov 22 2026)",
+     "sha256": "43e53130a17134715fd1c69e9d52585451b260f1514e76569e0bd6cc7f11fd6f"
+    },
+    {
+     "id": "Q5",
+     "from": 920,
+     "to": 919,
+     "add_max": 2,
+     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): charge_flush: no draw for a unit outside the stance that put its melee weapon away (stance switched off); `built` for the log",
+     "sha256": "ec903feeb8dc5e4a23c3f9f0221fd1aff4a9e9a1c03fa2778a08594295513758"
+    },
+    {
+     "id": "Q6",
+     "from": 942,
+     "to": 941,
+     "add_max": 1,
+     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): charge_flush: built = the order maker returned an order",
+     "sha256": "c76e691b72ae1421e156ca91087b02131ea782ce047de87d54239bb4c0ea27ac"
+    },
+    {
+     "id": "Q7",
+     "from": 955,
+     "to": 955,
+     "add_max": 2,
+     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): charge line: NOT BUILT told from REFUSED by AddOrder, and what the unit's queue holds",
+     "sha256": "e8c72a6dc829523f409fb389bb4cf507f0e1564c380ef8d0028d1ac162e76903"
+    },
+    {
+     "id": "Q8",
+     "from": 995,
+     "to": 994,
+     "add_max": 1,
+     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): charge_note: a downed unit queues nothing",
+     "sha256": "ba90e3dd95a45262cb4f81833346251991dcece56523bd3ee9ff4fa843b3fa03"
+    },
+    {
+     "id": "Q9",
+     "from": 2270,
+     "to": 2269,
+     "add_max": 2,
+     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): mission_flush: the lead samples and the per-mission line budgets",
+     "sha256": "891a4614fd6b2d09ad3be1820c4cdd066ee205c33008f6935cbf1727de9f1ce1"
+    },
+    {
+     "id": "Y1",
+     "from": 405,
+     "to": 404,
+     "add_max": 1,
+     "why": "gem_melee 0.1.25 (Alex, Nov 30 2026: AI infantry draw melee at point blank, \"do it for all units\"): [MeleeStance] AutoMeleeAI: cfg_am_ai",
+     "sha256": "dbe28b3232f2767a569146310954b23159c3d9943f58e878c995a01afd352041"
+    },
+    {
+     "id": "Y2",
+     "from": 408,
+     "to": 407,
+     "add_max": 4,
+     "why": "gem_melee 0.1.25 (Alex, Nov 30 2026: AI infantry draw melee at point blank, \"do it for all units\"): [MeleeStance] AutoMeleeAI: may_melee answers yes for an AI-controlled human",
+     "sha256": "f3c2e25b61f1f3f4944f6c9ef564dcd04610b38d05a4eb04f6836b5113ef980b"
+    },
+    {
+     "id": "Y3",
+     "from": 3033,
+     "to": 3032,
+     "add_max": 1,
+     "why": "gem_melee 0.1.25 (Alex, Nov 30 2026: AI infantry draw melee at point blank, \"do it for all units\"): [MeleeStance] AutoMeleeAI: ini read",
+     "sha256": "32e84abea679fa77a86266b8e717f47fc02bf65a7f1931dfee986ccee2d401d5"
+    },
+    {
+     "id": "Y4",
+     "from": 3169,
+     "to": 3168,
+     "add_max": 2,
+     "why": "gem_melee 0.1.25 (Alex, Nov 30 2026: AI infantry draw melee at point blank, \"do it for all units\"): [MeleeStance] AutoMeleeAI: start-up log line",
+     "sha256": "7a8506f4f0ff03bc9905c064245f78cd3df4fcd65def62bfdaf1f1c03a07cc0b"
+    },
+    {
+     "id": "V1",
+     "from": 1542,
+     "to": 1542,
+     "add_max": 14,
+     "why": "gem_melee 0.1.26 (Alex's Nov 30 2026 infantry test: 7 of 11 AI units took the gun back 0.35-0.94 s after the draw, enemy 1.5-2.6 m away): st_gun_kept counter + enemy_within() (a known hostile human within range)",
+     "sha256": "48c4dffd9215698877a590b994d09ed77cbc7e91881414810434065b00ffd84f"
+    },
+    {
+     "id": "V2",
+     "from": 1649,
+     "to": 1649,
+     "add_max": 9,
+     "why": "gem_melee 0.1.26 (Alex's Nov 30 2026 infantry test: 7 of 11 AI units took the gun back 0.35-0.94 s after the draw, enemy 1.5-2.6 m away): order_poll: under a foreign non-attack front order an enemy inside the leave range keeps the blade (fr_ms stamped) instead of ranged_back",
+     "sha256": "842cf041e7ddf67ad74f5e4407f17c296740d02c5ed476cea790a4514c87c583"
+    },
+    {
+     "id": "V3",
+     "from": 2220,
+     "to": 2220,
+     "add_max": 1,
+     "why": "gem_melee 0.1.26 (Alex's Nov 30 2026 infantry test: 7 of 11 AI units took the gun back 0.35-0.94 s after the draw, enemy 1.5-2.6 m away): ranged: log line counts the kept units",
+     "sha256": "27eb9eecb5662bb84fee135a988372cc7f7897d83af8c7e729bd68545c4e7ef3"
     }
    ]
   }
