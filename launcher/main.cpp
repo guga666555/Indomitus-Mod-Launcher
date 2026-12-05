@@ -115,7 +115,7 @@ static int Fail(int code, const wchar_t* fmt, ...)
     std::wstring msg = Format(fmt, ap);
     va_end(ap);
     Log(L"ERROR: %ls", msg.c_str());
-    MessageBoxW(nullptr, (msg + L"\n\nSee gem_launcher.log for details.").c_str(), L"Indomitus", MB_ICONERROR | MB_OK);
+    MessageBoxW(nullptr, (msg + L"\n\nSee gem_launcher.log for details.").c_str(), L"Invictus", MB_ICONERROR | MB_OK);
     return code;
 }
 
@@ -259,7 +259,7 @@ struct Config {
     std::wstring appid = L"400750";
     std::wstring soundHover, soundClick;   // "embedded", "none", or a .wav path
     std::vector<std::wstring> requireMods; // marked mods found when the launcher opened (the log, the mod list button; Play/Disable scan again)
-    std::wstring modsMarker = L"INDOMITUS MOD LAUNCHER";     // ini: mods_marker= (words in a mod.info {desc ""})
+    std::wstring modsMarker = L"INVICTUS MOD LAUNCHER";      // ini: mods_marker= (words in a mod.info {desc ""})
     bool         modsExclusive = false;    // true = enable ONLY those
     std::wstring modsProfile;              // profile folder id; empty = most recently used
     std::wstring hotkeys;                  // ini: hotkeys= ("name=VALUE;name=VALUE"): default keys added to the profile keys.set when missing
@@ -695,8 +695,8 @@ static std::string AsciiLower(std::string s)
 
 // Loose form used to compare the marker with a description: lower case, and every ASCII character
 // that is not a letter or digit ([ ] _ - . , spaces, ...) becomes one space, with a space at each end.
-// So "[INDOMITUS_MOD_LAUNCHER]", "INDOMITUS MOD LAUNCHER" and "indomitus-mod-launcher" are the same
-// text, and the marker only matches whole words ("indomitus mod launchers" does not match).
+// So "[INVICTUS_MOD_LAUNCHER]", "INVICTUS MOD LAUNCHER" and "invictus-mod-launcher" are the same
+// text, and the marker only matches whole words ("invictus mod launchers" does not match).
 static std::string MarkerKey(const std::string& s)
 {
     std::string k = " ";
@@ -987,9 +987,9 @@ static bool EnsureModsEnabled(const Config& cfg, std::wstring& err)
         // Fresh install: the game creates its profile on the first start. Don't block that start.
         Log(L"no profile options.set under %ls yet - starting without changing the mod list", ProfilesDirsText().c_str());
         MessageBoxW(nullptr, L"This looks like the first start of Gates of Hell on this PC - the game has no profile yet,\n"
-                             L"so the Indomitus mods can't be switched on for this run.\n\n"
+                             L"so the Invictus mods can't be switched on for this run.\n\n"
                              L"Let the game reach the main menu, quit, and start it again from this launcher.",
-                    L"Indomitus", MB_ICONINFORMATION | MB_OK);
+                    L"Invictus", MB_ICONINFORMATION | MB_OK);
         return true;
     }
     std::string text = ReadFileA(opt);
@@ -1374,7 +1374,7 @@ static void WriteSessionLog(DWORD exitCode, const wchar_t* how)
 
     SYSTEMTIME end; GetLocalTime(&end);
     char buf[512];
-    std::string head = "\xEF\xBB\xBFIndomitus session log\r\n";
+    std::string head = "\xEF\xBB\xBFInvictus session log\r\n";
     head += "launcher   " + Utf8(g_cfg.buildLabel) + " " + Utf8(g_cfg.version) + ", payload " + Utf8(g_cfg.fingerprint) + "\r\n";
     head += "exe        " + Utf8(g_session.exe) + "  (pid " + std::to_string(g_session.pid) + ")\r\n";
     head += "started    " + g_session.startStamp + "  (taken from 2 s before the start)\r\n";
@@ -1860,7 +1860,7 @@ static int StartAndInject(const std::wstring& exe, const std::vector<std::wstrin
         WaitForSingleObject(pi.hProcess, 5000);
         CloseHandle(pi.hProcess);
         ServerWatchStop();
-        int rc = Fail(3, L"The Indomitus engine extension did not load (%ls), so the game was closed.\n\n"
+        int rc = Fail(3, L"The Invictus engine extension did not load (%ls), so the game was closed.\n\n"
                          L"Most often an antivirus blocked it - allow the launcher and the folder\n"
                          L"%%LocalAppData%%\\Indomitus Launcher, then try again.", missing.c_str());
         WriteSessionLog(1, (L"DLL(s) did not load, the launcher closed the process: " + missing).c_str());
@@ -2433,7 +2433,7 @@ enum { WM_LAUNCH_DONE = WM_APP + 1, WM_PROCESS_EXITED = WM_APP + 2, WM_SET_STATU
 enum { TIMER_TOAST = 1 };
 enum Action { ACT_GAME = 0, ACT_EDITOR, ACT_MOD_LIST, ACT_OPEN_MODS, ACT_DISABLE_MODS, ACT_FEATURES, ACT_QUIT, ACT_COUNT };
 
-static const wchar_t* kTitle = L"INDOMITUS";
+static const wchar_t* kTitle = L"INVICTUS";
 static const wchar_t* kButtonKey[ACT_COUNT] = { L"btn_game", L"btn_editor", L"btn_mod_list", L"btn_mods", L"btn_disable_mods", L"btn_features", L"btn_quit" };
 
 // Logical layout (96 dpi). Everything is scaled by g_dpi.
@@ -3427,7 +3427,7 @@ static HWND CreateDialogWindow(const wchar_t* cls, WNDPROC proc, HWND owner, int
         x = (std::max)((int)mi.rcWork.left, (std::min)(x, (int)mi.rcWork.right - w));
         y = (std::max)((int)mi.rcWork.top, (std::min)(y, (int)mi.rcWork.bottom - h));
     }
-    return CreateWindowExW(0, cls, L"Indomitus", WS_POPUP, x, y, w, h, owner, nullptr, hi, nullptr);
+    return CreateWindowExW(0, cls, L"Invictus", WS_POPUP, x, y, w, h, owner, nullptr, hi, nullptr);
 }
 
 // dark panel with the double green frame; returns the memory DC to draw on (finish with DialogBlit)
@@ -4078,7 +4078,7 @@ static int Run()
     g_dpi = GetDeviceCaps(sdc, LOGPIXELSX);
     ReleaseDC(nullptr, sdc);
 
-    std::wstring caption = L"Indomitus";
+    std::wstring caption = L"Invictus";
     if (!g_cfg.buildLabel.empty()) caption += L" - " + g_cfg.buildLabel;
     if (!g_cfg.version.empty())    caption += L" v" + g_cfg.version;
     HWND hwnd = CreateWindowExW(0, wc.lpszClassName, caption.c_str(),
@@ -4118,8 +4118,8 @@ static int RealMain(int argc, wchar_t** argv)
             if (IsIconic(other)) ShowWindow(other, SW_RESTORE);
             SetForegroundWindow(other);
         } else {
-            MessageBoxW(nullptr, L"Indomitus is already running (the game or editor was started through it).\n"
-                                 L"Close that first, then open the launcher again.", L"Indomitus", MB_ICONINFORMATION | MB_OK);
+            MessageBoxW(nullptr, L"Invictus is already running (the game or editor was started through it).\n"
+                                 L"Close that first, then open the launcher again.", L"Invictus", MB_ICONINFORMATION | MB_OK);
         }
         if (mutex) CloseHandle(mutex);
         return 0;
@@ -4143,7 +4143,7 @@ static int RealMain(int argc, wchar_t** argv)
         cfg.appid      = ReadIni(L"appid", L"400750");
         cfg.soundHover = ReadIni(L"sound_hover", L"embedded");
         cfg.soundClick = ReadIni(L"sound_click", L"embedded");
-        cfg.modsMarker    = ReadIni(L"mods_marker", L"INDOMITUS MOD LAUNCHER");
+        cfg.modsMarker    = ReadIni(L"mods_marker", L"INVICTUS MOD LAUNCHER");
         cfg.modsExclusive = ReadIni(L"mods_exclusive", L"0") == L"1";
         cfg.modsProfile   = ReadIni(L"mods_profile");
         cfg.hotkeys       = ReadIni(L"hotkeys", kDefaultHotkeys);
@@ -4190,7 +4190,7 @@ static int RealMain(int argc, wchar_t** argv)
 
     if (g_console) {
         AllocConsole();
-        SetConsoleTitleW(L"Indomitus");
+        SetConsoleTitleW(L"Invictus");
         (void)freopen("CONOUT$", "w", stdout);
     }
 
