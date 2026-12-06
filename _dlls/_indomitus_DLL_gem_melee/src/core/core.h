@@ -10,7 +10,7 @@
 #include <stdarg.h>
 
 #define GEM_MELEE_NAME     "GEM Melee"
-#define GEM_MELEE_VERSION  "0.1.29"
+#define GEM_MELEE_VERSION  "0.1.31"
 #define GEM_MELEE_DLL      "gem_melee.dll"
 #define GEM_MELEE_MODULES  "stance 0.7.42, chase 0.5.4, pen 0.1.1"
 
@@ -174,6 +174,13 @@ extern float (*core_hull_point)(const uint8_t *from, const uint8_t *target, floa
 /* gem_melee 0.1.24: entity tag test (chase's finder: the vector {tags add / remove} changes); NULL until chase found it.
    Pen reads shield state (Knight ion shield arcs) with it. Engine thread only, inside the hook that owns the entity. */
 extern int (*core_ent_has_tag)(const uint8_t *e, const char *tag);
+/* gem_melee 0.1.30: the engine's own relation test (pen's finder; game exe+0xA654B0 on 1.069): (a, b) -> 0 = b is a's own or
+   an ally (live diplomacy table), or in a state the engine never targets; 1 = anything else. NULL when pen did not find it or
+   its first bytes differ. Reads entity memory and the diplomacy table only: any module may call it. */
+extern uint8_t (*core_not_ally)(void *a, void *b);
+/* gem_melee 0.1.31: def {props} test by name (chase's finder: entity -> def -> props vector); NULL until chase found it.
+   Stance's [Jump] VehicleSkipProps reads it. Entity memory only: engine thread, inside the hook that owns the entity. */
+extern int (*core_def_has_prop)(const uint8_t *e, const char *prop);
 uint32_t pen_epoch_probe(uint32_t now);              /* tests: epoch_check(now) under g_lock, returns ST.flushes */
 int  link_attach(int chase_on, int stance_on, int pen_on);
 int  link_flip_count(void);

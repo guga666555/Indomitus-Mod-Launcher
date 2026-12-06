@@ -947,6 +947,22 @@ static int ent_has_tag(const uint8_t *e, const char *tag)
     return 0;
 }
 static int ent_melee_hold(uint8_t *e) { return ent_has_tag(e, g_tagHold); }
+/* gem_melee 0.1.31: one word of the unit's def {props} by name (the vector the priority props are read from, find_priority);
+   0 when that read was not found. Handed to the stance part as core_def_has_prop ([Jump] VehicleSkipProps). */
+static __attribute__((unused)) int ent_def_has_prop(const uint8_t *e, const char *prop)
+{
+    if (!o_entDef || !e || !prop || !prop[0]) return 0;
+    const uint8_t *def = *(const uint8_t *const *)(e + o_entDef);
+    if (!def) return 0;
+    uint8_t *b = *(uint8_t *const *)(def + o_defPropBeg), *en = *(uint8_t *const *)(def + o_defPropEnd);
+    if (!b || en < b || (size_t)(en - b) > TAG_SIZE * 256) return 0;
+    size_t n = strlen(prop);
+    for (uint8_t *t = b; t + TAG_SIZE <= en; t += TAG_SIZE) {
+        const MsString *s = (const MsString *)(t + TAG_NAME);
+        if (s->size == n && !_strnicmp(ms_cstr(s), prop, n)) return 1;
+    }
+    return 0;
+}
 static int unit_priority(uint8_t *e)
 {
     if (ent_melee_hold(e)) return 1;                                   /* gem_melee 0.1.19 */

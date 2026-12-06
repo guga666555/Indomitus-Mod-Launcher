@@ -1,4 +1,4 @@
-# GEM Melee 0.1.29
+# GEM Melee 0.1.31
 
 `gem_melee.dll` is GEM MeleeStance 0.7.42, GEM MeleeChase 0.5.4 and GEM PenFilter 0.1.1 in one engine hook DLL for Call to
 Arms: Gates of Hell 1.069 (the Indomitus launcher payload; game, editor and dedicated server, one file for all three exes).
@@ -103,6 +103,54 @@ each); entity tag `melee_hold` (the vehicle melee button's off side) = ranged pr
 0.1.20 (Nov 22 2026, first online game: stance units stood still): a stance unit under an attack order kept that order in
 front (it cannot shoot, so the order never ends) and the dll's melee order waited behind it. `front_kind` 5 = someone else's
 eAttack in front: the dll's order takes its place (flags 5).
+
+0.1.31 (Dec 4 2026, Alex: bots only; jump at enemy infantry AND vehicles; into the two existing dlls, no new dll). AI jump pack
+jumps, ini section `[Jump]` (stance module; needs GEM Teleport 0.2.15, which exports `gem_teleport_can_jump(entity, xyz)` and
+`gem_teleport_jump(entity, xyz)`; source `_tools\gem_teleport_0215`). Not run in game.
+- Who: a human unit that carries `UnitTag` (`jetpack_unit`, the breed tag of every jump pack breed), is not a human player's
+  (`PlayerUnits=0`; 1 = every unit that is not directly controlled, for editor tests), is not directly controlled, downed,
+  seated, already jumping (`tp_jetpack`, a `[MeleeStance] SkipTags` word) or on cooldown (`CooldownTag` `tp_cooldown`).
+- At what: the enemy its own target scan looks at (the weapon-pick hook, next to `scan_note`, on the fast pass too): another
+  owner and an enemy by the engine's live relation (`core_not_ally`, the 0.1.30 test), not downed, not on `[MeleeStance]
+  IgnoreTargetTags` nor `[Jump] IgnoreTargetTags` (`no_target`, `forcefield`), not a ghost record (recorded position far
+  from the entity), infantry not seated (`Infantry=1`), vehicles / guns / fauna (`Vehicles=1`) unless they carry a
+  `VehicleSkipTags` tag (`air_vehicle`, `chassis_halt` = walkers) or their def a `VehicleSkipProps` prop (`superheavy`, read
+  through the chase module's def finder, handed over as `core_def_has_prop`).
+- Where: the enemy's position, led by its measured velocity x `LeadSeconds` (2.9 s = the action's take-off + flight; at most
+  half the distance; the `[Charge] Lead` velocity samples), pulled back `StandOffInfantry` 50 / `StandOffVehicle` 140 units
+  toward the jumper; the jump's length on the ground must lie in `MinDistance`..`MaxDistance` (440..900 units = 22..45 m; the
+  action allows 20-50 m and scatters the touchdown 4-7 m).
+- How: `gem_teleport_can_jump` is asked first (silent, so an AI unit never gets the cooldown popup); a yes is queued with weak
+  references (one entry per unit) and ordered by `gem_teleport_jump` from a later pick of the same quant or the next one,
+  never for the unit that is scanning, never when the entry is older than 1.5 s, and only if the unit and the enemy still
+  pass the cheap tests. GEM Teleport gives the engine's own order for the mod's jetpack action (flags 5: it replaces the
+  queue), so the script events, the flight, the cooldown tag and the net events are those of a player's click.
+  `MaxPerTarget=5` jumps (ordered or queued) at one enemy per `TargetWindowMs=6000`; a refused unit is asked again after
+  `UnitRetryMs=1000`, a unit that jumped after 5 s at the earliest (then its cooldown tag holds it for 45 s).
+- For 1 s after the order every stance path leaves the unit alone (`in_manual` answers 1: the `tp_jetpack` tag only appears
+  when the jump begins), and its queued charge / draw / want entries are dropped.
+- After the landing (`Follow=1`): GEM Teleport's order lock drops every order for 3.7 s, and the dll's own rules pick a
+  landed unit up only when an enemy stands within `[AutoDraw] Distance` (5 m) or its blade is already in hand. So from the
+  jumper's own scan picks, 2 to 12 s after the order and once `gem_teleport_can_jump` no longer answers "locked", the unit
+  gets the dll's normal melee order at the infantry enemy it jumped at, if that one is still a living enemy within
+  `FollowDistance` (300): blade in hand = the `[Charge]` order (`pend_push`), blade on the belt = draw + wanted fight order
+  (`[AutoDraw]`); no melee weapon, or `[Charge] Enabled=0` = nothing, it shoots. Vehicle targets get no order.
+- Missing or older gem_teleport.dll: looked for once a second for 60 s on the helper thread, then one `jump:` line and the
+  feature stays off; nothing else changes. Log lines `jump:` (`Log=1` each ordered / refused jump and follow-up, `Log=2` also
+  why a unit did not jump).
+- Also: the 0.1.30 and 0.1.31 port edits are recorded (`tools\port_rules_0131.py`: rules F1-F8 / pen F1 for 0.1.30, which
+  had none, J1-J7 for 0.1.31, older rules S5 S24i H3 Q4 V1 V2 / chase Z1 Q21 brought up to date); the 0.1.30 self-test line
+  and the new one print on stderr, so the stance test's stdout is the 0.7.42 reference again (parity P-2); parity P-5b reads
+  the version from core.h.
+Offline (zig 0.14.0, GOH_BIN = the D: install), three runs with identical printouts: INI OK 187 keys, PORT CHECK OK, dll
+exports `gem_quant_listen` only, self-test ALL OK on the three exes (`out\test_run_0131.txt`); PARITY: only the five P-1
+reference runs fail (D: vs C: game path). dll 363008 bytes, sha256 5c376e8a (`release\0.1.31`); ini 69b5d04f.
+
+0.1.30 (Dec 4 2026, player reports on launcher 1.0.6 / Melee 0.1.29: friendly AI stuck trying to melee allied or player
+units; `tools\patch_0130_friend.py`). The stance part took "enemy" from the owner byte or from an owner pair once marked
+hostile for the whole battle; every target pick and every order now also asks the engine's live relation (pen's finder,
+handed over as `core_not_ally`), log `friend:`. Frozen dll `release\0.1.30`, record `out\test_run_0130.txt`. (This entry
+was written with 0.1.31; 0.1.30 shipped without a README entry.)
 
 0.1.29 (Dec 1 2026, Alex: "disable the roll on for engine breaks, stuns and leg loss for walkers too"). Only the default of
 `[meleechase] chassis_halt_tags` changes: `chassis_halt`, a tag every dreadnought, Knight and stalk tank adds at spawn (mod:

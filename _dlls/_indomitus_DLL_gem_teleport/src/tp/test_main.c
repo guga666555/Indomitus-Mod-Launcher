@@ -1,14 +1,20 @@
 /* GEM Teleport - offline finder test
  * Part of the unity build: #included by gem_teleport.c, not compiled on its own.
  * TP_TEST build only: maps an exe at its image base and runs every finder twice - on the vanilla code, then after
- * simulating what the DLLs loaded before GEM Teleport patch (tests/run_offline_check.sh):
+ * simulating what the DLLs loaded before GEM Teleport patch (tests/run_offline_check.sh, tests/run_offline_check.py):
  *   ScriptExt  eHealthDamageCount / Pierce / Blast vtable slots 5, 10, 12 -> its own code
  *   Fauna      the move action's 'call MovementChange' and 'call GiveOrder' rel32 -> jump pads
  *   any DLL    eCustom slot 15 and the damage slot 9 already hooked (we must chain, not fail)
+ * 0.2.15: the AI jump finders (find_ai_jump) are part of both passes and must give the same addresses; the test also
+ * prints the facts the jump call relies on (Target layout as the engine's own code writes it) so a game update that
+ * moves one of them fails here and not in game. Builds on Linux (mmap) and on Windows (VirtualAlloc; zig cc).
  */
 
 #ifdef FX_TEST
-typedef struct { void *readFloat, *give, *setPos, *setSub, *isap, *dmg0; uint32_t beg; int nDmgExec; } TpFound;
+typedef struct {
+    void *readFloat, *give, *setPos, *setSub, *isap, *dmg0; uint32_t beg; int nDmgExec;
+    void *exec, *tctor, *tsetg, *tdtor, *stamp, *vtInstr; uint32_t qoff; int okAi, okParse;
+} TpFound;
 
 static int run_finders(TpFound *f)
 {
@@ -18,8 +24,42 @@ static int run_finders(TpFound *f)
     printf("--- feature finders\n");
     ok &= find_fire_named(); ok &= find_net_effect(); ok &= find_give_order(); ok &= find_damage();
     if (ok && !prologue_len((const uint8_t *)g_giveOrder)) { printf("GiveOrder prologue NOT relocatable\n"); ok = 0; }
+    printf("--- AI jump finders (0.2.15)\n");
+    if (ok) { find_ai_jump(); ok &= g_okAiJump && g_okParseHook; }
     f->readFloat = (void *)g_rdFloat; f->give = (void *)g_giveOrder; f->setPos = (void *)g_setPos; f->setSub = (void *)g_setSubOrder;
     f->isap = g_vtCustomAction ? g_vtCustomAction[15] : NULL; f->dmg0 = (void *)g_damageExec[0]; f->beg = g_instrBegOff; f->nDmgExec = g_nDamageExec;
+    f->exec = (void *)g_customExecute; f->tctor = (void *)g_targetCtor; f->tsetg = (void *)g_targetSetGround; f->tdtor = (void *)g_targetDtor;
+    f->stamp = (void *)g_orderStamp; f->vtInstr = (void *)g_vtInstructions; f->qoff = g_actQueueOff; f->okAi = g_okAiJump; f->okParse = g_okParseHook;
+    return ok;
+}
+
+/* 0.2.15: the layout facts gem_teleport_jump relies on, read from the engine's own code (not from the finder's patterns):
+     - the order is 0x108 bytes and the Target sits at +0x48, the flag byte at +0xF0, so a Target is at most 0xA8 bytes
+       (the jump's stack buffer is 0x100);
+     - SetGround writes type 1 at +0, the point at +0x10 and at +4, and nothing beyond +0x1C;
+     - the Target ctor zeroes the entity ref at +0x20 / +0x28 and constructs the Tag at +0x30; the dtor destroys that Tag;
+     - Execute's builder stores the action at order+0x38 and ends in GiveOrder(entity, order, params). */
+static int check_jump_facts(void)
+{
+    int ok = 1;
+    uint8_t *sg = (uint8_t *)g_targetSetGround, *end = sg;
+    while (end < sg + 0x60 && *end != 0xC3) end++;
+    static const uint8_t w0[] = { 0xC7,0x07,0x01,0x00,0x00,0x00 }, w10[] = { 0xF2,0x0F,0x11,0x47,0x10 }, w18[] = { 0x89,0x47,0x18 },
+                         w4[] = { 0xF2,0x0F,0x11,0x47,0x04 }, wC[] = { 0x89,0x47,0x0C };
+    size_t n = (size_t)(end - sg);
+    int a = find_bytes(sg, n, w0, 6) != NULL, b = find_bytes(sg, n, w10, 5) != NULL, c = find_bytes(sg, n, w18, 3) != NULL,
+        d = find_bytes(sg, n, w4, 5) != NULL, e = find_bytes(sg, n, wC, 3) != NULL;
+    printf("SetGround (%u bytes): type=1 %s, +0x10 xy %s, +0x18 z %s, +4 xy %s, +0xC z %s\n", (unsigned)n + 1, a ? "yes" : "NO", b ? "yes" : "NO", c ? "yes" : "NO", d ? "yes" : "NO", e ? "yes" : "NO");
+    ok &= a && b && c && d && e && *end == 0xC3;
+    for (uint8_t *q = sg; q + 4 <= end; q++)                  /* no store beyond +0x1C: every [rdi+disp8] write has disp8 <= 0x18 */
+        if ((q[0] == 0x89 || q[0] == 0x11) && (q[1] & 0xC7) == 0x47 && q[2] > 0x18 && q[2] < 0x80) { printf("SetGround writes at +0x%X\n", q[2]); ok = 0; }
+    uint8_t *bl = g_orderBuilder; static const uint8_t new108[] = { 0xB9,0x08,0x01,0x00,0x00 };
+    int sz = find_bytes(bl, 0x40, new108, 5) != NULL;
+    printf("order: size 0x108 %s, Target at +0x48 (ctor exe+0x%llX), flag byte at +0xF0 -> Target is at most 0x%X bytes (buffer 0x100)\n",
+           sz ? "yes" : "NO", EXE_OFF(g_targetCtor), 0xF0 - 0x48);
+    ok &= sz && TGT_SIZE == 0xF0 - 0x48 && TGT_SIZE <= 0x100;
+    printf("order stamp exe+0x%llX (in .data: %s), action queue byte +0x%X\n", EXE_OFF(g_orderStamp), in_data(g_orderStamp) ? "yes" : "NO", g_actQueueOff);
+    ok &= in_data(g_orderStamp);
     return ok;
 }
 
@@ -42,6 +82,15 @@ static void simulate_other_dlls(void)
     printf("simulated: ScriptExt vtable swaps, Fauna call redirection (%d site), eCustom slot 15 + Pierce slot 9 pre-hooked\n", n);
 }
 
+static uint8_t *map_image(uint64_t base, uint32_t size)
+{
+#ifdef _WIN32
+    return (uint8_t *)VirtualAlloc((void *)(uintptr_t)base, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    return mmap((void *)base, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+#endif
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) { printf("usage: tp_test <call_to_arms.exe>\n"); return 2; }
@@ -52,8 +101,8 @@ int main(int argc, char **argv)
     uint16_t nsec = *(uint16_t *)(file + pe + 6), opt = *(uint16_t *)(file + pe + 20);
     uint64_t base = *(uint64_t *)(file + pe + 24 + 24);
     uint32_t imgsz = *(uint32_t *)(file + pe + 24 + 56);
-    g_base = mmap((void *)base, imgsz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-    if (g_base != (uint8_t *)base) { printf("mmap at image base failed\n"); return 1; }
+    g_base = map_image(base, imgsz);
+    if (g_base != (uint8_t *)(uintptr_t)base) { printf("mapping at the image base 0x%llX failed\n", (unsigned long long)base); return 1; }
     for (int i = 0; i < nsec; i++) {
         uint8_t *sh = file + pe + 24 + opt + 40 * i;
         uint32_t vs = *(uint32_t *)(sh + 8), va = *(uint32_t *)(sh + 12), rs = *(uint32_t *)(sh + 16), raw = *(uint32_t *)(sh + 20);
@@ -65,14 +114,18 @@ int main(int argc, char **argv)
     TpFound a = { 0 }, b = { 0 };
     printf("=== pass 1: vanilla exe\n");
     int ok1 = run_finders(&a);
+    int facts = ok1 && check_jump_facts();
     printf("=== pass 2: after the DLLs that load before GEM Teleport\n");
     simulate_other_dlls();
     int ok2 = run_finders(&b);
     int same = a.readFloat == b.readFloat && a.give == b.give && a.setPos == b.setPos && a.setSub == b.setSub && a.beg == b.beg;
+    int sameAi = a.exec == b.exec && a.tctor == b.tctor && a.tsetg == b.tsetg && a.tdtor == b.tdtor && a.stamp == b.stamp && a.vtInstr == b.vtInstr && a.qoff == b.qoff && a.okAi && b.okAi && a.okParse && b.okParse;
     int chained = b.isap == fake_code() && b.nDmgExec == a.nDmgExec + 1;
-    printf("pass 2 finds the same engine functions: %s; pre-hooked slots chained: %s\n", same ? "yes" : "NO", chained ? "yes" : "NO");
-    int ok = ok1 && ok2 && same && chained;
+    printf("pass 2 finds the same engine functions: %s; pre-hooked slots chained: %s; AI jump finders the same in both passes: %s; jump layout facts: %s\n",
+           same ? "yes" : "NO", chained ? "yes" : "NO", sameAi ? "yes" : "NO", facts ? "yes" : "NO");
+    int ok = ok1 && ok2 && same && chained && sameAi && facts;
     printf(ok ? "ALL FOUND\n" : "FAILED\n");
+    fflush(stdout);
     return !ok;
 }
 #endif

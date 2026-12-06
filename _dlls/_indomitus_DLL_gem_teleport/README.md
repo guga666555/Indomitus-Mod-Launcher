@@ -18,6 +18,18 @@ toolchain `zig cc` wraps, same flags as build.bat, no warnings; imports only KER
 
 ## Changes
 
+**0.2.15** (Dec 4 2026, Alex: bots use the jump pack; offline-tested, not run in game)
+- New exports `gem_teleport_can_jump(entity, xyz)` and `gem_teleport_jump(entity, xyz)` for GEM Melee 0.1.31 (section
+  "AI jump" below). A jump started that way is the engine's own custom-action order for the jump action, built the way
+  a click builds it, so the action's `{effect "jetpack_start"}`, the `{teleport}` instruction, the net events, the lock
+  and the script cooldown all run unchanged.
+- The jump action is noted when its file is parsed (hook on the `{instructions}` parser, eInstructions vtable slot 1),
+  so a dedicated server knows it before any player has jumped; also at the cursor test and when the instruction runs.
+- New finders (`find_ai_jump`): eCustom::Execute (vt slot 17), the Target constructor / SetGround / destructor, the
+  order stamp and the action's queue byte, the eInstructions vtable. Any of them failing switches only the AI jump off
+  (one `ai jump:` log line); the click path does not use them.
+- ini `ai_jump=1`. The offline check also runs on Windows now: `python tests\run_offline_check.py`.
+
 **0.2.14** (Nov 20 2026, GEM Melee): the per-quant tick (`gem_quant_listen`) is looked up in `gem_melee.dll` first, then `gem_meleestance.dll`, and the log line names the dll it registered with; nothing else changed.
 
 **0.1.2** (Nov 8 2026, Alex: a squad jumped onto one point)
@@ -108,7 +120,37 @@ from `teleport_jump` (length ~ `post_use_delay`) make the teleport read as a jum
   or tree. Terrain passability (deep water, steep slopes, map edge) is **not** checked in 0.1.0.
 - `{apply_to_all}` sends every selected soldier to the same point (they land on top of each other).
 
+## AI jump (0.2.15)
+
+Two exports let another payload dll start a jump for a unit nobody clicked for (GEM Melee 0.1.31 does it for bot
+jump pack units; its `[Jump]` section holds every decision: who, at what, from how far, where to land):
+
+```c
+int gem_teleport_can_jump(void *entity, const float xyz[3]);   /* silent test */
+int gem_teleport_jump(void *entity, const float xyz[3]);       /* test, then the jump order */
+```
+
+- `xyz` = landing point in world units (z = ground height there). The instruction scatters it like a click
+  (`spread_near` .. `spread`), so the unit lands within that many metres of it.
+- Both must be called on the engine thread inside the simulation quant (GEM Melee calls them from its weapon-pick
+  hook); a call from another thread is refused once the engine thread is known.
+- Return: `1` = yes / order accepted. `0` = feature off (`ai_jump=0`, a finder failed) or no jump action known yet,
+  `-1` not a living human, `-2` already jumping, `-3` carries the cooldown tag (`cooldown_tag`), `-4` nearer than the
+  action's `min_radius`, `-5` beyond `max_radius`, `-6` the engine's own applicability test says no (unit kind, the
+  action's `{item}` gate, target kind), `-7` the engine refused the order, `-8` wrong thread. `can_jump` fires no
+  event and writes no log line: a caller that asks it first never causes the "ABILITY ON COOLDOWN" popup.
+- `jump` = the click path: a stack `Target` (engine ctor, `SetGround(xyz)`), flag byte 0, order params
+  `{1 | 4, order stamp}` (4 unless the action's queue byte says otherwise, as `ApplyToUnits` does), then the action's
+  own `Execute` (vt slot 17), which builds the `eCustomActionOrder` and hands it to `Entity::GiveOrder`, then the
+  engine's Target destructor. From there on nothing differs from a player's jump: `{effect "jetpack_start"}`, the
+  `{teleport}` instruction with its events / net events / lock / invulnerability, and the mod's script cooldown.
+- The jump action = the first live `eCustom` action whose instruction list holds a `{teleport}`; each one found is
+  logged (`ai jump: action ... holds {teleport} ...`). The mod has one (`interface\action\jetpack.set`).
+- Old GEM Melee + this dll: nobody calls the exports. This dll + no / old `{teleport}` action: the exports answer 0.
+
 ## ini
+
+`ai_jump` (0.2.15): 1 = the two exports work and the `{instructions}` parser is hooked; 0 = both answer 0.
 
 `gem_teleport.ini` next to the DLL: `enabled`, `log`, `console`, `verbose`, `crash_log`, `log_cpp_exceptions`,
 `default_max_radius`, `default_pre_use_delay`, `default_post_use_delay`, `events`, `lock_orders`, `invulnerable`.
@@ -125,6 +167,9 @@ rebuild the launcher.
 Offline check (Linux/WSL, after a game update): `sh tests/run_offline_check.sh <game.exe> <editor.exe> <server.exe>`
 maps each exe and runs every finder twice (`TP_TEST` build: vanilla, then with the earlier DLLs' patches simulated),
 then syntax-checks the Windows build with the stub headers (which define `near`/`far` like the real ones).
+On Windows (0.2.15): `python -B tests\run_offline_check.py` builds the same test with zig cc and runs it on the three
+exes of `GOH_BIN` (default: the D: install), then compiles the dll with `-Werror`. `python -B tools\make_0215.py`
+builds `dist\`, writes `teleport_0.2.15.patch` (diff against 0.2.14) and checks exports, line endings and version.
 
 ## Source layout
 

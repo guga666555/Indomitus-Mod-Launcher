@@ -1,0 +1,43 @@
+  ig, Lua says krieg (5), stage 8                            pool ...11.1...1..... calls 1 def_doctrine_id=0 research minima restored  OK
+  ig, Lua says cad (3), stage 8: no PDF man in it            pool .1....1......... calls 1 def_doctrine_id=0 research minima restored  OK
+  ig, Lua says ely (4), stage 8                              pool ..1...1......... calls 1 def_doctrine_id=0 research minima restored  OK
+  ig, Lua says steel (6), stage 8                            pool .....11......... calls 1 def_doctrine_id=0 research minima restored  OK
+  tg, Lua says dg (2), stage 3                               pool .........1.1.... calls 1 def_doctrine_id=0 research minima restored  OK
+  tg, Lua says bp (1), stage 9 (dg_plague over)              pool ........1....... calls 1 def_doctrine_id=0 research minima restored  OK
+  tg, Lua var holds an ig id (5): own pick                   def_doctrine_id=1 calls 1  OK
+  ig, no Lua value: own pick from the seed                   def_doctrine_id=3 calls 1  OK
+  user defends, no research reader: untouched                pool 1111111...1..... calls 1 def_doctrine_id=0 research minima restored  OK
+  Enabled=0: untouched                                       pool 1111111...1..... calls 1 def_doctrine_id=-2 research minima restored  OK
+  unknown army sm: untouched, DllVar 0                       pool ................ calls 1 def_doctrine_id=0 research minima restored  OK
+  ig, Lua krieg at stage 2 (no Krieg man yet): the PDF       pool 1............... calls 2 def_doctrine_id=0 research minima restored  OK
+  ig, Lua krieg, no Krieg and no PDF man: base regiment      pool .1.............. calls 3 def_doctrine_id=0 research minima restored  OK
+  ig, Lua steel with lvl2 men only: the PDF                  pool 1............... calls 2 def_doctrine_id=0 research minima restored  OK
+  ig, nobody in range: wanted, PDF, base, then unfiltered    pool ................ calls 4 def_doctrine_id=0 research minima restored  OK
+  own pick at stage 1 over 200 seeds: Cadian or the PDF for the pick, Lua told the pick (cad 52 ely 53 krieg 46 steel 49, most calls 2)  OK
+  own pick, PDF over and no Krieg man, 200 seeds: never Krieg, pool = the regiment the Lua is told (cad 52 ely 53 steel 95)  OK
+  user defends, most research in Krieg, stage 8              pool ...11.1...1..... calls 1 def_doctrine_id=0 research minima restored  OK
+  user defends, Krieg first but stage 2: the PDF             pool 1............... calls 2 def_doctrine_id=0 research minima restored  OK
+  user defends, no Krieg and no PDF man: his next doctrine   pool .1.............. calls 3 def_doctrine_id=0 research minima restored  OK
+  user defends, Krieg at stage 2, no fall-back list: next    pool 11.............. calls 2 def_doctrine_id=0 research minima restored  OK
+  user defends, most research points in Elysian              pool ..1...1......... calls 1 def_doctrine_id=0 research minima restored  OK
+  user defends, no doctrine researched: the PDF              pool 1.....1......... calls 1 def_doctrine_id=0 research minima restored  OK
+  user defends, nothing researched, PDF over: base regiment  pool .1.............. calls 2 def_doctrine_id=0 research minima restored  OK
+  user defends, Cadian and Krieg equal: ini order            pool .1....1......... calls 1 def_doctrine_id=0 research minima restored  OK
+  user defends, Cadian first, stage 1 without Cadians: PDF   pool 1............... calls 2 def_doctrine_id=0 research minima restored  OK
+  user defends, tg, nothing researched: base regiment        pool ........1....... calls 1 def_doctrine_id=0 research minima restored  OK
+  user defends, UserSide=0: untouched                        pool 1111111...1..... calls 1 def_doctrine_id=0 research minima restored  OK
+  user defends, no research reader: untouched                pool 1111111...1..... calls 1 def_doctrine_id=0 research minima restored  OK
+  own pick over 4000 seeds: cad 996 ely 1029 krieg 980 steel 995  OK
+  std::string layouts: OK
+ALL OK
+D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms.exe:
+  call exe+0x43560F -> men pool builder exe+0x437370 | unit list exe+0x14B5210 / +0x14B5218
+  GetVar exe+0x543520 SetVar exe+0x5435A0
+  user's research getter: exe+0xE4020  OK
+  call site patch: written | thunk -4478479 bytes away | second patch refused: call site changed (patched by another dll?)  OK
+D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_server.exe:
+  call exe+0x286FEF -> men pool builder exe+0x288D50 | unit list exe+0x111D8C0 / +0x111D8C8
+  GetVar exe+0x35B8A0 SetVar exe+0x35B920
+  user's research getter: exe+0x28E700  OK
+  call site patch: written | thunk -2715631 bytes away | second patch refused: call site changed (patched by another dll?)  OK
+D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_ed.exe: pool builder call pair not found (no conquest code in this exe)

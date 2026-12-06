@@ -555,9 +555,23 @@ static int ignored_target(const uint8_t *t)
 {
     return t && n_tgttags && vec_has(t + cfg_enttags, cfg_tgttags, n_tgttags) == 1;
 }
+/* gem_melee 0.1.31 ([Jump]): a unit an AI jump was ordered for within the last JUMP_HOLD_MS is left alone like a SkipTags unit.
+ * Its `tp_jetpack` tag only appears when the jump begins; until then the dll's own orders would land behind the jump order. */
+#define JUMP_HOLD_MS 1000u
+#define NJHOLD 32
+static struct { const void *unit; uint32_t ms; } g_jump_hold[NJHOLD];
+static uint32_t g_jump_hold_last; static int g_jump_hold_i;
+static int jump_busy(const uint8_t *ent)
+{
+    uint32_t now = g_clock ? *g_clock : 0;
+    if (!g_jump_hold_last || (uint32_t)(now - g_jump_hold_last) >= JUMP_HOLD_MS) return 0;
+    for (int i = 0; i < NJHOLD; i++) if (g_jump_hold[i].unit == ent && (uint32_t)(now - g_jump_hold[i].ms) < JUMP_HOLD_MS) return 1;
+    return 0;
+}
 static int in_manual(const uint8_t *ent)
 {
     if (!ent || !(ent[0x30] & 0x02)) return 0;
+    if (jump_busy(ent)) return 1;                                               /* gem_melee 0.1.31 */
     if (n_skiptags && vec_has(ent + cfg_enttags, cfg_skiptags, n_skiptags) == 1) {
         if (cfg_log && g_skiplines < 20) { g_skiplines++; logf_("skip: [%u ms] unit %p carries a SkipTags tag: left alone", now_ms(), (const void *)ent); }
         return 1;
@@ -630,6 +644,21 @@ static int veh_ordered(const uint8_t *u, const uint8_t *tgt)
  * his switch is the melee toggle) that HOLDS its melee weapon, not one the dll's fight-range draw put in its hand, counts as in
  * melee stance against an enemy human within [Zerg] Distance: guns refused, run, then the fight order (the stance charge), and
  * the charge order is given again whenever something else (the bot's Lua squad orders) replaced it. */
+/* gem_melee 0.1.30 (players, 1.0.6 / Melee 0.1.29: "friendly AI gets stuck trying to engage friendly units or player units
+ * in melee"): every target pick and every order below asks the engine's live relation (core_not_ally, pen's finder) as well as
+ * the owner byte. Until then a different owner, or an owner pair once marked in g_hostile (kept for the whole battle), was
+ * enough. `where` names the path in the log, so a refusal shows which rule had picked an ally. */
+static volatile LONG st_friend;
+static int g_frlines;
+static int is_friend(const uint8_t *a, const uint8_t *b, const char *where)
+{
+    if (!a || !b) return 0;
+    if (a[0xDA8] == b[0xDA8]) return 1;
+    if (!core_not_ally || core_not_ally((void *)a, (void *)b)) return 0;
+    st_friend++;
+    if (cfg_log && where && g_frlines < 60) { g_frlines++; logf_("friend: [%u ms] unit %p (player %u) -> %p (player %u): ally or untargetable by the engine, no melee (%s; refusals %ld)", now_ms(), (const void *)a, a[0xDA8], (const void *)b, b[0xDA8], where, (long)st_friend); }
+    return 1;
+}
 static int cfg_zerg_on = 1;                /* [Zerg] Enabled */
 static float cfg_zerg_dist = 1600.0f;      /* [Zerg] Distance (20 units = 1 m) */
 static uint32_t cfg_zerg_reorder = 700;    /* [Zerg] ReorderMs: how soon a replaced charge order is given again */
@@ -642,6 +671,7 @@ static int zerg_unit(const uint8_t *ent, const uint8_t *ti)
     const uint8_t *tg = *(const uint8_t *const *)(ti + 0x18);
     if (!tg || tg == ent || !(tg[0x30] & 0x04) || tg[0xDA8] == ent[0xDA8] || linked_raw(tg)) return 0;
     if (vec_has(ent + cfg_enttags, g_ctagl, 1) != 1) return 0;                   /* melee weapon in hand */
+    if (is_friend(ent, tg, "zerg")) return 0;                                   /* gem_melee 0.1.30 */
     /* 0.7.30 (Alex: "this will take over the units that pull swords out in combat"): only units carrying the breed tag
      * (melee-only breeds: `melee_infantry`, copied onto the entity by BreedTags) */
     if (cfg_zerg_tag[0][0] && vec_has(ent + cfg_enttags, cfg_zerg_tag, 1) != 1) return 0;
@@ -1369,7 +1399,7 @@ static void charge_flush(const uint8_t *scanning)
             continue;
         }
         void *u = ref_ent(p->uref), *t = ref_ent(p->tref);
-        if (u == p->unit && t == p->tgt && !is_linked(p->unit) && !in_manual(p->unit) && may_melee(p->unit)
+        if (u == p->unit && t == p->tgt && !is_linked(p->unit) && !in_manual(p->unit) && may_melee(p->unit) && !is_friend(p->unit, p->tgt, "order flush")
             && !(cfg_down_on && vec_has(p->unit + cfg_enttags, cfg_downtag, 1) == 1)) {   /* 0.7.11: taken over since it was queued -> dropped (0.7.42: or may not melee any more; gem_melee 0.1.21: or is down, AddOrder refuses a downed unit) */
             /* a direct attack order fires whatever the unit HOLDS (it bypasses the ammo.set choice the stance filters),
              * so a unit whose melee weapon is not in hand yet (no charge tag, set by skin_weapon.inc for the held
@@ -1483,6 +1513,7 @@ static int g_pend_pl;                       /* 0.7.39: the next pend_push is for
 static void pend_push(uint8_t *ent, uint8_t *tgt, float d, int veh, int stalled, uint32_t now)
 {
     pend_t *free_ = NULL;
+    if (is_friend(ent, tgt, "order queue")) return;         /* gem_melee 0.1.30: no order of the dll against an ally */
     for (int i = 0; i < NPEND; i++) {
         pend_t *p = &g_pend[i];
         if (p->used && p->unit == ent) {
@@ -1511,7 +1542,7 @@ static void charge_note(const uint8_t *ctx, int inhand, int stance)
     if (cfg_down_on && vec_has(ent + cfg_enttags, cfg_downtag, 1) == 1) return;   /* gem_melee 0.1.21: the unit itself is down */
     uint8_t *tgt = *(uint8_t *const *)(ti + 0x18);
     if (!tgt || tgt == ent || !(tgt[0x30] & 0x02)) return;
-    if (tgt[0xDA8] == ent[0xDA8]) return;                    /* same owner player: never charge a friend */
+    if (is_friend(ent, tgt, "charge")) return;               /* same owner player or (0.1.30) an ally: never charge a friend */
     if ((tgt[0x30] & 0x04) && linked_raw(tgt)) return;        /* 0.7.3: crew / passengers can't be fought, don't charge them */
     int veh = is_vehicle(tgt), ts = tag_stance(ent), stalled = 0;
     if (veh && !(cfg_veh_on && ts)) return;                  /* vehicles: stance units only (ms_decide already applied infantry-first) */
@@ -2090,6 +2121,7 @@ static int enemy_within(uint8_t *u, int self, uint8_t *const *live, float rng)
         uint8_t *v = live[j];
         if (!v || j == self || !hostile_is(u[0xDA8], v[0xDA8]) || !(v[0x30] & 0x04) || linked_raw(v)) continue;
         if (dist3(u, v) > rng) continue;
+        if (is_friend(u, v, "blade kept")) continue;              /* gem_melee 0.1.30 */
         if (cfg_down_on && vec_has(v + cfg_enttags, cfg_downtag, 1) == 1) continue;
         if (ignored_target(v)) continue;
         return 1;
@@ -2116,6 +2148,7 @@ static void want_poll(const uint8_t *scanning, uint32_t now)
             ref_free(w->uref); ref_free(w->tref); w->used = 0; continue;
         }
         if (!may_melee(u)) { ref_free(w->uref); ref_free(w->tref); w->used = 0; continue; }   /* 0.7.42: no hold, no fight order */
+        if (is_friend(u, t, "draw then fight")) { ref_free(w->uref); ref_free(w->tref); w->used = 0; continue; }   /* gem_melee 0.1.30 */
         unit_t *s = unit_of(u, 1);
         s->ad_until = now + cfg_ad_hold; if (!s->ad_until) s->ad_until = 1;     /* guns stay refused while the draw runs */
         if (vec_has(u + cfg_enttags, g_ctagl, 1) != 1) {                        /* not in hand yet */
@@ -2213,7 +2246,7 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
             if (enemy_within(u, i, live, krng)) { unit_t *kf = unit_of(u, 1); if (kf) kf->fr_ms = now; st_gun_kept++; continue; }
             ranged_back(u, now, NULL); continue;
         }
-        uint8_t *otgt = (o && attackish && !mine && tgt && tgt != u && (tgt[0x30] & 0x04) && tgt[0xDA8] != u[0xDA8] && !linked_raw(tgt)
+        uint8_t *otgt = (o && attackish && !mine && tgt && tgt != u && (tgt[0x30] & 0x04) && !is_friend(u, tgt, "attack order target") && !linked_raw(tgt)
                          && !(cfg_down_on && vec_has(tgt + cfg_enttags, cfg_downtag, 1) == 1) && !ignored_target(tgt)) ? tgt : NULL;
         if (otgt) { hostile_set(u[0xDA8], otgt[0xDA8]); known_note(otgt, now); }
         float d = 1e9f; tgt = NULL;
@@ -2227,6 +2260,7 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
                 if (!v || j == i || !hostile_is(u[0xDA8], v[0xDA8]) || !(v[0x30] & 0x04) || linked_raw(v)) continue;
                 float dd = dist3(u, v);
                 if (dd > rng || dd >= d) continue;
+                if (is_friend(u, v, "nearest hostile")) continue;      /* gem_melee 0.1.30 */
                 if (cfg_down_on && vec_has(v + cfg_enttags, cfg_downtag, 1) == 1) continue;
                 if (ignored_target(v)) continue;                                /* 0.7.28 */
                 tgt = v; d = dd;
@@ -2279,6 +2313,358 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
             logf_("poll: [%u ms] unit %p enemy %p in fight range at %.0f (%s): %s (fights %u, draws %u, unknown %u)",
                   now, (void *)u, (void *)tgt, d, otgt == tgt ? "his attack order's target" : "nearest hostile", what, st_poll_fight, st_poll_draw, st_poll_unknown);
         }
+    }
+}
+
+/* ---------------------------------------------------------------- gem_melee 0.1.31: [Jump] AI jump pack jumps */
+/* (Alex, Dec 4 2026: bots only, at enemy infantry and vehicles, inside the two existing dlls.) GEM Teleport 0.2.15 exports
+ * gem_teleport_can_jump / gem_teleport_jump (entity, landing point): the second gives the unit the engine's own custom-action order
+ * of the jetpack action, so its effect, the {teleport} instruction, the cooldown tag and the net events run as for a player's click.
+ * This part decides who jumps where. jump_note() sees every (unit, enemy) pair of the enemy scan (weapon-pick hook, before the fast
+ * pass): a human carrying UnitTag that is not a human player's unit (PlayerUnits=0), not seated, not under direct control or a
+ * SkipTags tag, not downed and without CooldownTag, against an enemy (owner byte + the engine's live relation, 0.1.30) infantryman
+ * or vehicle that is not downed, on no ignore list, and where the sensor record says it is (the 0.7.41 ghost test). Landing point =
+ * the enemy's position, led LeadSeconds along its measured course (at most half the distance), pulled back StandOff toward the
+ * jumper. The jump length must lie in MinDistance..MaxDistance, at most MaxPerTarget jumps go at one enemy per TargetWindowMs, and
+ * GEM Teleport is asked first (can_jump is silent: no cooldown popup for an AI unit). The jump is queued with weak refs and given by
+ * jump_flush() from a LATER weapon pick of another unit: inside the quant, never from the quant-start tick, never during the
+ * jumper's own scan. After the landing (Follow), once Teleport's order lock is off and the enemy it jumped at is within
+ * FollowDistance, the jumper gets what the fight-range poll gives a unit with an enemy beside it: melee weapon in hand = the
+ * charge / fight order, on the belt = the draw and then the fight order. Vehicle targets get no order (the engine's weapon choice). */
+typedef int (*tpjump_t)(void *entity, const float *xyz);
+static tpjump_t g_tp_can, g_tp_jump;        /* gem_teleport.dll exports, set by jump_bg_step (the self-test sets fakes) */
+static volatile LONG g_jump_link;           /* 0 = still looking for them, 1 = both found, -1 = given up (feature off) */
+static int   cfg_jump_on = 1, cfg_jump_player = 0, cfg_jump_inf = 1, cfg_jump_veh = 1, cfg_jump_follow = 1, cfg_jump_log = 1;
+static char  cfg_jump_utag[1][TLEN] = { "jetpack_unit" }, cfg_jump_cdtag[1][TLEN] = { "tp_cooldown" };
+static char  cfg_jump_vskip[8][TLEN] = { "air_vehicle", "chassis_halt" }, cfg_jump_vprop[4][TLEN] = { "superheavy" };
+static char  cfg_jump_ign[8][TLEN] = { "no_target", "forcefield" };
+static int   n_jump_cdtag = 1, n_jump_vskip = 2, n_jump_vprop = 1, n_jump_ign = 2;
+static float cfg_jump_min = 440.0f, cfg_jump_max = 900.0f;         /* jump length, world units (20 = 1 m); the action allows 400..1000 */
+static float cfg_jump_so_inf = 50.0f, cfg_jump_so_veh = 140.0f;    /* landing point this far short of the enemy */
+static float cfg_jump_lead = 2.9f;                                 /* s: jetpack.set pre_use_delay 0.5 + flight_time 2.4 */
+static float cfg_jump_fdist = 300.0f;
+static uint32_t cfg_jump_per = 5, cfg_jump_win = 6000, cfg_jump_retry = 1000;
+#define JUMP_BUSY_MS    5000u               /* after an accepted jump: no new decision for the unit (order lock 3.7 s; the cooldown tag appears at teleport_begin) */
+#define JUMP_STALE_MS   1500u               /* a queued jump no later pick has given in this time is dropped (its landing point is old) */
+#define JUMP_FOLLOW_MIN 2000u               /* the follow-up is not looked at sooner after the jump order ... */
+#define JUMP_FOLLOW_MAX 12000u              /* ... and given up this long after it */
+#define NJREC  256
+#define NJPEND 32
+#define NJLOG  64
+typedef struct {
+    const void *unit; uint32_t id, touch;
+    uint32_t retry_ms;                      /* no new decision before this clock value (0 = none) */
+    uint32_t jumped_ms;                     /* the last jump the engine accepted */
+    const void *seen; uint32_t seen_clk;    /* this (unit, enemy) pair was judged at clock value seen_clk - 1 */
+    uint32_t f_clk; int follow;             /* follow: fref names the enemy it jumped at */
+    int why;                                /* last refusal reason logged (Log=2) */
+    __attribute__((aligned(16))) uint8_t fref[REFSZ];
+} jrec_t;
+typedef struct {
+    uint8_t *unit, *tgt; uint32_t clock; int used, veh;
+    float xyz[3], dist, len, lead;
+    __attribute__((aligned(16))) uint8_t uref[REFSZ];
+    __attribute__((aligned(16))) uint8_t tref[REFSZ];
+} jpend_t;
+typedef struct { const void *tgt; uint32_t id, ms; } jlog_t;
+static jrec_t  g_jrec[NJREC];
+static jpend_t g_jpend[NJPEND];
+static jlog_t  g_jlog[NJLOG];
+static int g_jpend_n, g_jlog_i, g_jlines, g_jvlines;
+static uint32_t st_jump_q, st_jump_go, st_jump_ref, st_jump_drop, st_jump_follow;
+
+static int split_list(const char *src, char out[][TLEN], int max);     /* below, with load_ini */
+static void jump_load_ini(const char *ini)
+{
+    char b[256];
+    cfg_jump_on     = GetPrivateProfileIntA("Jump", "Enabled", 1, ini);
+    cfg_jump_player = GetPrivateProfileIntA("Jump", "PlayerUnits", 0, ini);
+    cfg_jump_inf    = GetPrivateProfileIntA("Jump", "Infantry", 1, ini);
+    cfg_jump_veh    = GetPrivateProfileIntA("Jump", "Vehicles", 1, ini);
+    cfg_jump_follow = GetPrivateProfileIntA("Jump", "Follow", 1, ini);
+    cfg_jump_log    = GetPrivateProfileIntA("Jump", "Log", 1, ini);
+    cfg_jump_per    = (uint32_t)GetPrivateProfileIntA("Jump", "MaxPerTarget", 5, ini);
+    cfg_jump_win    = (uint32_t)GetPrivateProfileIntA("Jump", "TargetWindowMs", 6000, ini);
+    cfg_jump_retry  = (uint32_t)GetPrivateProfileIntA("Jump", "UnitRetryMs", 1000, ini);
+    GetPrivateProfileStringA("Jump", "UnitTag", "jetpack_unit", b, sizeof b, ini);
+    if (!split_list(b, cfg_jump_utag, 1)) cfg_jump_on = 0;                       /* no tag = nobody jumps */
+    GetPrivateProfileStringA("Jump", "CooldownTag", "tp_cooldown", b, sizeof b, ini);
+    n_jump_cdtag = split_list(b, cfg_jump_cdtag, 1);
+    GetPrivateProfileStringA("Jump", "VehicleSkipTags", "air_vehicle,chassis_halt", b, sizeof b, ini);
+    n_jump_vskip = split_list(b, cfg_jump_vskip, 8);
+    GetPrivateProfileStringA("Jump", "VehicleSkipProps", "superheavy", b, sizeof b, ini);
+    n_jump_vprop = split_list(b, cfg_jump_vprop, 4);
+    GetPrivateProfileStringA("Jump", "IgnoreTargetTags", "no_target,forcefield", b, sizeof b, ini);
+    n_jump_ign = split_list(b, cfg_jump_ign, 8);
+    GetPrivateProfileStringA("Jump", "MinDistance", "440", b, sizeof b, ini);       cfg_jump_min = (float)atof(b);
+    GetPrivateProfileStringA("Jump", "MaxDistance", "900", b, sizeof b, ini);       cfg_jump_max = (float)atof(b);
+    GetPrivateProfileStringA("Jump", "StandOffInfantry", "50", b, sizeof b, ini);   cfg_jump_so_inf = (float)atof(b);
+    GetPrivateProfileStringA("Jump", "StandOffVehicle", "140", b, sizeof b, ini);   cfg_jump_so_veh = (float)atof(b);
+    GetPrivateProfileStringA("Jump", "LeadSeconds", "2.9", b, sizeof b, ini);       cfg_jump_lead = (float)atof(b);
+    GetPrivateProfileStringA("Jump", "FollowDistance", "300", b, sizeof b, ini);    cfg_jump_fdist = (float)atof(b);
+    if (!(cfg_jump_min >= 0.0f)) cfg_jump_min = 0.0f;
+    if (!(cfg_jump_max >= cfg_jump_min)) cfg_jump_max = cfg_jump_min;
+    if (!(cfg_jump_so_inf >= 0.0f)) cfg_jump_so_inf = 0.0f;
+    if (!(cfg_jump_so_veh >= 0.0f)) cfg_jump_so_veh = 0.0f;
+    if (!(cfg_jump_lead >= 0.0f)) cfg_jump_lead = 0.0f;
+    if (cfg_jump_lead > 10.0f) cfg_jump_lead = 10.0f;
+    if (!(cfg_jump_fdist >= 0.0f)) cfg_jump_fdist = 0.0f;
+    if (cfg_jump_win > 600000) cfg_jump_win = 600000;
+}
+
+static void jrec_unfollow(jrec_t *r) { if (r->follow) { ref_free(r->fref); r->follow = 0; } }
+static jrec_t *jrec_of(const uint8_t *u, int make)
+{
+    uint32_t id = *(const uint32_t *)(u + 0xC0), h = ptr_hash(u, id) % NJREC, now = now_ms();
+    jrec_t *old = NULL;
+    for (int i = 0; i < 16; i++) {
+        jrec_t *r = &g_jrec[(h + i) % NJREC];
+        if (r->unit == u && r->id == id) { r->touch = now ? now : 1; return r; }
+        if (!old && (!r->unit || (uint32_t)(now - r->touch) > 60000)) old = r;
+    }
+    if (!make) return NULL;
+    if (!old) old = &g_jrec[h];
+    jrec_unfollow(old);
+    memset(old, 0, sizeof *old);
+    old->unit = u; old->id = id; old->touch = now ? now : 1;
+    return old;
+}
+/* a new mission (mission_flush): the refs are let go by the same rule as the other tables', then everything is wiped */
+static void jump_reset(void)
+{
+    if (g_reflist_off && g_refdtor && g_tagdtor) {
+        for (int i = 0; i < NJPEND; i++) if (g_jpend[i].used) { ref_free(g_jpend[i].uref); ref_free(g_jpend[i].tref); }
+        for (int i = 0; i < NJREC; i++) if (g_jrec[i].follow) ref_free(g_jrec[i].fref);
+    }
+    memset(g_jpend, 0, sizeof g_jpend); memset(g_jrec, 0, sizeof g_jrec); memset(g_jlog, 0, sizeof g_jlog);
+    memset(g_jump_hold, 0, sizeof g_jump_hold);
+    g_jpend_n = g_jlog_i = g_jlines = g_jvlines = g_jump_hold_i = 0; g_jump_hold_last = 0;
+}
+/* the helper thread's step (no engine calls): GEM Teleport loads after this dll, so its two exports are looked for for a minute */
+static void jump_bg_step(void)
+{
+    static int tries, said;
+    if (!cfg_jump_on) { if (!said) { said = 1; logf_("jump: AI jump pack jumps off (ini [Jump] Enabled=0, or UnitTag empty)"); } return; }
+    if (g_jump_link || tries >= 600 || (++tries % 10)) return;
+    HMODULE m = GetModuleHandleA("gem_teleport.dll");
+    tpjump_t can = m ? (tpjump_t)(void *)GetProcAddress(m, "gem_teleport_can_jump") : NULL;
+    tpjump_t go  = m ? (tpjump_t)(void *)GetProcAddress(m, "gem_teleport_jump") : NULL;
+    if (can && go) {
+        g_tp_can = can; g_tp_jump = go; InterlockedExchange(&g_jump_link, 1);
+        logf_("jump: AI jump pack jumps ON (GEM Teleport's gem_teleport_can_jump / gem_teleport_jump found) | UnitTag=%s CooldownTag=%s PlayerUnits=%d "
+              "Infantry=%d Vehicles=%d | jump length %.0f..%.0f, stand-off %.0f / %.0f, lead %.1f s | MaxPerTarget=%u per %u ms, UnitRetryMs=%u, "
+              "Follow=%d within %.0f | vehicle def props %s | Log=%d",
+              cfg_jump_utag[0], n_jump_cdtag ? cfg_jump_cdtag[0] : "-", cfg_jump_player, cfg_jump_inf, cfg_jump_veh, cfg_jump_min, cfg_jump_max,
+              cfg_jump_so_inf, cfg_jump_so_veh, cfg_jump_lead, cfg_jump_per, cfg_jump_win, cfg_jump_retry, cfg_jump_follow, cfg_jump_fdist,
+              !n_jump_vprop ? "not asked (VehicleSkipProps empty)" : core_def_has_prop ? "read (VehicleSkipProps)" : "NOT readable (chase's def finder is off): VehicleSkipProps ignored",
+              cfg_jump_log);
+    } else if (tries == 600) {
+        InterlockedExchange(&g_jump_link, -1);
+        logf_("jump: AI jump pack jumps OFF: gem_teleport.dll %s (GEM Teleport 0.2.15 or newer is needed)",
+              m ? "has no gem_teleport_can_jump / gem_teleport_jump export" : "is not loaded");
+    }
+}
+static const char *jump_code_txt(int c)
+{
+    switch (c) {
+    case 1:  return "yes";
+    case 0:  return "GEM Teleport: AI jump off, or no jetpack action known yet";
+    case -1: return "GEM Teleport: not a living human";
+    case -2: return "GEM Teleport: already jumping";
+    case -3: return "GEM Teleport: cooldown tag";
+    case -4: return "GEM Teleport: nearer than the action's min_radius";
+    case -5: return "GEM Teleport: beyond the action's max_radius";
+    case -6: return "GEM Teleport: the engine says the action does not apply to this unit";
+    case -7: return "GEM Teleport: the engine refused the order";
+    case -8: return "GEM Teleport: wrong thread";
+    default: return "GEM Teleport: unknown answer";
+    }
+}
+/* Log=2: why a jump unit does not jump at the enemy it looks at, once per change of reason per unit */
+static void jump_why(jrec_t *r, const uint8_t *ent, const uint8_t *tgt, float d, int why, const char *txt)
+{
+    if (cfg_jump_log < 2 || r->why == why || g_jvlines >= 400) return;
+    r->why = why; g_jvlines++;
+    logf_("jump: [%u ms] unit %u (%p) -> enemy %u (%p) at %.0f: no jump - %s", now_ms(), *(const uint32_t *)(ent + 0xC0), (const void *)ent,
+          *(const uint32_t *)(tgt + 0xC0), (const void *)tgt, d, txt);
+}
+/* jumps given at this enemy within TargetWindowMs, and the ones still queued */
+static uint32_t jump_at_target(const uint8_t *tgt, uint32_t now)
+{
+    uint32_t n = 0, id = *(const uint32_t *)(tgt + 0xC0);
+    for (int i = 0; i < NJLOG; i++) if (g_jlog[i].tgt == tgt && g_jlog[i].id == id && g_jlog[i].ms && (uint32_t)(now - g_jlog[i].ms) < cfg_jump_win) n++;
+    for (int i = 0; i < NJPEND; i++) if (g_jpend[i].used && g_jpend[i].tgt == tgt) n++;
+    return n;
+}
+/* the landing: what the fight-range poll would do for a unit with this enemy beside it (see the block comment) */
+static void jump_follow(uint8_t *ent, jrec_t *r, uint32_t now)
+{
+    uint32_t age = now - r->jumped_ms;
+    if (age < JUMP_FOLLOW_MIN) return;
+    uint8_t *tgt = (uint8_t *)ref_ent(r->fref);
+    const char *what; float d = tgt ? dist3(ent, tgt) : 0.0f;
+    if (age > JUMP_FOLLOW_MAX) what = "given up: the unit was not free in time";
+    else if (!tgt || !(tgt[0x30] & 0x04) || linked_raw(tgt) || (cfg_down_on && vec_has(tgt + cfg_enttags, cfg_downtag, 1) == 1) || ignored_target(tgt)
+             || tgt[0xDA8] == ent[0xDA8] || (core_not_ally && !core_not_ally((void *)ent, (void *)tgt))) what = "the enemy it jumped at is gone, down or no enemy any more";
+    else {
+        if (linked_raw(ent) || in_manual(ent)) return;                          /* still in the jump (tp_jetpack) */
+        float pos[3] = { *(const float *)(ent + 0x74), *(const float *)(ent + 0x78), *(const float *)(ent + 0x7C) };
+        if (g_tp_can && g_tp_can(ent, pos) == -2) return;                       /* GEM Teleport's order lock is still on */
+        int inhand = vec_has(ent + cfg_enttags, g_ctagl, 1) == 1;
+        if (cfg_down_on && vec_has(ent + cfg_enttags, cfg_downtag, 1) == 1) what = "the jumper is down";
+        else if (d > cfg_jump_fdist) what = "the enemy is beyond FollowDistance: left to the engine";
+        else if (!cfg_charge || !may_melee(ent)) what = "no melee for this unit ([Charge] off or the AutoMeleeTag rule): left to the engine";
+        else if (inhand) {
+            unit_t *s = unit_of(ent, 1); s->ad_until = now + cfg_ad_hold; if (!s->ad_until) s->ad_until = 1;
+            pend_push(ent, tgt, d, 0, 0, now); st_jump_follow++;
+            what = "melee weapon in hand: charge / fight order queued";
+        } else if (cfg_ad_on && has_melee(ent)) {
+            unit_t *s = unit_of(ent, 1); s->ad_until = now + cfg_ad_hold; if (!s->ad_until) s->ad_until = 1;
+            want_add(ent, tgt, now); dpend_push(ent, s, now); st_jump_follow++;
+            what = "melee weapon on the belt: draw queued, then the fight order";
+        } else what = "no melee weapon known: the engine's own weapon choice";
+    }
+    if (cfg_jump_log && g_jlines < 300) {
+        g_jlines++;
+        logf_("jump: [%u ms] unit %u (%p) landed %u ms after the order, enemy %u (%p) at %.0f: %s (follow-ups %u)", now, *(const uint32_t *)(ent + 0xC0),
+              (void *)ent, age, tgt ? *(const uint32_t *)(tgt + 0xC0) : 0, (void *)tgt, d, what, st_jump_follow);
+    }
+    jrec_unfollow(r);
+}
+static void jump_push(jrec_t *r, uint8_t *ent, uint8_t *tgt, int veh, const float *xyz, float d, float len, float lead, uint32_t now)
+{
+    jpend_t *free_ = NULL;
+    for (int i = 0; i < NJPEND; i++) {
+        jpend_t *p = &g_jpend[i];
+        if (p->used && p->unit == ent) {
+            if (p->tgt == tgt || len >= p->len) return;                         /* already queued, at this enemy or a nearer landing */
+            ref_free(p->tref); ref_make(p->tref, tgt);
+            p->tgt = tgt; p->veh = veh; p->clock = now; p->dist = d; p->len = len; p->lead = lead; memcpy(p->xyz, xyz, sizeof p->xyz);
+            return;
+        }
+        if (!p->used && !free_) free_ = p;
+    }
+    if (!free_) { jump_why(r, ent, tgt, d, 20, "the jump queue is full"); return; }
+    ref_make(free_->uref, ent); ref_make(free_->tref, tgt);
+    free_->unit = ent; free_->tgt = tgt; free_->veh = veh; free_->clock = now; free_->used = 1; free_->dist = d; free_->len = len; free_->lead = lead;
+    memcpy(free_->xyz, xyz, sizeof free_->xyz);
+    g_jpend_n++; st_jump_q++;
+}
+/* one (unit, enemy) pair of the enemy scan: queue a jump when every rule of the block comment holds */
+static void jump_note(const uint8_t *ctx)
+{
+    uint8_t *ent = *(uint8_t *const *)(ctx + 8);
+    const uint8_t *ti = *(const uint8_t *const *)(ctx + 0x10);
+    if (g_jump_link != 1 || !g_tp_can || !g_tp_jump || !g_clock || !ent || !ti || !(ent[0x30] & 0x04)) return;
+    if (!cfg_jump_player && player_owned(ent)) return;                          /* PlayerUnits=0: bots only */
+    if (vec_has(ent + cfg_enttags, cfg_jump_utag, 1) != 1) return;
+    if (!g_refvt || !g_tagctor || !g_refinit || !g_setent || !g_refdtor || !g_tagdtor) return;   /* no weak refs (the charge finders) */
+    uint8_t *tgt = *(uint8_t *const *)(ti + 0x18);
+    if (!tgt || tgt == ent || !(tgt[0x30] & 0x02)) return;
+    uint32_t now = *g_clock;
+    jrec_t *r = jrec_of(ent, 1);
+    if (r->follow && r->f_clk != now + 1) { r->f_clk = now + 1; jump_follow(ent, r, now); }
+    if (r->seen == tgt && r->seen_clk == now + 1) return;                       /* this pair was judged at this clock value */
+    r->seen = tgt; r->seen_clk = now + 1;
+    if (r->retry_ms) { if ((int32_t)(r->retry_ms - now) > 0) return; r->retry_ms = 0; }
+    if (linked_raw(ent)) return;                                                /* seated in a vehicle / on a gun */
+    int veh = is_vehicle(tgt);
+    if (veh ? !cfg_jump_veh : !cfg_jump_inf) return;
+    if (!veh && linked_raw(tgt)) return;                                        /* crew and passengers are no landing spot */
+    if (tgt[0xDA8] == ent[0xDA8]) return;
+    if (cfg_down_on && vec_has(tgt + cfg_enttags, cfg_downtag, 1) == 1) return;
+    if (ignored_target(tgt) || (n_jump_ign && vec_has(tgt + cfg_enttags, cfg_jump_ign, n_jump_ign) == 1)) return;
+    float ex = *(const float *)(ent + 0x74), ey = *(const float *)(ent + 0x78);
+    float tx = *(const float *)(tgt + 0x74), ty = *(const float *)(tgt + 0x78), tz = *(const float *)(tgt + 0x7C);
+    float de = dist3(ent, tgt);
+    {   /* the 0.7.41 ghost test: the sensor record and the entity must be in the same place */
+        float dx = ex - *(const float *)(ti + 0x28), dy = ey - *(const float *)(ti + 0x2C), dz = *(const float *)(ent + 0x7C) - *(const float *)(ti + 0x30);
+        float d = sqrtf(dx * dx + dy * dy + dz * dz), gap = de > d ? de - d : d - de;
+        if (cfg_ghost && gap > 300.0f && gap > 0.5f * d) { jump_why(r, ent, tgt, d, 5, "the entity is not where the sensor record has it"); return; }
+    }
+    float lx = 0.0f, ly = 0.0f, lead = 0.0f;
+    if (cfg_jump_lead > 0.0f) {                                                 /* vehicles are only sampled here; humans by the hook as well */
+        vel_note(tgt, now);
+        const vel_t *v = vel_known(tgt, now);
+        if (v) {
+            float cap = 0.5f * sqrtf((tx - ex) * (tx - ex) + (ty - ey) * (ty - ey));
+            lx = v->vx * cfg_jump_lead; ly = v->vy * cfg_jump_lead; lead = sqrtf(lx * lx + ly * ly);
+            if (lead > cap && lead > 0.0f) { lx *= cap / lead; ly *= cap / lead; lead = cap; }
+        }
+    }
+    float px = tx + lx, py = ty + ly, ux = ex - px, uy = ey - py, ul = sqrtf(ux * ux + uy * uy);
+    float so = veh ? cfg_jump_so_veh : cfg_jump_so_inf, len = ul - so;
+    if (ul < 1.0f || len < cfg_jump_min) { jump_why(r, ent, tgt, de, 6, "nearer than MinDistance"); return; }
+    if (len > cfg_jump_max) { jump_why(r, ent, tgt, de, 7, "beyond MaxDistance"); return; }
+    float xyz[3] = { px + ux / ul * so, py + uy / ul * so, tz };
+    if (xyz[0] * xyz[0] + xyz[1] * xyz[1] < 1.0f) return;                       /* the world origin is no goal (engine assert on a move there) */
+    if (in_manual(ent)) return;                                                 /* direct control, SkipTags (tp_jetpack: in a jump), a jump just ordered */
+    if (cfg_down_on && vec_has(ent + cfg_enttags, cfg_downtag, 1) == 1) return;
+    if (n_jump_cdtag && vec_has(ent + cfg_enttags, cfg_jump_cdtag, 1) == 1) {
+        r->retry_ms = now + cfg_jump_retry; if (!r->retry_ms) r->retry_ms = 1;
+        jump_why(r, ent, tgt, de, 1, "the unit carries CooldownTag"); return;
+    }
+    if (veh) {
+        if (n_jump_vskip && vec_has(tgt + cfg_enttags, cfg_jump_vskip, n_jump_vskip) == 1) { jump_why(r, ent, tgt, de, 2, "the vehicle carries a VehicleSkipTags tag"); return; }
+        if (core_def_has_prop) for (int i = 0; i < n_jump_vprop; i++)
+            if (core_def_has_prop(tgt, cfg_jump_vprop[i])) { jump_why(r, ent, tgt, de, 3, "the vehicle's def has a VehicleSkipProps prop"); return; }
+    }
+    if (core_not_ally && !core_not_ally((void *)ent, (void *)tgt)) return;      /* own, ally or untargetable by the engine's live relation */
+    if (cfg_jump_per && jump_at_target(tgt, now) >= cfg_jump_per) { jump_why(r, ent, tgt, de, 8, "MaxPerTarget jumps already went at this enemy"); return; }
+    int c = g_tp_can(ent, xyz);
+    if (c != 1) {
+        r->retry_ms = now + cfg_jump_retry; if (!r->retry_ms) r->retry_ms = 1;
+        jump_why(r, ent, tgt, de, 40 - c, jump_code_txt(c)); return;
+    }
+    jump_push(r, ent, tgt, veh, xyz, de, len, lead, now);
+}
+/* give the queued jumps: only called from a weapon pick of the enemy scan (inside the quant); `scanning` is the unit whose scan it is */
+static void jump_flush(const uint8_t *scanning)
+{
+    uint32_t now = *g_clock;
+    for (int i = 0; i < NJPEND && g_jpend_n > 0; i++) {
+        jpend_t *p = &g_jpend[i];
+        if (!p->used || p->clock == now) continue;
+        int stale = (uint32_t)(now - p->clock) > JUMP_STALE_MS;
+        if (p->unit == scanning && !stale) continue;                            /* never during its own scan: a later pick of another unit gives it */
+        uint8_t *u = (uint8_t *)ref_ent(p->uref), *t = (uint8_t *)ref_ent(p->tref);
+        const char *drop = NULL; int c = 0;
+        if (u != p->unit || t != p->tgt) drop = "the unit or the enemy is gone";
+        else if (stale) drop = "no weapon pick of another unit came by in time";
+        else if (linked_raw(u) || in_manual(u)) drop = "the unit was seated or taken over since";
+        else if (cfg_down_on && (vec_has(u + cfg_enttags, cfg_downtag, 1) == 1 || vec_has(t + cfg_enttags, cfg_downtag, 1) == 1)) drop = "the unit or the enemy went down since";
+        else if (n_jump_cdtag && vec_has(u + cfg_enttags, cfg_jump_cdtag, 1) == 1) drop = "the unit carries CooldownTag now";
+        else if (u[0xDA8] == t[0xDA8] || (core_not_ally && !core_not_ally((void *)u, (void *)t))) drop = "no enemy any more";
+        if (drop) {
+            st_jump_drop++;
+            if (cfg_jump_log >= 2 && g_jvlines < 400) { g_jvlines++; logf_("jump: [%u ms] queued jump of unit %p at enemy %p dropped: %s (dropped %u)", now, (void *)p->unit, (void *)p->tgt, drop, st_jump_drop); }
+        } else {
+            jrec_t *r = jrec_of(u, 1);
+            c = g_tp_jump(u, p->xyz);
+            if (c == 1) {
+                st_jump_go++;
+                r->jumped_ms = now ? now : 1; r->retry_ms = now + JUMP_BUSY_MS; if (!r->retry_ms) r->retry_ms = 1;
+                jrec_unfollow(r);
+                if (cfg_jump_follow && !p->veh) { ref_make(r->fref, t); r->follow = 1; r->f_clk = 0; }
+                g_jlog[g_jlog_i].tgt = t; g_jlog[g_jlog_i].id = *(const uint32_t *)(t + 0xC0); g_jlog[g_jlog_i].ms = now ? now : 1; g_jlog_i = (g_jlog_i + 1) % NJLOG;
+                g_jump_hold[g_jump_hold_i].unit = u; g_jump_hold[g_jump_hold_i].ms = now; g_jump_hold_i = (g_jump_hold_i + 1) % NJHOLD; g_jump_hold_last = now ? now : 1;
+                for (int k = 0; k < NPEND; k++) if (g_pend[k].used && g_pend[k].unit == u) { ref_free(g_pend[k].uref); ref_free(g_pend[k].tref); g_pend[k].used = 0; }   /* its queued charge / draw would land behind the jump order */
+                for (int k = 0; k < NDPEND; k++) if (g_dpend[k].used && g_dpend[k].unit == u) { ref_free(g_dpend[k].uref); g_dpend[k].used = 0; }
+                want_drop(u);
+            } else {
+                st_jump_ref++;
+                r->retry_ms = now + cfg_jump_retry; if (!r->retry_ms) r->retry_ms = 1;
+            }
+            if (cfg_jump_log && g_jlines < 300) {
+                g_jlines++;
+                logf_("jump: [%u ms] unit %u (%p) -> enemy %u (%p, %s) at %.0f: landing (%.0f %.0f %.0f), jump length %.0f, lead %.0f: %s%s (jumps %u, refused %u, dropped %u)",
+                      now, *(const uint32_t *)(u + 0xC0), (void *)u, *(const uint32_t *)(t + 0xC0), (void *)t, p->veh ? "vehicle" : "infantry", p->dist,
+                      p->xyz[0], p->xyz[1], p->xyz[2], p->len, p->lead, c == 1 ? "ORDERED" : "REFUSED - ", c == 1 ? "" : jump_code_txt(c),
+                      st_jump_go, st_jump_ref, st_jump_drop);
+            }
+        }
+        ref_free(p->uref); ref_free(p->tref);
+        p->used = 0; g_jpend_n--;
     }
 }
 
@@ -2479,6 +2865,7 @@ static void stance_bg_step(void)
         if (reg) { reg(order_event); listen = 1; logf_("orders: listening to GEM Teleport's GiveOrder hook (gem_order_listen)"); }
         else if (tries == 600) logf_("orders: no gem_order_listen export in gem_teleport.dll (0.2.3+): order poll only");
     }
+    jump_bg_step();                                             /* gem_melee 0.1.31 */
     if (!cfg_log) return;
     if (GetTickCount() - hbwall < 5000) return;
     hbwall = GetTickCount();
@@ -2574,6 +2961,7 @@ static __attribute__((noinline)) void *ms_hook_body(uint8_t *ctx, uint8_t *ret)
     }
     if (from_scan && cfg_charge && (!ticking || g_sm_defer)) { g_sm_defer = 0; g_flush_inquant = 1; charge_flush(*(uint8_t **)(ctx + 8)); g_flush_inquant = 0; }   /* gem_melee S25: a scan is inside the quant */
     if (from_scan && (cfg_ad_on || cfg_veh_on)) { if (!ticking) autodraw_flush(*(uint8_t **)(ctx + 8)); if (!fast) scan_note(ctx); }
+    if (from_scan && cfg_jump_on && g_jump_link == 1) { if (g_jpend_n) jump_flush(*(uint8_t **)(ctx + 8)); jump_note(ctx); }   /* gem_melee 0.1.31: [Jump], also on the fast pass */
     st_hk_all++; if (from_scan) st_hk_scan++;                  /* 0.7.21 heartbeat counters */
     {
         const uint8_t *he = *(const uint8_t *const *)(ctx + 8), *hti = *(const uint8_t *const *)(ctx + 0x10);
@@ -2590,7 +2978,7 @@ static __attribute__((noinline)) void *ms_hook_body(uint8_t *ctx, uint8_t *ret)
         uint8_t *st = sti ? *(uint8_t *const *)(sti + 0x18) : NULL;              /* order never scans, but the enemy's scans see it */
         if (st && st != su && (st[0x30] & 0x04) && !linked_raw(st) && cfg_poll_on) known_note(st, *g_clock);
         if (st && st != su && (st[0x30] & 0x04)) vel_note(st, *g_clock);          /* gem_melee S24: position sample of every scanned human */
-        if (su && st && st != su && (su[0x30] & 0x04) && (st[0x30] & 0x04)) hostile_set(su[0xDA8], st[0xDA8]);   /* 0.7.24: an enemy scan's target is hostile */
+        if (su && st && st != su && (su[0x30] & 0x04) && (st[0x30] & 0x04) && !is_friend(su, st, "scan pair")) hostile_set(su[0xDA8], st[0xDA8]);   /* 0.7.24: an enemy scan's target is hostile (0.1.30: unless the engine says ally) */
         if (ticking) { }                                       /* 0.7.35: the tick polls */
         else if (cfg_hooktime) { LONGLONG pa = qpc_now(); order_poll(su, *g_clock); st_hpoll_qpc += qpc_now() - pa; }
         else order_poll(su, *g_clock);
@@ -2851,6 +3239,7 @@ static void mission_flush(void)
     memset(g_vel, 0, sizeof g_vel);                                                 /* gem_melee 0.1.21: the lead samples and the per-mission line budgets too */
     g_swlines = g_smlines = g_leadlines = g_reflines = 0;
     g_poll_last = 0;
+    jump_reset();                                                                   /* gem_melee 0.1.31 */
 }
 static uint32_t g_core_seen, st_epoch_flushes; static int g_core_init;   /* gem_melee: core new-battle counter last acted on */
 static void log_epoch(uint32_t now)
@@ -2863,6 +3252,7 @@ static void log_epoch(uint32_t now)
         mission_flush();
         g_pclines = g_xlines = g_vfreelines = g_ghostlines = 0;                    /* 0.7.39 */
         g_nmlines = 0;                                                             /* 0.7.42 */
+        g_frlines = 0;                                                             /* gem_melee 0.1.30 */
         g_lines = g_clines = g_hlines = g_vlines = g_vreflines = g_adjlines = g_adlines = g_rclines = g_dlines = g_mlines = g_mdiag = g_seenlines = g_addiag = g_plines = g_skiplines = g_olines = g_rawlines = g_polllines = g_ovtlines = g_rblines = g_reflines = 0;
         if (cfg_log) logf_("--- clock %u -> %u: new mission, log line caps reset, unit tables cleared (%u weak refs released, %u of them stale so far)", g_epoch_last, now, st_flush_refs, st_ref_stale);
         st_epoch_flushes++;                                     /* gem_melee: stance_epoch_probe */
@@ -3750,6 +4140,7 @@ static void load_ini(const char *ini)
         "mgun,hmg_shell,stubber,lascannon,plasmacannon,sm_weapon_plasmacannon,sm_weapon_heavybolter,rocketlauncher,heavy_flamethrower,grenadelauncher,at_rifle,ogryn_weapon",
         buf, sizeof buf, ini);
     n_keep = split_list(buf, cfg_keep, MAXT);
+    jump_load_ini(ini);                                                             /* gem_melee 0.1.31: [Jump] */
 }
 
 static void init_tag(void)
@@ -4023,7 +4414,16 @@ static uint8_t *t42_ctx(uint8_t *cx, fake_t *a, fake_t *u, uint8_t *ti)         
 }
 
 static float t_hull_d;                                             /* gem_melee 0.1.10: fake core_hull_point for the veh_shift test */
+static uint8_t t_rel_ally34(void *a, void *b) { uint8_t x = ((uint8_t *)a)[0xDA8], y = ((uint8_t *)b)[0xDA8]; return !((x == 3 && y == 4) || (x == 4 && y == 3)); }   /* gem_melee 0.1.30: owners 3 + 4 allied */
 static float t_hull(const uint8_t *f, const uint8_t *t, float *pt) { (void)f; (void)t; pt[0] = t_hull_d; pt[1] = 0.0f; pt[2] = 0.0f; return t_hull_d; }
+/* gem_melee 0.1.31: fake GEM Teleport exports, a fake def prop reader and the queue lookup for the [Jump] cases */
+static int t_can_ret = 1, t_jump_ret = 1, t_cans, t_jumps; static void *t_jump_ent; static float t_jump_xyz[3];
+static int t_tp_can(void *e, const float *xyz) { (void)e; (void)xyz; t_cans++; return t_can_ret; }
+static int t_tp_jump(void *e, const float *xyz) { t_jumps++; t_jump_ent = e; memcpy(t_jump_xyz, xyz, sizeof t_jump_xyz); return t_jump_ret; }
+static const uint8_t *t_prop_ent;
+static int t_def_prop(const uint8_t *e, const char *p) { return e == t_prop_ent && !strcmp(p, "superheavy"); }
+static jpend_t *t_jq(const void *u) { for (int i = 0; i < NJPEND; i++) if (g_jpend[i].used && g_jpend[i].unit == u) return &g_jpend[i]; return NULL; }
+static int t_pq(const void *u, const void *t) { for (int i = 0; i < NPEND; i++) if (g_pend[i].used && g_pend[i].unit == u && g_pend[i].tgt == t) return 1; return 0; }
 int main(int argc, char **argv)
 {
     int bad = 0;
@@ -4783,6 +5183,24 @@ int main(int argc, char **argv)
             for (int i = 0; i < NWANT; i++) if (g_want[i].used && g_want[i].unit == px.obj && g_want[i].esc) x3 = st_want_esc > e0;
             printf("fight-range stance: draw+want %d friend-ignored %d escalated %d\n", !w0 && w1, !wy, x3);
             if (w0 || !w1 || wy || !x3) q1 = 0;
+            {   /* gem_melee 0.1.30: owners 3 and 4 marked hostile (a poisoned pair), the engine says allies: no draw / want; without the
+                 * engine test the old rule picks the ally (the reported bug) */
+                static fake_t fa, fb; memset(&fa, 0, sizeof fa); memset(&fb, 0, sizeof fb);
+                fa.obj[0x30] = 6; fa.obj[0xDA8] = 3; fake_vec(fa.obj + cfg_enttags, fa.tags, "faction_sm", NULL, NULL);
+                fb.obj[0x30] = 6; fb.obj[0xDA8] = 4; fake_vec(fb.obj + cfg_enttags, fb.tags, "faction_sm", NULL, NULL);
+                *(float *)(fa.obj + 0x74) = 9000.0f; *(float *)(fa.obj + 0x78) = 9000.0f; *(float *)(fb.obj + 0x74) = 9030.0f; *(float *)(fb.obj + 0x78) = 9000.0f;
+                hostile_set(3, 4); f_clock += 20000; known_note(fa.obj, f_clock); known_note(fb.obj, f_clock); melee_known(fa.obj); melee_known(fb.obj);
+                uint8_t (*svr)(void *, void *) = core_not_ally; core_not_ally = t_rel_ally34; LONG fr0 = st_friend;
+                g_poll_last = 0; order_poll(NULL, f_clock);
+                int fw = 0, ow = 0;
+                for (int i = 0; i < NWANT; i++) if (g_want[i].used && (g_want[i].unit == fa.obj || g_want[i].unit == fb.obj)) fw = 1;
+                int frf = st_friend > fr0, pq = is_friend(fa.obj, fb.obj, NULL) && !is_friend(fa.obj, enemy.obj, NULL);
+                core_not_ally = NULL; g_poll_last = 0; order_poll(NULL, f_clock + 100);
+                for (int i = 0; i < NWANT; i++) if (g_want[i].used && g_want[i].unit == fa.obj && g_want[i].tgt == fb.obj) ow = 1;
+                core_not_ally = svr; want_drop(fa.obj); want_drop(fb.obj);
+                fprintf(stderr, "gem_melee 0.1.30 ally by engine relation: no draw / want %d, refusals counted %d, pair test %d, old rule picks the ally %d\n", !fw, frf, pq, ow);   /* 0.1.31: on stderr (parity P-2 compares stdout with the 0.7.42 reference) */
+                if (fw || !frf || !pq || !ow) q1 = 0;
+            }
             /* 0.7.26: knife in hand from the dll, nobody in fight range for HoldMs -> the gun is asked for; melee stance: never */
             static fake_t pg; memset(&pg, 0, sizeof pg); pg.obj[0x30] = 6; fake_vec(pg.obj + cfg_enttags, pg.tags, "faction_sm", "has_melee_weapon", NULL);
             *(float *)(pg.obj + 0x78) = -3000.0f;                                        /* far from everyone */
@@ -5068,6 +5486,142 @@ int main(int argc, char **argv)
         if (!(oka && okb && oke && okd)) fails++;
         g_melee_tc = NULL; g_takeitem = (takeitem_t)(void *)f_nop; g_vt_attack = NULL; *(float *)(enemy.obj + 0x74) = 0.0f;
         *(uint8_t **)(na.obj + 0xDC8) = NULL;
+    }
+    {   /* gem_melee 0.1.31: [Jump] AI jump pack jumps, against fake GEM Teleport exports */
+        static fake_t jm, je, jt, jp, jx[6]; static uint8_t tie[0x40], tit[0x40], pbr[0x400]; uint8_t cj[0x20];
+#define JPOS(f, x, y) do { *(float *)((f).obj + 0x74) = (x); *(float *)((f).obj + 0x78) = (y); *(float *)((f).obj + 0x7C) = 10.0f; } while (0)
+#define JTI(ti, f) do { memset((ti), 0, sizeof (ti)); *(void **)((ti) + 0x18) = (f).obj; memcpy((ti) + 0x28, (f).obj + 0x74, 12); } while (0)
+#define JNOTE(u, ti) jump_note(t42_ctx(cj, &bolter, &(u), (ti)))
+#define JTRY(u, ti) (jump_reset(), f_clock += 50, JNOTE(u, ti), t_jq((u).obj) != NULL)
+        int sv_ghost = cfg_ghost, sv_lead = cfg_lead; uint8_t (*sv_rel)(void *, void *) = core_not_ally; int (*sv_prop)(const uint8_t *, const char *) = core_def_has_prop;
+        uint32_t sv_known = cfg_known_ms; cfg_known_ms = 300000;
+        cfg_ghost = 1; cfg_lead = 1; core_not_ally = NULL; core_def_has_prop = NULL; g_ismanual = NULL; g_mgr = NULL;
+        cfg_jump_on = 1; cfg_jump_player = 0; cfg_jump_inf = cfg_jump_veh = cfg_jump_follow = 1; cfg_jump_log = 0; cfg_charge = 1; cfg_ad_on = 1;
+        g_tp_can = t_tp_can; g_tp_jump = t_tp_jump; g_jump_link = 1; t_can_ret = t_jump_ret = 1;
+        g_clock = &f_clock; f_clock += 100000; jump_reset();
+        memset(g_pend, 0, sizeof g_pend); memset(g_dpend, 0, sizeof g_dpend); memset(g_want, 0, sizeof g_want); memset(g_vel, 0, sizeof g_vel);
+        memset(&jm, 0, sizeof jm); jm.obj[0x30] = 6; *(uint32_t *)(jm.obj + 0xC0) = 501; fake_vec(jm.obj + cfg_enttags, jm.tags, "jetpack_unit", NULL, NULL); JPOS(jm, 5000.0f, 5000.0f);
+        memset(&je, 0, sizeof je); je.obj[0x30] = 6; je.obj[0xDA8] = 1; *(uint32_t *)(je.obj + 0xC0) = 502; fake_vec(je.obj + cfg_enttags, je.tags, "faction_x", NULL, NULL); JPOS(je, 5600.0f, 5000.0f); JTI(tie, je);
+        memset(&jt, 0, sizeof jt); jt.obj[0x30] = 2; jt.obj[0xDA8] = 1; *(uint32_t *)(jt.obj + 0xC0) = 503; fake_vec(jt.obj + cfg_enttags, jt.tags, "tank", NULL, NULL); JPOS(jt, 5000.0f, 5700.0f); JTI(tit, jt);
+        /* (a) an enemy infantryman 30 m out: queued once, landing 2.5 m short of him, GEM Teleport asked once */
+        int c0 = t_cans; JNOTE(jm, tie);
+        jpend_t *q = t_jq(jm.obj);
+        int a1 = q && g_jpend_n == 1 && t_cans == c0 + 1 && q->tgt == je.obj && !q->veh && fabsf(q->xyz[0] - 5550.0f) < 0.01f && fabsf(q->xyz[1] - 5000.0f) < 0.01f
+              && q->xyz[2] == 10.0f && fabsf(q->len - 550.0f) < 0.01f;
+        JNOTE(jm, tie); int a2 = t_cans == c0 + 1 && g_jpend_n == 1;                          /* the same pair at the same clock value: not judged twice */
+        /* (b) given only by a later pick of another unit */
+        int n0 = t_jumps; jump_flush(je.obj); int b1 = t_jumps == n0 && g_jpend_n == 1;       /* the clock value it was queued at */
+        f_clock += 50; jump_flush(jm.obj); int b2 = t_jumps == n0 && g_jpend_n == 1;          /* its own scan */
+        jump_flush(je.obj);
+        int b3 = t_jumps == n0 + 1 && t_jump_ent == jm.obj && fabsf(t_jump_xyz[0] - 5550.0f) < 0.01f && g_jpend_n == 0 && st_jump_go >= 1 && in_manual(jm.obj);
+        /* (c) the landing: too early, GEM Teleport's lock still on, then the charge / fight order for a unit with its blade out */
+        jrec_t *jr = jrec_of(jm.obj, 0);
+        JPOS(jm, 5560.0f, 5000.0f); fake_vec(jm.obj + cfg_enttags, jm.tags, "jetpack_unit", "has_melee_weapon", NULL);
+        f_clock += 1500; JNOTE(jm, tie); int l1 = jr && jr->follow && !t_pq(jm.obj, je.obj);
+        f_clock += 1500; t_can_ret = -2; JNOTE(jm, tie); int l2 = jr && jr->follow && !t_pq(jm.obj, je.obj);
+        t_can_ret = 1; f_clock += 700; JNOTE(jm, tie); int l3 = jr && !jr->follow && t_pq(jm.obj, je.obj) && !t_jq(jm.obj);
+        memset(g_pend, 0, sizeof g_pend);
+        /* (d) no new jump while the last one runs, under the cooldown tag, or before UnitRetryMs is over */
+        JPOS(jm, 5000.0f, 5000.0f); fake_vec(jm.obj + cfg_enttags, jm.tags, "jetpack_unit", NULL, NULL);
+        c0 = t_cans; f_clock += 50; JNOTE(jm, tie); int d1 = !t_jq(jm.obj) && t_cans == c0;   /* 3.8 s after the order */
+        f_clock += 2000; fake_vec(jm.obj + cfg_enttags, jm.tags, "jetpack_unit", "tp_cooldown", NULL);
+        JNOTE(jm, tie); int d2 = !t_jq(jm.obj) && t_cans == c0;
+        f_clock += 500; fake_vec(jm.obj + cfg_enttags, jm.tags, "jetpack_unit", NULL, NULL);
+        JNOTE(jm, tie); int d3 = !t_jq(jm.obj) && t_cans == c0;
+        f_clock += 600; JNOTE(jm, tie); int d4 = t_jq(jm.obj) != NULL && t_cans == c0 + 1;
+        uint32_t rf0 = st_jump_ref; n0 = t_jumps; t_jump_ret = -7; f_clock += 50; jump_flush(je.obj); t_jump_ret = 1;
+        int d5 = t_jumps == n0 + 1 && st_jump_ref == rf0 + 1 && g_jpend_n == 0 && !in_manual(jm.obj);   /* refused by the engine: counted, nothing held */
+        f_clock += 500; JNOTE(jm, tie); int d6 = !t_jq(jm.obj);                                /* and not asked again before UnitRetryMs */
+        /* (e) a human player's unit: PlayerUnits */
+        memset(&jp, 0, sizeof jp); jp.obj[0x30] = 6; *(uint32_t *)(jp.obj + 0xC0) = 510; fake_vec(jp.obj + cfg_enttags, jp.tags, "jetpack_unit", NULL, NULL); JPOS(jp, 5000.0f, 5000.0f);
+        memset(pbr, 0, sizeof pbr); pbr[0x398] = 1; *(uint8_t **)(jp.obj + 0xDC8) = pbr;
+        int e1 = !JTRY(jp, tie); cfg_jump_player = 1; int e2 = JTRY(jp, tie); cfg_jump_player = 0;
+        /* (f) who does not jump, and at whom */
+        int f0 = JTRY(jm, tie);                                                                /* the plain case again */
+        JPOS(je, 5300.0f, 5000.0f); JTI(tie, je); int f1 = !JTRY(jm, tie);                    /* jump length 250: under MinDistance */
+        JPOS(je, 6200.0f, 5000.0f); JTI(tie, je); int f2 = !JTRY(jm, tie);                    /* 1150: over MaxDistance */
+        JPOS(je, 5600.0f, 5000.0f); JTI(tie, je);
+        fake_vec(jm.obj + cfg_enttags, jm.tags, "faction_sm", NULL, NULL); int f3 = !JTRY(jm, tie);   /* no UnitTag */
+        fake_vec(jm.obj + cfg_enttags, jm.tags, "jetpack_unit", "start_personage", NULL); int f4 = !JTRY(jm, tie);   /* the jumper is down */
+        fake_vec(jm.obj + cfg_enttags, jm.tags, "jetpack_unit", "tp_jetpack", NULL); int f5 = !JTRY(jm, tie);        /* in a jump (SkipTags) */
+        fake_vec(jm.obj + cfg_enttags, jm.tags, "jetpack_unit", NULL, NULL);
+        *(uint32_t *)(jm.obj + 0x1C0) = 1u << 28; int f6 = !JTRY(jm, tie); *(uint32_t *)(jm.obj + 0x1C0) = 0;       /* seated */
+        *(void **)(jm.obj + 0xDE0) = jm.obj; *(void **)(jm.obj + 0xDD8) = jm.obj; g_ismanual = (ismanual_t)f_manual; f_manual_v = 1;
+        int f7 = !JTRY(jm, tie); f_manual_v = 0; int f7b = JTRY(jm, tie); f7 = f7 && f7b; g_ismanual = NULL;       /* direct control */
+        *(void **)(jm.obj + 0xDE0) = NULL; *(void **)(jm.obj + 0xDD8) = NULL;
+        je.obj[0xDA8] = 0; int f8 = !JTRY(jm, tie); je.obj[0xDA8] = 1;                         /* same owner */
+        jm.obj[0xDA8] = 3; je.obj[0xDA8] = 4; core_not_ally = t_rel_ally34; int f9 = !JTRY(jm, tie);   /* an ally by the engine's live relation */
+        core_not_ally = NULL; int f10 = JTRY(jm, tie); jm.obj[0xDA8] = 0; je.obj[0xDA8] = 1;
+        fake_vec(je.obj + cfg_enttags, je.tags, "start_personage", NULL, NULL); int f11 = !JTRY(jm, tie);            /* the enemy is down */
+        fake_vec(je.obj + cfg_enttags, je.tags, "forcefield", NULL, NULL); int f12 = !JTRY(jm, tie);                 /* [Jump] IgnoreTargetTags */
+        fake_vec(je.obj + cfg_enttags, je.tags, "no_target", NULL, NULL); f12 = f12 && !JTRY(jm, tie);
+        fake_vec(je.obj + cfg_enttags, je.tags, "hidden", NULL, NULL); int f13 = !JTRY(jm, tie);                     /* the stance list */
+        fake_vec(je.obj + cfg_enttags, je.tags, "faction_x", NULL, NULL);
+        *(uint32_t *)(je.obj + 0x1C0) = 1u << 28; int f14 = !JTRY(jm, tie); *(uint32_t *)(je.obj + 0x1C0) = 0;       /* crew / passenger */
+        *(float *)(tie + 0x28) = 7600.0f; int f15 = !JTRY(jm, tie); cfg_ghost = 0; f15 = f15 && JTRY(jm, tie); cfg_ghost = 1; JTI(tie, je);   /* ghost record */
+        t_can_ret = -3; int f16 = !JTRY(jm, tie); t_can_ret = 1; f_clock += 500; JNOTE(jm, tie); f16 = f16 && !t_jq(jm.obj);   /* GEM Teleport says no: UnitRetryMs */
+        f_clock += 600; JNOTE(jm, tie); f16 = f16 && t_jq(jm.obj) != NULL;
+        g_jump_link = -1; int f17 = !JTRY(jm, tie); g_jump_link = 1;                           /* no exports: nothing */
+        cfg_jump_inf = 0; int f18 = !JTRY(jm, tie); cfg_jump_inf = 1;
+        /* (g) vehicles: landing 7 m short; walkers / aircraft (tags), superheavies (def prop) and Vehicles=0 are left out */
+        int g1 = JTRY(jm, tit); q = t_jq(jm.obj);
+        g1 = g1 && q && q->veh && fabsf(q->xyz[0] - 5000.0f) < 0.01f && fabsf(q->xyz[1] - 5560.0f) < 0.01f && fabsf(q->len - 560.0f) < 0.01f;
+        fake_vec(jt.obj + cfg_enttags, jt.tags, "tank", "chassis_halt", NULL); int g2 = !JTRY(jm, tit);
+        fake_vec(jt.obj + cfg_enttags, jt.tags, "air_vehicle", NULL, NULL); g2 = g2 && !JTRY(jm, tit);
+        fake_vec(jt.obj + cfg_enttags, jt.tags, "tank", NULL, NULL);
+        core_def_has_prop = t_def_prop; t_prop_ent = jt.obj; int g3 = !JTRY(jm, tit); t_prop_ent = NULL; g3 = g3 && JTRY(jm, tit); core_def_has_prop = NULL;
+        cfg_jump_veh = 0; int g4 = !JTRY(jm, tit); cfg_jump_veh = 1;
+        /* (h) MaxPerTarget: five jumps at one enemy per TargetWindowMs, queued ones counted */
+        jump_reset(); f_clock += 50;
+        for (int i = 0; i < 6; i++) {
+            memset(&jx[i], 0, sizeof jx[i]); jx[i].obj[0x30] = 6; *(uint32_t *)(jx[i].obj + 0xC0) = 520 + (uint32_t)i;
+            fake_vec(jx[i].obj + cfg_enttags, jx[i].tags, "jetpack_unit", NULL, NULL); JPOS(jx[i], 5000.0f, 5000.0f + 10.0f * (float)i);
+            JNOTE(jx[i], tie);
+        }
+        int h1 = g_jpend_n == 5 && !t_jq(jx[5].obj);
+        n0 = t_jumps; f_clock += 50; jump_flush(je.obj); int h2 = t_jumps == n0 + 5 && g_jpend_n == 0;
+        f_clock += 50; JNOTE(jx[5], tie); int h3 = !t_jq(jx[5].obj);
+        f_clock += 6100; JNOTE(jx[5], tie); int h4 = t_jq(jx[5].obj) != NULL;
+        /* (i) a moving enemy is led LeadSeconds along its course */
+        jump_reset(); memset(g_vel, 0, sizeof g_vel); f_clock += 5000; vel_note(je.obj, f_clock);
+        for (int k = 1; k <= 3; k++) { f_clock += 500; JPOS(je, 5600.0f, 5000.0f + 50.0f * (float)k); vel_note(je.obj, f_clock); }
+        JTI(tie, je); int i1 = JTRY(jm, tie); q = t_jq(jm.obj);
+        i1 = i1 && q && q->lead > 280.0f && q->lead < 300.0f && q->xyz[1] > 5400.0f && q->xyz[0] < 5600.0f;
+        JPOS(je, 5600.0f, 5000.0f); JTI(tie, je); memset(g_vel, 0, sizeof g_vel);
+        /* (j) a queued jump no pick gave in time is dropped */
+        int j1 = JTRY(jm, tie); uint32_t dr0 = st_jump_drop; n0 = t_jumps; f_clock += 2000; jump_flush(je.obj);
+        j1 = j1 && t_jumps == n0 && st_jump_drop == dr0 + 1 && g_jpend_n == 0;
+        /* (k) the landing, blade on the belt: the draw and the wanted fight order */
+        jump_reset(); memset(g_pend, 0, sizeof g_pend); memset(g_dpend, 0, sizeof g_dpend); memset(g_want, 0, sizeof g_want);
+        f_clock += 50; JNOTE(jm, tie); f_clock += 50; jump_flush(je.obj);
+        JPOS(jm, 5560.0f, 5000.0f); melee_known(jm.obj); unit_of(jm.obj, 1)->ad_draw_ms = 0; f_clock += 4000; JNOTE(jm, tie);
+        int k1 = 0, k2 = 0;
+        for (int i = 0; i < NWANT; i++) if (g_want[i].used && g_want[i].unit == jm.obj && g_want[i].tgt == je.obj) k1 = 1;
+        for (int i = 0; i < NDPEND; i++) if (g_dpend[i].used && g_dpend[i].unit == jm.obj) k2 = 1;
+        JPOS(jm, 5000.0f, 5000.0f);
+        /* (l) through the hook: a scan pick queues the jump, a later pick of another unit gives it */
+        jump_reset(); memset(g_pend, 0, sizeof g_pend); memset(g_dpend, 0, sizeof g_dpend); memset(g_want, 0, sizeof g_want);
+        g_scan_lo = (uint8_t *)1; g_scan_hi = (uint8_t *)(~(uintptr_t)0); g_frame_state = 2;
+        f_clock += 20000; ms_hook(t42_ctx(cj, &bolter, &jm, tie)); int m1 = t_jq(jm.obj) != NULL;
+        n0 = t_jumps; f_clock += 50; { static uint8_t tim[0x40]; JTI(tim, jm); ms_hook(t42_ctx(cj, &bolter, &je, tim)); }
+        int m2 = t_jumps == n0 + 1 && t_jump_ent == jm.obj && g_jpend_n == 0;
+        g_frame_state = 0; g_scan_lo = g_scan_hi = NULL;
+        int okj = a1 && a2 && b1 && b2 && b3 && l1 && l2 && l3 && d1 && d2 && d3 && d4 && d5 && d6 && e1 && e2 && f0 && f1 && f2 && f3 && f4 && f5 && f6 && f7 && f8
+               && f9 && f10 && f11 && f12 && f13 && f14 && f15 && f16 && f17 && f18 && g1 && g2 && g3 && g4 && h1 && h2 && h3 && h4 && i1 && j1 && k1 && k2 && m1 && m2;
+        /* on stderr: the test's stdout must stay the 0.7.42 reference line for line (parity P-2); build.py prints stderr */
+        fprintf(stderr, "gem_melee 0.1.31 jump: queued %d once %d | given: same clock %d own scan %d other pick %d | landing: early %d locked %d fight order %d belt draw %d%d | "
+               "busy %d cooldown %d retry %d again %d engine refusal %d%d | player unit %d PlayerUnits=1 %d | plain %d near %d far %d no tag %d down %d jumping %d seated %d "
+               "direct %d own %d ally %d not ally %d enemy down %d ignore %d stance ignore %d crew %d ghost %d teleport no %d no exports %d Infantry=0 %d | "
+               "vehicle %d skip tags %d skip prop %d Vehicles=0 %d | per target: queued %d given %d full %d window %d | lead %d | stale %d | hook: queued %d given %d -> %s\n",
+               a1, a2, b1, b2, b3, l1, l2, l3, k1, k2, d1, d2, d3, d4, d5, d6, e1, e2, f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18,
+               g1, g2, g3, g4, h1, h2, h3, h4, i1, j1, m1, m2, okj ? "OK" : "FAIL");
+        if (!okj) fails++;
+        jump_reset(); memset(g_pend, 0, sizeof g_pend); memset(g_dpend, 0, sizeof g_dpend); memset(g_want, 0, sizeof g_want); memset(g_vel, 0, sizeof g_vel);
+        g_tp_can = g_tp_jump = NULL; g_jump_link = 0; cfg_ghost = sv_ghost; cfg_lead = sv_lead; core_not_ally = sv_rel; core_def_has_prop = sv_prop; cfg_known_ms = sv_known;
+#undef JPOS
+#undef JTI
+#undef JNOTE
+#undef JTRY
     }
     printf("filter: %zu cases + 3 hook cases + charge, %d failed\n", sizeof c / sizeof c[0], fails);
     if (fails) bad = 1;

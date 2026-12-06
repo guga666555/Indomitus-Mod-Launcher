@@ -89,6 +89,7 @@ int chase_attach(void)                                                  /* gem_m
         int prioTags = g_okPriority && find_entity_tags();
 #ifndef FX_TEST
         if (prioTags) core_ent_has_tag = ent_has_tag;                  /* gem_melee 0.1.24: pen reads shield arcs with it */
+        if (prio) core_def_has_prop = ent_def_has_prop;                /* gem_melee 0.1.31: stance's [Jump] VehicleSkipProps */
 #endif
         if (found && g_chaseMode >= 0 && !find_run_mode()) o_modeSlot = 0;
         g_okVehicle = found && install_vehicle();

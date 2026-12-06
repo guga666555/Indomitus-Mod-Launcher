@@ -84,7 +84,9 @@ static void init(HMODULE self)
     g_okNetEvents = g_okEvents && find_net_effect();
     if (!g_okEvents) logf_("teleport events                OFF (engine code not recognised)");
     else logf_("teleport events                %s (teleport_begin / teleport_jump / teleport_end)", g_fireEvents ? "ON" : "off (ini)");
-    if (g_wantLock && !find_give_order()) g_wantLock = 0;
+    g_aiJump = ini_int("ai_jump", 1);                                         /* 0.2.15 */
+    if ((g_wantLock || g_aiJump) && !find_give_order()) g_wantLock = 0;
+    if (g_aiJump) find_ai_jump();                                             /* needs GiveOrder; logs why when it stays off */
     if (g_wantInvuln && !find_damage()) g_wantInvuln = 0;
     install_hooks();
     logf_("defaults: max_radius %g m, pre_use_delay %g s, post_use_delay %g s, spread %g m, flight_time %g s, arc %g x dist (max %g m), face_offset %g, bands <%g / <%g m",

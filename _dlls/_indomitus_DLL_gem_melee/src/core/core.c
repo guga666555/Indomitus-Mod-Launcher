@@ -512,6 +512,8 @@ static volatile veto_t   h_veto;
 volatile int core_flip_on, core_trace_on, core_timing_on, core_suspect_all;
 float (*core_hull_point)(const uint8_t *from, const uint8_t *target, float *pt);   /* gem_melee 0.1.10: set by pen_attach */
 int (*core_ent_has_tag)(const uint8_t *e, const char *tag);                         /* gem_melee 0.1.24: set by chase */
+uint8_t (*core_not_ally)(void *a, void *b);                                         /* gem_melee 0.1.30: set by pen (install_at) */
+int (*core_def_has_prop)(const uint8_t *e, const char *prop);                       /* gem_melee 0.1.31: set by chase */
 core_suspect_t core_suspect[CORE_SUSPECT_N];
 
 void core_set_link_hooks(const core_link_hooks_t *h)

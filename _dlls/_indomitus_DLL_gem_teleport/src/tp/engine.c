@@ -14,7 +14,7 @@
  * - The action (Interface::Action::eCustom, RTTI) keeps its instructions in a std::vector<Instruction*> at
  *   action+0x4A8..0x4B0. Its vtable slot 15 = bool IsApplicable(this, uint8_t* flag, entity, Target*) (used for
  *   the cursor and re-checked every tick by the running order), slot 17 = Execute (creates the order, GiveOrder).
- * - Target (0x90 bytes): int type at +0 (1 = ground, 2 = entity), float pos[3] at +4, entity ref at +0x20.
+ * - Target (0xA8 bytes, 0.2.15: see find_ai_jump): int type at +0 (1 = ground, 2 = entity), float pos[3] at +4, entity ref at +0x20.
  * - Order::eCustomActionOrder (0x108, RTTI) runs the instructions one by one (vtable slot 19 = Update(this, phase)).
  *   eSingleOrder base (0x38): +0x08 actor (= entity+0xAF0, the eOrdered sub-object), +0x10 link, +0x18 flags
  *   (bit16 started, bit17 finished, bit18 no-cancel, bit20 waiting; low word = retries), +0x20 result,
@@ -384,5 +384,142 @@ static int find_net_effect(void)
     if (!find_bytes(c[2], 0x90, ctx_at_10, 4)) { logf_("net events: message layout not recognised (exe+0x%llX), off", EXE_OFF(c[2])); return 0; }
     g_isNetGame = (IsNetGameFn)c[1]; g_makeNetEffect = (MakeNetEffectFn)c[2];
     logf_("net events: effect execute exe+0x%llX, IsNetGame exe+0x%llX, MakeNetEffect exe+0x%llX", EXE_OFF(vt[3]), EXE_OFF(c[1]), EXE_OFF(c[2]));
+    return 1;
+}
+
+/* 0.2.15 AI jump (bot jump pack use, asked for by GEM Melee through the exports gem_teleport_can_jump / gem_teleport_jump).
+   The engine's click path, read on game / editor / server 1.069 (the code has the same shape in all three):
+     ApplyToUnits(action, vector<entity*>*, Target*, uint8_t* flag), per unit:
+         params = { 1, [order stamp] } ; if (!(action[0x3FC] & 1) && !(*flag & 1)) params[0] |= 4 ;
+         if (*flag & 0x10) params[0] |= 0x10 ; action->vt[17](action, unit, target, flag, &params)
+       (flag byte: bit 0 = queued / shift click; a plain click passes 0, so the order goes in with flags 5)
+     eCustom::Execute = vt slot 17 (action, entity, Target*, uint8_t* flag, uint32_t params[2]): new 0x108 ; eSingleOrder ctor ;
+         eCustomActionOrder vptr ; Target ctor at order+0x48 ; order+0x38 = action ; Target copy into order+0x48 ;
+         order+0xF0 = *flag ; then the tail 'jmp Entity::GiveOrder(entity, order, params)'. The editor builds the order in a
+         separate function (the first call of Execute); game and server have it inlined.
+     Target (0xA8 bytes = order+0x48..+0xF0): +0 int type (0 none, 1 ground, 2 entity), +4 vec3 position, +0x10 vec3 (the
+         point as given), +0x1C float, +0x20 entity ref (pointer + list link), +0x30 Tag (0x60 bytes, owns a heap string),
+         +0x90 / +0x9C two more vec3.
+         ctor:  [+0x20] = 0 ; [+0x28] = 0 ; Tag ctor(+0x30) ; Reset(this)
+         SetGround(Target*, const float pos[3]):  Reset ; type = 1 ; +0x10 = pos ; +4 = pos     (a 4-argument twin also
+             writes a float to +0x1C; it is told apart by its 'movaps xmm6,xmm2')
+         dtor:  Tag dtor(+0x30) ; unlink the entity ref at +0x20   (the eCustomActionOrder dtor calls it on order+0x48)
+   An AI jump is the same call a click makes: stack Target (ctor + SetGround), flag byte 0, params {1 | 4, stamp},
+   action->vt[17]. Everything the action does afterwards ({effect "jetpack_start"}, {teleport}, net events, the cooldown
+   tag set by the mod's script) runs exactly as for a player.
+   The action itself: {instructions} is parsed by eCustom::eInstructions (RTTI; vt slot 1 = parse(this, reader) = the
+   parser find_instr_registry found; the vector it fills is this+8), a member of the action at action + (vector offset - 8)
+   (0x4A0; the eCustom ctor stores the eInstructions vptr there). Other classes hold an eInstructions too, so the hook
+   checks the eCustom vptr before it takes the address as an action. */
+typedef uint64_t (*CustomExecFn)(void *action, void *entity, void *target, uint8_t *flag, uint32_t *params);
+typedef void    *(*TargetCtorFn)(void *target);
+typedef void     (*TargetDtorFn)(void *target);
+typedef void     (*TargetSetGroundFn)(void *target, const float *pos);
+typedef uint64_t (*InstrParseFn)(void *instructions, void *reader);
+static TargetCtorFn g_targetCtor; static TargetDtorFn g_targetDtor; static TargetSetGroundFn g_targetSetGround;
+static uint32_t *g_orderStamp; static uint32_t g_actQueueOff;
+static uint8_t *g_customExecute, *g_orderBuilder;
+static void **g_vtInstructions;
+static int g_okAiJump, g_okParseHook;
+#define TGT_SIZE    0xA8
+#define TGT_REF     0x20
+#define TGT_TAG     0x30
+
+static int find_ai_jump(void)
+{
+    g_okAiJump = 0; g_okParseHook = 0;
+    if (!g_giveOrder) { logf_("ai jump: Entity::GiveOrder not found, off"); return 0; }
+    uint8_t *ex = (uint8_t *)g_vtCustomAction[17];
+    if (!in_text(ex)) { logf_("ai jump: eCustom::Execute (slot 17) is not engine code (replaced by another DLL), off"); return 0; }
+    /* Execute: ... mov r8,[rsp+0x50] (the 5th argument, params) ... jmp GiveOrder */
+    uint8_t *tail = NULL;
+    for (uint8_t *q = ex; q < ex + 0x100 && !tail; q++)
+        if (q[0] == 0xE9 && q + 5 + *(int32_t *)(q + 1) == (uint8_t *)g_giveOrder) tail = q;
+    static const uint8_t arg5[] = { 0x4C,0x8B,0x44,0x24,0x50 };
+    if (!tail || !find_bytes(ex, (size_t)(tail - ex), arg5, 5)) { logf_("ai jump: eCustom::Execute (exe+0x%llX) has another shape, off", EXE_OFF(ex)); return 0; }
+    /* where the order is built: Execute itself, or its first call (editor) */
+    static const uint8_t new108[] = { 0xB9,0x08,0x01,0x00,0x00 };
+    uint8_t *b = ex; size_t bn = (size_t)(tail - ex);
+    if (!find_bytes(ex, bn, new108, 5)) {
+        b = next_call(ex, bn, NULL); bn = 0x200;
+        if (!b || !find_bytes(b, 0x40, new108, 5)) { logf_("ai jump: the order builder of eCustom::Execute not recognised, off"); return 0; }
+    }
+    /* order+0x38 = action ; order+0xF0 = *flag */
+    int st38 = 0, stF0 = 0;
+    for (uint8_t *q = b; q + 6 <= b + bn; q++) {
+        if ((q[0] == 0x48 || q[0] == 0x4C) && q[1] == 0x89 && (q[2] & 0xC0) == 0x40 && (q[2] & 7) != 4 && q[3] == 0x38) st38 = 1;
+        if (q[0] == 0x88 && (q[1] & 0xC0) == 0x80 && (q[1] & 7) != 4 && *(uint32_t *)(q + 2) == 0xF0) stF0 = 1;
+    }
+    if (!st38 || !stF0) { logf_("ai jump: order layout (+0x38 action, +0xF0 flag) not confirmed, off"); return 0; }
+    /* Target ctor: lea rcx,[order+0x48] ; (mov [order],vptr) ; call CTOR, with CTOR = ... add rcx,0x30 ; call TagCtor ;
+       mov rcx,rbx ; call Reset */
+    uint8_t *ctor = NULL, *reset = NULL;
+    static const uint8_t z20[] = { 0x48,0x89,0x41,0x20 }, z28[] = { 0x48,0x89,0x41,0x28 }, tag30[] = { 0x48,0x83,0xC1,0x30,0xE8 }, rst[] = { 0x48,0x8B,0xCB,0xE8 };
+    for (uint8_t *q = b; q + 16 <= b + bn && !ctor; q++) {
+        if (q[0] != 0x48 || q[1] != 0x8D || (q[2] & 0xF8) != 0x48 || (q[2] & 7) == 4 || q[3] != 0x48) continue;
+        uint8_t *c = NULL;
+        for (int k = 4; k <= 8 && !c; k++) if (q[k] == 0xE8) { c = q + k + 5 + *(int32_t *)(q + k + 1); if (!in_text(c)) c = NULL; }
+        if (!c || !find_bytes(c, 0x20, z20, 4) || !find_bytes(c, 0x20, z28, 4)) continue;
+        uint8_t *t = find_bytes(c, 0x30, tag30, 5);
+        if (!t || memcmp(t + 9, rst, 4)) continue;
+        uint8_t *r = t + 17 + *(int32_t *)(t + 13);
+        if (!in_text(r)) continue;
+        ctor = c; reset = r;
+    }
+    if (!ctor) { logf_("ai jump: Target constructor not recognised, off"); return 0; }
+    /* SetGround: mov rbx,rdx ; mov rdi,rcx ; call Reset ; mov dword [rdi],1 ; movsd xmm0,[rbx] ; movsd [rdi+0x10],xmm0 ... movsd [rdi+4],xmm0 */
+    static const uint8_t sgPre[] = { 0x48,0x8B,0xDA, 0x48,0x8B,0xF9 };
+    static const uint8_t sgSig[] = { 0xC7,0x07,0x01,0x00,0x00,0x00, 0xF2,0x0F,0x10,0x03, 0xF2,0x0F,0x11,0x47,0x10 };
+    static const uint8_t sgPos[] = { 0xF2,0x0F,0x11,0x47,0x04 }, sgF1C[] = { 0xF3,0x0F,0x11,0x77,0x1C };
+    uint8_t *sg = NULL; int nsg = 0;
+    for (uint8_t *q = g_text.p + 8; q + 5 + sizeof sgSig + 0x30 <= g_text.p + g_text.n; q++) {
+        if (q[0] != 0xE8 || q + 5 + *(int32_t *)(q + 1) != reset) continue;
+        if (memcmp(q + 5, sgSig, sizeof sgSig) || memcmp(q - 6, sgPre, 6)) continue;
+        if (!find_bytes(q + 5, 0x30, sgPos, 5) || find_bytes(q + 5, 0x30, sgF1C, 5)) continue;
+        uint8_t *f = func_start_of(q);
+        if (!f || q - f > 0x20) continue;
+        sg = f; nsg++;
+    }
+    if (nsg != 1) { logf_("ai jump: Target::SetGround not recognised (%d candidates), off", nsg); return 0; }
+    /* Target dtor: the eCustomActionOrder deleting dtor (slot 0) has lea rcx,[rdi+0x48] ; call DTOR, with
+       DTOR = ... add rcx,0x30 ; call TagDtor (= 'add rcx,0x38 ; jmp', the Tag destructor of the named events) */
+    uint8_t *od = (uint8_t *)g_vtCustomOrder[0], *td = NULL;
+    static const uint8_t leaT[] = { 0x48,0x8D,0x4F,0x48,0xE8 }, tagd[] = { 0x48,0x83,0xC1,0x38,0xE9 };
+    uint8_t *m = in_text(od) ? find_bytes(od, 0x80, leaT, 5) : NULL;
+    if (m) td = m + 9 + *(int32_t *)(m + 5);
+    uint8_t *t30 = td && in_text(td) ? find_bytes(td, 0x20, tag30, 5) : NULL;
+    uint8_t *tdt = t30 ? t30 + 9 + *(int32_t *)(t30 + 5) : NULL;
+    if (!tdt || !in_text(tdt) || memcmp(tdt, tagd, 5) || (g_tagDtor && (uint8_t *)g_tagDtor != tdt)) { logf_("ai jump: Target destructor not recognised, off"); return 0; }
+    /* order stamp + the action's "queue" byte, from ApplyToUnits:
+         mov eax,[rip+STAMP] ; mov ecx,1 ; ... test byte [rsi+Q],1 ; jne ; test byte [rbx],1 ; jne ; or ecx,4 ; ... call [rax+0x88] */
+    static const uint8_t fl[] = { 0xF6,0x03,0x01,0x75 }, or4[] = { 0x83,0xC9,0x04 }, v17[] = { 0xFF,0x90,0x88,0x00,0x00,0x00 }, one[] = { 0xB9,0x01,0x00,0x00,0x00 };
+    uint8_t *site = NULL; int nsite = 0;
+    for (uint8_t *q = g_text.p + 0x80; q + 0x60 <= g_text.p + g_text.n; q++)
+        if (q[0] == 0xF6 && !memcmp(q, fl, 4) && !memcmp(q + 5, or4, 3)) { site = q; nsite++; }
+    uint32_t qoff = 0; uint32_t *stamp = NULL;
+    if (nsite == 1 && site[-9] == 0xF6 && site[-8] == 0x86 && site[-3] == 0x01 && site[-2] == 0x75 && find_bytes(site, 0x50, v17, 6)) {
+        qoff = *(uint32_t *)(site - 7);
+        for (uint8_t *q = site - 12; q > site - 0x60 && !stamp; q--)
+            if (q[0] == 0x8B && q[1] == 0x05 && !memcmp(q + 6, one, 5)) stamp = (uint32_t *)(q + 6 + *(int32_t *)(q + 2));
+    }
+    if (!stamp || !in_data(stamp) || qoff < 0x100 || qoff > 0x1000) { logf_("ai jump: order stamp / action queue byte not recognised (%d sites), off", nsite); return 0; }
+    g_customExecute = ex; g_orderBuilder = b; g_targetCtor = (TargetCtorFn)ctor; g_targetSetGround = (TargetSetGroundFn)sg; g_targetDtor = (TargetDtorFn)td;
+    g_orderStamp = stamp; g_actQueueOff = qoff;
+    g_okAiJump = 1;
+    logf_("ai jump: Execute exe+0x%llX (order built at exe+0x%llX), Target ctor exe+0x%llX SetGround exe+0x%llX dtor exe+0x%llX (Reset exe+0x%llX, ~Tag exe+0x%llX), order stamp exe+0x%llX, action queue byte +0x%X",
+          EXE_OFF(ex), EXE_OFF(b), EXE_OFF(ctor), EXE_OFF(sg), EXE_OFF(td), EXE_OFF(reset), EXE_OFF(tdt), EXE_OFF(stamp), qoff);
+    /* the {instructions} holder: its vtable (RTTI), slot 1 = the parser, and a store of that vptr at action + (vector - 8) */
+    g_vtInstructions = find_vtable_rtti(".?AVeInstructions@eCustom@Action@Interface@@");
+    if (!g_vtInstructions || (uint8_t *)g_vtInstructions[1] != g_instrParser) { logf_("ai jump: eInstructions vtable not recognised - the jump action is only known after its first use"); return 1; }
+    uint32_t want = g_instrBegOff - 8; int stored = 0;
+    for (int k = 0; k < 8 && !stored; k++) {
+        uint8_t *lea = find_lea_to(g_vtInstructions, k);
+        if (!lea) break;
+        for (uint8_t *q = lea + 7; q < lea + 0x60 && !stored; q++)
+            if ((q[0] == 0x48 || q[0] == 0x4C) && q[1] == 0x89 && (q[2] & 0xC0) == 0x80 && (q[2] & 7) != 4 && *(uint32_t *)(q + 3) == want) stored = 1;
+    }
+    if (!stored) { logf_("ai jump: no store of the eInstructions vptr at action+0x%X - the jump action is only known after its first use", want); return 1; }
+    g_okParseHook = 1;
+    logf_("ai jump: eInstructions vt exe+0x%llX (parse = slot 1 exe+0x%llX), member of the action at +0x%X", EXE_OFF(g_vtInstructions), EXE_OFF(g_instrParser), want);
     return 1;
 }

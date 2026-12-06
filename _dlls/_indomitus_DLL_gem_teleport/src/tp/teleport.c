@@ -62,6 +62,55 @@ static void tp_unlock(const void *e) { for (int i = 0; i < TP_MAXLOCK; i++) if (
 /* named events                                                                         */
 /* ------------------------------------------------------------------------------------ */
 #ifndef FX_TEST
+/* ------------------------------------------------------------------------------------ */
+/* 0.2.15: the actions that hold a {teleport} instruction (the jump pack action)        */
+/* ------------------------------------------------------------------------------------ */
+/* For gem_teleport_jump (an AI jump needs the action a player would click). Filled by the {instructions} parser hook at
+   load - so a dedicated server knows the action before anybody has jumped - and again wherever an action shows up with
+   its instruction (cursor test, running order). An entry is dropped when its instruction is destroyed. The first live
+   entry, in the order they were noted, is the one an AI jump uses. */
+#define TP_MAXACT 8
+#define TP_ACT_CLAIM ((uint8_t *)(uintptr_t)1)
+static struct { uint8_t *volatile action; TpInstr *volatile instr; } g_jumpAct[TP_MAXACT];
+static TpInstr *tp_find_instr(const uint8_t *action);
+static int rd_mem(const void *src, void *dst, size_t n);
+static void tp_action_name(const uint8_t *action, char *out, size_t cap)     /* the action's button name (std::string at +0x60) */
+{
+    MsString s; out[0] = 0;
+    if (!rd_mem(action + 0x60, &s, sizeof s) || s.size >= cap || s.cap < s.size || s.cap > 0x1000) return;
+    if (s.cap > 15) { if (!rd_mem(s.u.ptr, out, s.size)) { out[0] = 0; return; } }
+    else memcpy(out, s.u.buf, s.size);
+    out[s.size] = 0;
+    for (char *c = out; *c; c++) if ((unsigned char)*c < 32 || (unsigned char)*c > 126) { out[0] = 0; return; }
+}
+static void tp_action_note(uint8_t *action, TpInstr *i, const char *how)
+{
+    if (!action || !i) return;
+    for (int k = 0; k < TP_MAXACT; k++) if (g_jumpAct[k].action == action) { if (g_jumpAct[k].instr != i) g_jumpAct[k].instr = i; return; }
+    for (int k = 0; k < TP_MAXACT; k++)
+        if (!InterlockedCompareExchangePointer((void *volatile *)&g_jumpAct[k].action, TP_ACT_CLAIM, NULL)) {
+            g_jumpAct[k].instr = i; MemoryBarrier();
+            g_jumpAct[k].action = action;
+            char nm[64]; tp_action_name(action, nm, sizeof nm);
+            logf_("ai jump: action %p \"%s\" holds {teleport} (min_radius %g m, max_radius %g m; %s) - entry %d%s", (void *)action, nm,
+                  i->minRadius, i->maxRadius, how, k + 1, k ? "; AI jumps use the first live entry" : " (the one AI jumps use)");
+            return;
+        }
+}
+static void tp_action_drop(const TpInstr *i)
+{
+    for (int k = 0; k < TP_MAXACT; k++)
+        if (g_jumpAct[k].instr == i && g_jumpAct[k].action > TP_ACT_CLAIM) { g_jumpAct[k].instr = NULL; MemoryBarrier(); g_jumpAct[k].action = NULL; }
+}
+static uint8_t *tp_jump_action(TpInstr **pi)
+{
+    for (int k = 0; k < TP_MAXACT; k++) {
+        uint8_t *a = g_jumpAct[k].action; TpInstr *i = g_jumpAct[k].instr;
+        if (a > TP_ACT_CLAIM && i && tp_find_instr(a) == i) { *pi = i; return a; }
+    }
+    return NULL;
+}
+
 static int g_evLogged, g_netEvents = 1, g_netLogged;
 static void fire_event(void *entity, const char *name, int net)
 {
@@ -263,7 +312,7 @@ static void *tp_order_dtor(TpOrder *o, unsigned flags)
 /* ------------------------------------------------------------------------------------ */
 /* instruction vtable                                                                   */
 /* ------------------------------------------------------------------------------------ */
-static void *tp_instr_dtor(TpInstr *i, unsigned flags) { if (flags & 1) g_engineDelete(i, sizeof *i); return i; }
+static void *tp_instr_dtor(TpInstr *i, unsigned flags) { tp_action_drop(i); if (flags & 1) g_engineDelete(i, sizeof *i); return i; }
 static uint8_t tp_instr_ready(TpInstr *i) { (void)i; return 1; }
 
 static void tp_instr_parse(TpInstr *i, void *reader)
@@ -375,7 +424,8 @@ static int tp_has_tag(const uint8_t *entity, const char *name)
 /* slot 3: execute(this, action, order, entity, target, flagF0) -> bool */
 static uint8_t tp_instr_execute(TpInstr *i, uint8_t *action, uint8_t *order, uint8_t *entity, uint8_t *target, uint8_t *f0)
 {
-    (void)action; (void)f0;
+    (void)f0;
+    tp_action_note(action, i, "run");                        /* 0.2.15 */
     if (!order || !target || !tp_entity_ok(entity)) { logf_("{teleport}: not a living human - action failed"); return 0; }
     if (*(int32_t *)(target + TGT_TYPE) != TGT_GROUND) { logf_("{teleport}: target is not a ground point (add {target ground} to the action) - action failed"); return 0; }
     if (g_cdTag[0] && tp_has_tag(entity, g_cdTag)) {         /* 0.2.10: on cooldown - tell the script, do nothing */
@@ -540,6 +590,7 @@ static uint8_t hook_is_applicable(uint8_t *action, uint8_t *flag, uint8_t *entit
     if (!r) return 0;
     TpInstr *i = tp_find_instr(action);
     if (!i) return r;
+    tp_action_note(action, i, "cursor");                     /* 0.2.15 */
     if (tp_is_locked(entity)) return r;                      /* the running order re-checks every tick: keep it going */
     tp_aim(entity);                                          /* before the range test: the rings show for an out-of-range cursor too */
     if (!entity || !target || *(int32_t *)(target + TGT_TYPE) != TGT_GROUND) return 0;
@@ -584,6 +635,80 @@ static uint64_t hook_give_order(uint8_t *entity, void **order, void *ctx)
     return g_giveOrderOrig(entity, order, ctx);
 }
 
+/* ------------------------------------------------------------------------------------ */
+/* 0.2.15: AI jump                                                                      */
+/* ------------------------------------------------------------------------------------ */
+/* {instructions} parser hook (eInstructions vt slot 1): after the engine has parsed a block, an eCustom action whose
+   block holds a {teleport} is noted. The holder is a member of the action (see find_ai_jump); the eCustom vptr is
+   checked through ReadProcessMemory because other classes hold an eInstructions too. */
+static InstrParseFn g_instrParseOrig; static int g_parseOddLogged;
+static uint64_t hook_instr_parse(uint8_t *self, void *reader)
+{
+    uint64_t r = g_instrParseOrig(self, reader);
+    TpInstr **b = *(TpInstr ***)(self + 8), **e = *(TpInstr ***)(self + 0x10);
+    if (!b || e <= b || e - b > 256) return r;
+    for (; b < e; b++) {
+        if (!*b || (*b)->vt != g_instrVt || (*b)->magic != TP_MAGIC) continue;
+        uint8_t *action = self - (g_instrBegOff - 8); void *vp = NULL;
+        if (rd_mem(action, &vp, sizeof vp) && vp == (void *)g_vtCustomAction) tp_action_note(action, *b, "parsed");
+        else if (g_parseOddLogged < 4) { g_parseOddLogged++; logf_("ai jump: a {teleport} instruction was parsed outside an eCustom action (holder %p) - not usable for AI jumps", (void *)self); }
+        break;
+    }
+    return r;
+}
+
+/* gem_teleport_can_jump / gem_teleport_jump: for GEM Melee (bots using the jump pack). Both must be called on the
+   engine thread, inside the simulation quant (GEM Melee calls them from its weapon-pick hook). xyz = the landing point in
+   world units (z = ground height there; the instruction scatters it like a click).
+     can_jump: silent test, fires no event and logs nothing. 1 = a jump there would be accepted now. 0 = feature off or no
+       jump action known, -1 = not a living human, -2 = already jumping (locked), -3 = carries the cooldown tag,
+       -4 = nearer than the action's min_radius, -5 = beyond max_radius, -6 = the action does not apply to the unit
+       (engine test: unit kind, item gate, target kind), -8 = called on another thread.
+     jump: the same tests, then the engine's own click path (see find_ai_jump): a ground Target, flag byte 0, order
+       params { 1 | 4, stamp } and the action's Execute (vt slot 17), which builds the eCustomActionOrder and hands it to
+       Entity::GiveOrder. 1 = the order was accepted, -7 = the engine refused it, else the codes above. */
+static int g_aiJump = 1, g_aiLogged, g_aiTidLogged;
+static int tp_jump_try(uint8_t *e, const float *xyz, int go)
+{
+    if (!g_aiJump || !g_okAiJump || !g_instrInstalled || !e || !xyz) return 0;
+    if (g_engineTid && GetCurrentThreadId() != g_engineTid) {
+        if (g_aiTidLogged < 3) { g_aiTidLogged++; logf_("ai jump: called on thread %lu, the engine thread is %lu - refused", GetCurrentThreadId(), g_engineTid); }
+        return -8;
+    }
+    TpInstr *i = NULL; uint8_t *action = tp_jump_action(&i);
+    if (!action) return 0;
+    if (!tp_entity_ok(e)) return -1;
+    if (tp_is_locked(e)) return -2;
+    if (g_cdTag[0] && tp_has_tag(e, g_cdTag)) return -3;
+    float d = tp_dist2d(e, xyz);
+    if (d < i->minRadius * *g_worldScale) return -4;
+    if (d > i->maxRadius * *g_worldScale) return -5;
+    __attribute__((aligned(16))) uint8_t tgt[0x100];
+    memset(tgt, 0, sizeof tgt);
+    g_targetCtor(tgt);
+    g_targetSetGround(tgt, xyz);
+    uint8_t flag = 0; int r = 1;
+    IsApplicableFn app = g_isApplicableOrig ? g_isApplicableOrig : (IsApplicableFn)g_vtCustomAction[15];
+    if (!app(action, &flag, e, tgt)) r = -6;                  /* the engine's own test, without this DLL's cursor hook (no aim event) */
+    else if (go) {
+        uint32_t params[2] = { 1, *g_orderStamp };
+        if (!(action[g_actQueueOff] & 1)) params[0] |= 4;     /* as a plain click: the unit's queue is dropped first */
+        uint64_t o = ((CustomExecFn)(*(void ***)action)[17])(action, e, tgt, &flag, params);
+        r = o ? 1 : -7;
+        if (g_verbose && g_aiLogged < 200) {
+            const float *p = (const float *)(e + ENT_POS);
+            g_aiLogged++;
+            logf_("ai jump: unit %p (%.1f %.1f %.1f) -> (%.1f %.1f %.1f), %.1f units, order %p (flags %u, stamp %u)%s",
+                  (void *)e, p[0], p[1], p[2], xyz[0], xyz[1], xyz[2], d, (void *)(uintptr_t)o, params[0], params[1], o ? "" : " - REFUSED by the engine");
+            if (g_aiLogged == 200) logf_("(further AI jumps not logged)");
+        }
+    }
+    g_targetDtor(tgt);
+    return r;
+}
+__declspec(dllexport) int gem_teleport_can_jump(void *entity, const float *xyz) { return tp_jump_try((uint8_t *)entity, xyz, 0); }
+__declspec(dllexport) int gem_teleport_jump(void *entity, const float *xyz)     { return tp_jump_try((uint8_t *)entity, xyz, 1); }
+
 static int g_dmgLogged;
 static int tp_damage_skip(void *entity)
 {
@@ -625,6 +750,14 @@ static void install_hooks(void)
         g_okInvuln = n == g_nDamage;
         logf_("invulnerable while teleporting  %s (%d/%d damage classes)", g_okInvuln ? "ON" : "PARTIAL", n, g_nDamage);
     } else logf_("invulnerable while teleporting  off (ini)");
+    /* 0.2.15: AI jump. The parser hook only notes actions; a failure of anything here leaves the click path as it was. */
+    if (!g_aiJump) logf_("AI jump (gem_teleport_jump)    off (ini ai_jump=0)");
+    else if (!g_okAiJump) logf_("AI jump (gem_teleport_jump)    OFF (engine code not recognised, see the 'ai jump:' line above)");
+    else {
+        int okParse = g_okParseHook && vt_hook(g_vtInstructions, 1, (void *)hook_instr_parse, (void **)&g_instrParseOrig);
+        logf_("AI jump (gem_teleport_jump)    ON (exports gem_teleport_can_jump / gem_teleport_jump; jump action noted %s)",
+              okParse ? "when its file is parsed" : "at its first use by a player only: parser hook not installed");
+    }
     watch_install();
 }
 

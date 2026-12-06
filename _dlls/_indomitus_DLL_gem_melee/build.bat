@@ -79,7 +79,7 @@ if not exist "..\..\launcher\payload\" (
 copy /y out\dll\gem_melee.dll "..\..\launcher\payload\" >nul || exit /b 1
 copy /y out\dll\gem_melee.ini "..\..\launcher\payload\" >nul || exit /b 1
 echo copied gem_melee.dll + gem_melee.ini into launcher\payload\ - now run build_zig.bat in the launcher folder
-echo   GEM Melee needs GEM Teleport 0.2.14 beside it, and no gem_meleestance / gem_meleechase / gem_penfilter dll
+echo   GEM Melee 0.1.31 needs GEM Teleport 0.2.15 beside it (the AI jump pack jumps), and no gem_meleestance / gem_meleechase / gem_penfilter dll
 exit /b 0
 
 :failed

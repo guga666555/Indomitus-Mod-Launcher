@@ -32,6 +32,8 @@ summary=Melee stance, charges and the automatic melee draw for infantry, melee c
 - Units with both melee and ranged weapons choose by the def props `ai_prioritize_melee` / `ai_prioritize_ranged`. The same words as entity tags switch it during the battle, and `melee_hold` keeps a unit at range (the vehicle melee button).
 - A walker with the tag `chassis_halt` stops dead whenever its chassis goes off (melee swing, engine or leg break, stun) instead of rolling on for up to 2 s. Meant for dreadnoughts, Knights and stalk tanks; creatures on a foot chassis (ogryns) are not affected.
 - Aircraft (tag `air_vehicle`) are never melee targets.
+- Allies are never melee targets either: who counts as an enemy is read from the game's own alliance table at every charge, draw and order.
+- AI soldiers with a jump pack (breed tag `jetpack_unit`) use it by themselves: they jump at enemy infantry and vehicles 22 to 45 m away, land just short of them and attack. They do not jump at walkers (`chassis_halt`), aircraft or vehicles with the def prop `superheavy`. A player's own units only jump when ordered. Needs GEM Teleport.
 - The AI does not fire `pierce` ammo at vehicle armour it cannot penetrate from where it stands, and aims at the most important part it can penetrate. Melee ammo is never filtered. A raised Knight ion shield panel (volume tag `ion`) can always be shot.
 - Needs GEM ContactDamage (melee hits on vehicles crash without it). Every player of a multiplayer match and the server need the same build.
 
@@ -172,6 +174,19 @@ summary=A `{teleport}` instruction for action buttons: the jump pack.
 - A soldier given an action with `{teleport}` is locked, moved to the clicked ground point and released. The mod's animations and effects cover the flight.
 - `{spread M}` scatters the soldiers of a squad within M metres of the click.
 - The jump's script events also reach the players of a dedicated-server match.
+- AI units can jump too: GEM Melee picks who jumps at what, and the jump is the same order a player's click gives, with the same effects, lock and cooldown.
+
+; ---------------------------------------------------------------- conquest
+
+[gem_defdoctrine]
+name=DefDoctrine
+group=Conquest
+summary=Conquest: the defenders the game places on a map come from one regiment instead of a mix of all of them.
+- When the AI defends, its garrison is the regiment (doctrine) the AI army plays in that battle: Cadian, Elysian, Krieg or Steel Legion for the Imperial Guard, Blood Pact or Death Guard for the Traitor Guard.
+- When you defend, your garrison is the regiment you have spent the most research points on.
+- While that regiment has no soldier at the current research stage, the Imperial Guard garrison is the PDF (units named `ig_pdf_`). The same when you have researched no doctrine yet.
+- A regiment is told by the start of the unit name (`ig_`, `ely_`, `dk_`, `sl_`, `bp_`, `dg_`). Emplaced guns are not filtered.
+- Only in the game and the host server; the editor has no Conquest.
 
 ; ---------------------------------------------------------------- scripting
 

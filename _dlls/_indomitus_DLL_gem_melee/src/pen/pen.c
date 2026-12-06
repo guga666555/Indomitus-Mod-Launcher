@@ -2076,6 +2076,12 @@ static void install_at(uint8_t *base)
 {
     if (!cfg_enabled) { logf_("[GEM PenFilter %s] Enabled=0, not installed", PF_VERSION); return; }
     find_all(base, &S);
+    {   /* gem_melee 0.1.30: hand the relation test to the stance part (test rcx,rcx; je; movzx eax,byte [rcx+0DA8h]) */
+        static const uint8_t sig[] = { 0x48, 0x85, 0xC9, 0x74 }, sig2[] = { 0x0F, 0xB6, 0x81, 0xA8, 0x0D, 0x00, 0x00 };
+        uint8_t *r = S.err_arm ? NULL : S.relof;
+        core_not_ally = (r && !memcmp(r, sig, sizeof sig) && !memcmp(r + 5, sig2, sizeof sig2)) ? (uint8_t (*)(void *, void *))r : NULL;
+        logf_("[GEM PenFilter %s] relation test for the stance part: %s", PF_VERSION, core_not_ally ? "ON" : "NOT FOUND (stance falls back to owner pairs)");
+    }
     logf_("[GEM PenFilter %s] finders:", PF_VERSION);
     log_sites();
     int core = !S.err_ai && !S.err_arm && !S.err_clk;

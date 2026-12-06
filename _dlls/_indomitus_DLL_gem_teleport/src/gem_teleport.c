@@ -31,9 +31,13 @@
  *   tp/teleport.c    the {teleport} instruction, the teleport sub-order, the lock, the hooks
  *   tp/crashlog.c    crash / process-exit logging                              (same as GEM Fauna)
  *   tp/main.c        init sequence, registry watch thread, DllMain
- *   tp/test_main.c   TP_TEST only: offline finder check against exe files (tests/run_offline_check.sh)
+ *   tp/test_main.c   TP_TEST only: offline finder check against exe files (tests/run_offline_check.sh / .py)
+ *
+ * 0.2.15: exports gem_teleport_can_jump / gem_teleport_jump start a jump for a unit without a click (bots, called by
+ * GEM Melee) through the engine's own custom-action order; see tp/engine.c find_ai_jump and tp/teleport.c.
  *
  * Build: build.bat (zig cc).  Offline check: sh tests/run_offline_check.sh <game> <editor> <server>
+ *        or, on Windows, python tests\run_offline_check.py (zig cc, the three exes of GOH_BIN)
  */
 #ifndef TP_TEST
 #include <windows.h>
@@ -42,7 +46,11 @@
 #include <stdlib.h>
 #else
 #include <stdlib.h>
+#ifdef _WIN32
+#include <windows.h>          /* 0.2.15: the offline check also builds on Windows (tests\run_offline_check.py) */
+#else
 #include <sys/mman.h>
+#endif
 #endif
 #include <stdio.h>
 #include <stdint.h>
@@ -50,7 +58,7 @@
 #include <stdarg.h>
 #include <math.h>
 
-#define FX_VERSION "0.2.14"
+#define FX_VERSION "0.2.15"
 #define FX_NAME    "GEM Teleport"
 #define FX_INI     L"\\gem_teleport.ini"
 #define FX_LOG     L"\\gem_teleport.log"
