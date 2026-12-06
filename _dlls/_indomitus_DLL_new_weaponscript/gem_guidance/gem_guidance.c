@@ -21,13 +21,17 @@
  *            tick, intercept time from the closing geometry, capped at ini LeadMaxMs). Without turn_<N> such a round
  *            is steered by the dll at LockTurn deg/s.
  *   Rounds of weapons with neither tag run exactly the 1.1.2 code.
+ *   1.1.6, on a lock_on weapon:
+ *   "lock_air" (ini AirLockTag): the weapon is for aircraft only. A round whose lock is a ground point or an entity
+ *            carrying none of the ini AirTags script tags blows up in flight ini AirFuseMs after launch (the engine's
+ *            own detonate-at-position call, made inside Bullet::Quant).
  *
  * Hooks (chainable, see common\gem_common.h): SpawnBullet (shared with GEM Converge / GEM Overcharge) computes the
  * lock for the bullet about to be created, Bullet::Launch binds it to that bullet, Bullet::Quant (per bullet tick)
  * swaps the locked point into the aimer's target for the duration of the engine's guidance and does the drift.
  */
 #define GEM_NAME    "GEM Guidance"
-#define GEM_VERSION "1.1.5"
+#define GEM_VERSION "1.1.8"
 #define GEM_SECT    L"guidance"
 #include "../common/gem_common.h"
 
@@ -122,6 +126,16 @@ static int g_leadMaxMs = 3000;        /* 1.1.3: lock_lead looks at most this far
 static int g_seekerCone = 90;         /* 1.1.3: a turn_<N> / lock_lead round whose target is more than this many deg
                                          off its nose loses the lock for good and flies straight on (0 = never) */
 
+/* 1.1.6: air-only weapons */
+static char g_airLockTag[64] = "lock_air";
+static size_t g_airLockTagLen;
+#define AIR_MAXTAGS 8
+static char g_airTags[AIR_MAXTAGS][48];
+static int g_airTagCount;
+static int g_airFuseMs = 250;
+
+static int stuff_has_tag_n(const uint8_t *stuff, const char *tag, size_t tl);
+
 static int has_lock_tag(const uint8_t *stuff)
 {
     const uint8_t *b = *(const uint8_t *const *)(stuff + g_stuffTagsBeg), *e = *(const uint8_t *const *)(stuff + g_stuffTagsEnd);
@@ -156,6 +170,8 @@ typedef struct {
     int havePrev;        /* prevT holds last tick's target point */
     float prevT[3];      /* target point one tick ago (target velocity) */
     int useVol;          /* 1.1.5: off / point are relative to the centre of the entity's volumes, not its origin */
+    int fuse;            /* 1.1.6: lock_air weapon and the lock is not an aircraft: blow up at AirFuseMs */
+    int ageMs;           /* 1.1.6: quant ms since launch (counted for fuse rounds only) */
     float start[3];      /* launch origin (drift distance; origin itself is rebased by dll steering) */
 } Lock;
 #define MAX_LOCKS 64
@@ -276,11 +292,183 @@ static int ent_vol_centre(const void *ent, float *out)
     return 1;
 }
 
+/* ---- 1.1.6: air-only weapons ---------------------------------------------------------- */
+/* entity script tags (same finder as GEM NoProne / GEM Overcharge): action table { "tags", ctor } -> eval: add rdx,imm32 */
+static uint32_t g_entTagsOff;
+#define TC_SELF_A   0x308   /* TagContainer: owner back-pointers (== container itself) */
+#define TC_SELF_B   0x310
+#define TC_VEC_BEG  0x318
+#define TC_VEC_END  0x320
+static int find_entity_tags_off(void)
+{
+    uint8_t *ctor = NULL; int hits = 0;
+    g_entTagsOff = 0;
+    for (size_t i = 0; i + 16 <= g_data.n; i += 8) {
+        uint8_t *str = *(uint8_t **)(g_data.p + i), *fn = *(uint8_t **)(g_data.p + i + 8);
+        if (!in_rdata(str) || !in_text(fn)) continue;
+        if (memcmp(str, "tags", 5) || str[-1] != 0) continue;
+        ctor = fn; hits++;
+    }
+    if (hits != 1) { logf_("entity tags: action table entry %s", hits ? "ambiguous" : "not found"); return 0; }
+    uint8_t *vt = NULL;
+    for (uint8_t *p = ctor; p < ctor + 0x80; p++)
+        if (p[0] == 0x48 && p[1] == 0x8D && p[2] == 0x05) { vt = p + 7 + *(int32_t *)(p + 3); break; }
+    if (!vt || !in_rdata(vt)) { logf_("entity tags: vtable not found"); return 0; }
+    uint8_t *ev = *(uint8_t **)(vt + 8);
+    if (!in_text(ev)) { logf_("entity tags: eval not in .text"); return 0; }
+    for (uint8_t *q = ev; q < ev + 0x100; q++)
+        if (q[0] == 0x48 && q[1] == 0x81 && q[2] == 0xC2) { g_entTagsOff = *(uint32_t *)(q + 3); break; }
+    if (g_entTagsOff < 0x100 || g_entTagsOff > 0x400) { logf_("entity tags: container offset not found"); g_entTagsOff = 0; return 0; }
+    return 1;
+}
+
+/* the entity carries one of the AirTags; guarded reads only (called inside SpawnBullet, the engine's own shot) */
+static int ent_is_air(const void *ent)
+{
+    if (!ent || !g_entTagsOff) return 0;
+    const uint8_t *c = (const uint8_t *)ent + g_entTagsOff, *a = NULL, *b = NULL, *vb = NULL, *ve = NULL;
+    if (!rd_mem(c + TC_SELF_A, &a, 8) || !rd_mem(c + TC_SELF_B, &b, 8) || a != c || b != c) return 0;
+    if (!rd_mem(c + TC_VEC_BEG, &vb, 8) || !rd_mem(c + TC_VEC_END, &ve, 8) || !vb || ve < vb || (size_t)(ve - vb) > TAG_SIZE * 256) return 0;
+    char s[48];
+    for (const uint8_t *t = vb; t < ve; t += TAG_SIZE) {
+        if (!rd_msstr(t + TAG_STR, s, sizeof s)) continue;
+        for (int i = 0; i < g_airTagCount; i++) if (!_stricmp(s, g_airTags[i])) return 1;
+    }
+    return 0;
+}
+
+/* The engine's "end this round, optionally exploding at a point": Bullet::Quant calls it when a round leaves the
+   map or passes its max distance:
+     mov r9b,1 ; lea r8,[rip+zero3] ; xor edx,edx ; mov rcx,rdi ; call F ; xor al,al        (no explosion, finish)
+   F(bullet, char explode, const float3 *pos, char finish): network event when the round is synced, owner notify,
+   explode -> detonate event at pos, finish -> the bullet's end routine; Quant then returns 0. Same code in the
+   1.069 game (exe+0x84B380, site exe+0x84A22E), editor (exe+0x6C68B0) and server (exe+0x65DC20). */
+typedef void (*BulletEndFn)(void *bullet, char explode, const float *pos, char finish);
+static BulletEndFn g_bulletEnd;
+static int find_bullet_end(void)
+{
+    g_bulletEnd = NULL;
+    uint8_t *q = (uint8_t *)g_bulletQuant, *hit = NULL; int hits = 0;
+    if (!q) return 0;
+    for (uint8_t *p = q + 0x40; p < q + 0x2400 && in_text(p + 24); p++)
+        if (p[0] == 0x41 && p[1] == 0xB1 && p[2] == 0x01 && p[3] == 0x4C && p[4] == 0x8D && p[5] == 0x05 &&
+            p[10] == 0x33 && p[11] == 0xD2 && p[12] == 0x48 && p[13] == 0x8B && (p[14] & 0xF8) == 0xC8 && p[15] == 0xE8 &&
+            p[20] == 0x32 && p[21] == 0xC0) { hit = p; hits++; }
+    if (hits != 1) { logf_("bullet end routine not found (%s): lock_air rounds do not blow up", hits ? "ambiguous" : "no match"); return 0; }
+    uint8_t *f = hit + 20 + *(int32_t *)(hit + 16);
+    static const uint8_t head[] = { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x48, 0x89, 0x7C, 0x24, 0x18, 0x55, 0x41, 0x56, 0x41, 0x57 };
+    if (!in_text(f) || memcmp(f, head, sizeof head)) { logf_("bullet end routine: unexpected code at the call target: lock_air rounds do not blow up"); return 0; }
+    g_bulletEnd = (BulletEndFn)f;
+    logf_("bullet end routine @ exe+0x%llX", (unsigned long long)(f - g_base));
+    return 1;
+}
+
+/* 1.1.7: the engine's "explode here and end": sync event with the position, blast on everything in reach (the ammo's
+   blast list), terrain event with the blast power, then the end routine. The hit processing calls it right before the
+   end routine with explode = 0, finish = 0:
+     mov rcx,r15 ; call X ; xor r9d,r9d ; lea r8,[rip+zero3] ; xor edx,edx ; mov rcx,r15 ; call F
+   Game exe+0x848580 (site exe+0x84AE25), editor exe+0x6C3AA0, server exe+0x65AE40 (1.069). The end routine alone
+   (1.1.6) only removed the round: its explode flag raises a terrain event with blast power 0. */
+typedef void (*BulletExplodeFn)(void *bullet);
+static BulletExplodeFn g_bulletExplode;
+static int find_bullet_explode(void)
+{
+    g_bulletExplode = NULL;
+    if (!g_bulletEnd) return 0;
+    uint8_t *hit = NULL; int hits = 0;
+    for (uint8_t *p = g_text.p; p + 28 <= g_text.p + g_text.n; p++)
+        if (p[3] == 0xE8 && p[8] == 0x45 && p[9] == 0x33 && p[10] == 0xC9 && p[11] == 0x4C && p[12] == 0x8D && p[13] == 0x05 &&
+            p[18] == 0x33 && p[19] == 0xD2 && p[23] == 0xE8 && (p[0] == 0x48 || p[0] == 0x49) && p[1] == 0x8B && (p[2] & 0xF8) == 0xC8 &&
+            p[20] == p[0] && p[21] == 0x8B && p[22] == p[2] && p + 28 + *(int32_t *)(p + 24) == (uint8_t *)g_bulletEnd) { hit = p; hits++; }
+    if (hits != 1) { logf_("bullet explode routine not found (%s)", hits ? "ambiguous" : "no match"); return 0; }
+    uint8_t *f = hit + 8 + *(int32_t *)(hit + 4);
+    static const uint8_t fin[] = { 0xB2, 0x01, 0x48, 0x8B, 0xCF, 0xE8 };     /* mov dl,1 ; mov rcx,rdi ; call end */
+    int ok = 0;
+    if (in_text(f) && in_text(f + 0x600))
+        for (uint8_t *q = f; q < f + 0x600 && !ok; q++) ok = !memcmp(q, fin, sizeof fin);
+    if (!ok) { logf_("bullet explode routine: unexpected code at the call target"); return 0; }
+    g_bulletExplode = (BulletExplodeFn)f;
+    logf_("bullet explode routine @ exe+0x%llX", (unsigned long long)(f - g_base));
+    return 1;
+}
+
+/* 1.1.8: script event on the firing unit when a lock_air weapon fires at a lock that is not an aircraft (the mod shows
+   a Damage_Report). The engine's "throw_off_end" site, as GEM BoardFilter / GEM RepairFilter use it:
+     lea rdx,"throw_off_end"; lea rcx,tag; call TagCtor; ... mov rdx,rXX; lea rcx,[rsp+x]; call CtxCtor;
+     lea rdx,tag; mov rcx,rax; call Fire; lea rcx,[rsp+x]; call CtxDtor */
+typedef void *(*EvTagCtorFn)(void *tag, const char *name);
+typedef void *(*EvCtxCtorFn)(void *buf, const void *ent);
+typedef void  (*EvFireFn)(void *ctx, const void *tag);
+typedef void  (*EvCtxDtorFn)(void *buf);
+static EvTagCtorFn f_evTagCtor; static EvCtxCtorFn f_evCtxCtor; static EvFireFn f_evFire; static EvCtxDtorFn f_evCtxDtor;
+static char g_airEvent[64] = "lock_air_refused";
+static uint8_t *ev_d32(uint8_t *p) { return p + 4 + *(int32_t *)p; }
+static uint8_t *ev_skip_nop(uint8_t *p) { while (*p == 0x90) p++; return p; }
+static int find_event(void)
+{
+    static const char name[] = "\0throw_off_end";
+    uint8_t *str = NULL;
+    f_evFire = NULL;
+    for (uint8_t *p = g_rdata.p; p + sizeof name <= g_rdata.p + g_rdata.n; p++)
+        if (!memcmp(p, name, sizeof name)) { str = p + 1; break; }
+    if (!str) { logf_("script event: throw_off_end string not found"); return 0; }
+    for (uint8_t *p = g_text.p; p + 0x80 <= g_text.p + g_text.n; p++) {
+        if (p[0] != 0x48 || p[1] != 0x8D || p[2] != 0x15 || ev_d32(p + 3) != str) continue;
+        uint8_t *q = ev_skip_nop(p + 7);
+        if (q[0] != 0x48 || q[1] != 0x8D || q[2] != 0x0D) continue;
+        uint8_t *tag = ev_d32(q + 3); q = ev_skip_nop(q + 7);
+        if (q[0] != 0xE8) continue;
+        uint8_t *tagctor = ev_d32(q + 1); q += 5;
+        for (uint8_t *r = q; r < q + 0x40; r++) {
+            uint8_t *x = r;
+            if (x[0] != 0x48 || x[1] != 0x8B || (x[2] & 0xF8) != 0xD0) continue;
+            x = ev_skip_nop(x + 3);
+            if (x[0] != 0x48 || x[1] != 0x8D || x[2] != 0x4C || x[3] != 0x24) continue;
+            x = ev_skip_nop(x + 5);
+            if (x[0] != 0xE8) continue;
+            uint8_t *ctx = ev_d32(x + 1); x = ev_skip_nop(x + 5);
+            if (x[0] != 0x48 || x[1] != 0x8D || x[2] != 0x15 || ev_d32(x + 3) != tag) continue;
+            x = ev_skip_nop(x + 7);
+            if (x[0] != 0x48 || x[1] != 0x8B || x[2] != 0xC8) continue;
+            x = ev_skip_nop(x + 3);
+            if (x[0] != 0xE8) continue;
+            uint8_t *fire = ev_d32(x + 1); x = ev_skip_nop(x + 5);
+            if (x[0] != 0x48 || x[1] != 0x8D || x[2] != 0x4C || x[3] != 0x24) continue;
+            x = ev_skip_nop(x + 5);
+            if (x[0] != 0xE8) continue;
+            uint8_t *dtor = ev_d32(x + 1);
+            if (!in_text(tagctor) || !in_text(ctx) || !in_text(fire) || !in_text(dtor)) continue;
+            f_evTagCtor = (EvTagCtorFn)tagctor; f_evCtxCtor = (EvCtxCtorFn)ctx; f_evFire = (EvFireFn)fire; f_evCtxDtor = (EvCtxDtorFn)dtor;
+            return 1;
+        }
+    }
+    logf_("script event: fire sequence not found");
+    return 0;
+}
+static __attribute__((aligned(16))) uint8_t g_evTag[0x80];   /* engine Tag is 0x60 bytes */
+static int g_evTagReady;
+static const void *g_pendingOwner;      /* the firing unit of the pending lock (event target) */
+/* called inside SpawnBullet (the engine's own shot, simulation thread), after the bullet exists */
+static void fire_air_event(const void *owner)
+{
+#ifndef GEM_TEST
+    if (!f_evFire || !g_airEvent[0] || !owner) return;
+    if (!g_evTagReady) { f_evTagCtor(g_evTag, g_airEvent); g_evTagReady = 1; }   /* lazy: engine statics not ready at inject */
+    __attribute__((aligned(16))) uint8_t buf[0x400];                              /* engine context is >= 0x18C bytes */
+    void *ctx = f_evCtxCtor(buf, owner);
+    f_evFire(ctx, g_evTag);
+    f_evCtxDtor(buf);
+#else
+    (void)owner;
+#endif
+}
+
 static void lock_target(const uint8_t *weapon, const double *aim)
 {
     memset(&g_pending, 0, sizeof g_pending);
     g_pending.point[0] = (float)aim[0]; g_pending.point[1] = (float)aim[1]; g_pending.point[2] = (float)aim[2];
     const uint8_t *owner = *(const uint8_t *const *)(weapon + g_ownerOff);
+    g_pendingOwner = owner;
     uint8_t *beg = NULL, *end = NULL;
     rd_mem(g_hitVec, &beg, 8); rd_mem(g_hitVec + 8, &end, 8);
     char name[96] = "";
@@ -327,9 +515,14 @@ static void lock_target(const uint8_t *weapon, const double *aim)
         for (int i = 0; i < 3; i++) g_pending.point[i] = vc[i] + g_pending.off[i];
         g_pending.useVol = 1;
     }
+    /* 1.1.6: an air-only weapon locked on something that is not an aircraft */
+    const uint8_t *wstuff116 = NULL;
+    if (g_bulletExplode && g_airLockTagLen && rd_mem(weapon + g_stuffOff, &wstuff116, 8) && wstuff116 &&
+        stuff_has_tag_n(wstuff116, g_airLockTag, g_airLockTagLen) && !ent_is_air(g_pending.ent)) g_pending.fuse = 1;
     g_pendingLock = 1;
     if (g_lockLog > 0) {
         g_lockLog--;
+        if (g_pending.fuse) logf_("lock_air: the lock below is not an aircraft, the round blows up %d ms after launch", g_airFuseMs);
         int type = -1; if (beg && end > beg) rd_mem(beg, &type, 4);
         logf_("lock: %s%s%s at %.1f %.1f %.1f (%d hit records, first type %d)", g_pending.ent ? name : "ground point", ordered ? " (order target)" : "",
               g_pending.useVol ? " (volume centre)" : "",
@@ -364,6 +557,8 @@ static char hook_spawn_bullet(void *shooter, int syncIdx, float *zero, float *di
     lock_target(weapon, aim);
     char r = g_spawnBulletOrig(shooter, syncIdx, zero, dir);
     g_pendingLock = 0;
+    if (g_pending.fuse) fire_air_event(g_pendingOwner);     /* 1.1.8 */
+    g_pendingOwner = NULL;
     return r;
 }
 
@@ -450,6 +645,8 @@ static const DriftTagCache *stuff_tag_info(const uint8_t *stuff)
 
 static int stuff_drift(const uint8_t *stuff) { return stuff_tag_info(stuff)->n; }
 
+static int stuff_has_tag(const uint8_t *stuff, const char *tag);
+static int stuff_has_tag_n(const uint8_t *stuff, const char *tag, size_t tl) { (void)tl; return stuff_has_tag(stuff, tag); }
 /* 1.1.3: ammo stuff carries the vanilla "atgm" tag (read once per locked round) */
 static int stuff_has_tag(const uint8_t *stuff, const char *tag)
 {
@@ -696,6 +893,21 @@ static char hook_bullet_quant(void *bullet)
     }
     uint8_t *b = (uint8_t *)bullet;
     if (memcmp(l->origin, b + BUL_ORIGIN, 12) && !l->fallback) { lock_drop(l); return g_bulletQuantOrig(bullet); }   /* slot reused */
+    /* 1.1.6: air-only weapon, lock is not an aircraft: explode in flight at AirFuseMs. Same call and return as the
+       engine's own max-distance end inside this function (skipped while the round is being relaunched / finished) */
+    if (l->fuse && g_bulletExplode) {
+        int ms = 0; if (g_quantMs) rd_mem(g_quantMs, &ms, 4);
+        if (ms <= 0 || ms > 1000) ms = 50;
+        l->ageMs += ms;
+        if (l->ageMs >= g_airFuseMs && !(*(uint16_t *)(b + BUL_FLAGS) & 0x405)) {
+            float pos[3]; memcpy(pos, b + BUL_POS, 12);
+            if (g_lockLog > 0) logf_("lock_air: round blown up after %d ms at %.1f %.1f %.1f", l->ageMs, pos[0], pos[1], pos[2]);
+            lock_drop(l);
+            if (g_dregCount && (r = dreg_find(bullet)) != NULL) dreg_release(r);
+            g_bulletExplode(bullet);        /* 1.1.7: explodes at the round's position and ends it */
+            return 0;
+        }
+    }
     float tp[3]; lock_target_pos(l, tp);
     /* drift on a guided round: the engine flies it from its current position (no closed form to bend),
        so the lock point itself walks sideways with the distance flown -> the miss grows with range */
@@ -793,6 +1005,14 @@ static int setup(int install)
     }
     find_weapon_target();                             /* optional: without it only the sight-line lock */
     find_volumes();                                   /* optional: without it a lock follows the entity position */
+    /* optional, 1.1.6: without both a lock_air weapon is a plain lock_on weapon */
+    if (find_entity_tags_off() && find_bullet_end() && find_bullet_explode())
+        logf_("air-only lock-on               ON (weapon tag \"%s\": a lock without one of %d air tags blows the round up after %d ms; entity tags @ +0x%X)",
+              g_airLockTag, g_airTagCount, g_airFuseMs, g_entTagsOff);
+    else { g_bulletEnd = NULL; g_bulletExplode = NULL; logf_("air-only lock-on               OFF"); }
+    if (g_bulletExplode && g_airEvent[0] && find_event())
+        logf_("air-only lock-on warning       ON (script event \"%s\" on the firing unit, fire exe+0x%llX)", g_airEvent, (unsigned long long)((uint8_t *)f_evFire - g_base));
+    else { f_evFire = NULL; logf_("air-only lock-on warning       OFF"); }
     g_on = 1;
     logf_("lock-on guidance / drift       ON (stuff tag \"%s\" on the weapon + \"atgm\" on the ammo; fallback turn %g deg/s; drift_N up to %d deg per 100 units; multiplayer %s)",
           g_lockTag, g_lockTurn, g_driftMax, g_allowNet ? "allowed" : "off");
@@ -817,6 +1037,21 @@ static void read_config(void)
     g_seekerCone = ini_int("SeekerCone", 90);
     if (g_seekerCone < 0 || g_seekerCone >= 180) g_seekerCone = 0;
     g_allowNet = ini_int("AllowMultiplayer", 0);
+    ini_str("AirEvent", "lock_air_refused", g_airEvent, sizeof g_airEvent);     /* 1.1.8 */
+    /* 1.1.6 */
+    ini_str("AirLockTag", "lock_air", g_airLockTag, sizeof g_airLockTag);
+    g_airLockTagLen = strlen(g_airLockTag);
+    g_airFuseMs = ini_int("AirFuseMs", 250);
+    if (g_airFuseMs < 0) g_airFuseMs = 0;
+    char list[256]; ini_str("AirTags", "air_vehicle,valkyrie", list, sizeof list);
+    g_airTagCount = 0;
+    for (char *p = list; *p && g_airTagCount < AIR_MAXTAGS; ) {
+        while (*p == ',' || *p == ' ') p++;
+        char *e = p; while (*e && *e != ',' && *e != ' ') e++;
+        size_t n = (size_t)(e - p);
+        if (n && n < sizeof g_airTags[0]) { memcpy(g_airTags[g_airTagCount], p, n); g_airTags[g_airTagCount][n] = 0; g_airTagCount++; }
+        p = e;
+    }
 }
 
 #ifndef GEM_TEST

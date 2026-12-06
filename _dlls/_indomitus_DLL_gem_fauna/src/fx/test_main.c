@@ -36,6 +36,7 @@ int main(int argc, char **argv)
     printf("step pather class: %s\n", g_classSite ? "found" : "NOT found");
     ok &= find_ally_filter();
     ok &= find_dodge();
+    ok &= find_soldier_flee();
     printf("SetSelected: %s\n", g_setSelected ? "found" : "not found (optional)");
     printf("box create finder: %s\n", find_box_create() ? "found" : "NOT found");
     printf("--- bandage finders (simulation)\n");

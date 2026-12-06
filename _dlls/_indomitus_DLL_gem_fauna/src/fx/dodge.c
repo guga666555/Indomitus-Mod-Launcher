@@ -18,6 +18,17 @@
  *   - allies are skipped (they do not contact an AI fauna since 0.11.0) unless in direct control (fauna_dodge_allies);
  *   - a fauna with {props "fauna_no_dodge"} (fauna_dodge_never_prop) or "tank" never dodges.
  * Simulation (the host runs the AI).
+ *
+ * Soldiers and small fauna (0.14.0). A soldier gets out of the way of vehicles with the crush scanner of his root state
+ * (Human::eHS_RootGeneric holds an Actor::eCrushScannerVehicle). Every tick it walks the paths of the moving units and
+ * asks its slot 4 "can this unit run me over": vehicle class (flags bit3) with a chassis that is not of type 7. Fauna
+ * are vehicle class, so a soldier steps aside from every fauna whose path crosses him - and a fauna that walks up to a
+ * soldier to fight him has a path that ends on him. He keeps running away instead of fighting, and soldiers with melee
+ * weapons never engage it. That slot is replaced: a fauna whose {props "fauna_size<N>"} is below
+ * fauna_soldier_flee_min_size (3: sizes 1 and 2) is not a threat. A fauna without a size prop, every bigger fauna and
+ * every real vehicle keep the engine's answer. Only the soldier scanner's vtable is touched: the scanner of the
+ * non-human root state (Actor::eCrushScannerVehicleHuman) calls the engine function directly and is unchanged.
+ * Simulation: the answer comes from the def's props, the same on every machine of a network game.
  */
 
 typedef uint8_t (*CrushCondFn)(void *self);
@@ -63,6 +74,28 @@ static int find_dodge(void)
     g_dodgeVelSite = v;
     logf_("dodge: crush condition exe+0x%llX (call @ exe+0x%llX, unit [[this+0x%X]+0x%X]), threat tag test @ exe+0x%llX, moving test @ exe+0x%llX",
           EXE_OFF(C), EXE_OFF(g_dodgeCondSite), g_dodgeCtxOff, g_dodgeEntOff, EXE_OFF(g_dodgeCmpSite), EXE_OFF(g_dodgeVelSite));
+    return 1;
+}
+
+/* ---- soldiers and small fauna (0.14.0): the soldier crush scanner's "can this unit run me over" */
+typedef uint8_t (*SoldierThreatFn)(void *scanner, void *e);
+static void **g_fleeVt; static SoldierThreatFn g_fleeOrig;
+static int g_okFlee, g_fleeMinSize = 3;
+#define FLEE_SLOT 4
+
+static int find_soldier_flee(void)
+{
+    static const uint8_t own[] = { 0x48, 0x89, 0x51, 0x08, 0xC3 };                             /* slot 3: mov [rcx+8],rdx; ret (set owner) */
+    static const uint8_t thr[] = { 0x48, 0x83, 0xEC, 0x28, 0xF6, 0x42, ENT_FLAGS, 0x08, 0x74 };   /* slot 4: sub rsp,28h; test byte [rdx+30h],8; je */
+    void **vt = find_vtable_rtti(".?AVeCrushScannerVehicle@Actor@@");
+    if (!vt) { logf_("soldier flee: the soldier crush scanner class was not found"); return 0; }
+    uint8_t *s3 = (uint8_t *)vt[3], *s4 = (uint8_t *)vt[FLEE_SLOT];
+    if (!in_text(s3) || !in_text(s4) || memcmp(s3, own, sizeof own) || memcmp(s4, thr, sizeof thr)) {
+        logf_("soldier flee: the scanner's threat test (vtable exe+0x%llX slot %d) is not the code expected", EXE_OFF(vt), FLEE_SLOT);
+        return 0;
+    }
+    g_fleeVt = vt;
+    logf_("soldier flee: soldier crush scanner vtable exe+0x%llX, threat test (slot %d) exe+0x%llX", EXE_OFF(vt), FLEE_SLOT, EXE_OFF(s4));
     return 1;
 }
 
@@ -132,15 +165,23 @@ static uint8_t fx_dodge_cond(void *self)
     if (r && logged < 8) { logged++; logf_("dodge: fauna %p gets out of the way", e); }
     return r;
 }
-static int install_dodge(void)
+/* the size and never-dodge prop Tags, built once: dodge and the soldier rule both read sizes (needs g_tagCtorCStr) */
+static void size_tags_init(void)
 {
-    if (!g_tagCtorCStr) { logf_("dodge: no tag constructor"); return 0; }
+    static int done;
+    if (done) return;
+    done = 1;
     char nm[64];
     for (int i = 0; i < DODGE_SIZES; i++) {
         snprintf(nm, sizeof nm, "%s%d", g_sizePropPrefix, i + 1);
         g_tagCtorCStr(g_sizeTags[i], nm); g_sizeIds[i] = TAG_ID(g_sizeTags[i]);
     }
     if (g_dodgeNeverProp[0]) { g_tagCtorCStr(g_neverTag, g_dodgeNeverProp); g_neverId = TAG_ID(g_neverTag); }
+}
+static int install_dodge(void)
+{
+    if (!g_tagCtorCStr) { logf_("dodge: no tag constructor"); return 0; }
+    size_tags_init();
     void *o = NULL;
     if (!redirect_call(g_dodgeCmpSite, (void *)fx_dodge_cmp, &o, "dodge (threat tag test)")) return 0;
     g_dodgeCmpOrig = (TagCmpFn)o;
@@ -148,6 +189,25 @@ static int install_dodge(void)
     g_dodgeVelOrig = (VelocityFn)o;
     if (!redirect_call(g_dodgeCondSite, (void *)fx_dodge_cond, &o, "dodge (crush condition)")) return 0;
     g_dodgeCondOrig = (CrushCondFn)o;
+    return 1;
+}
+
+/* the soldier scanner's slot 4. The engine's answer stands unless the unit is a fauna with a size prop below the limit. */
+static uint8_t fx_soldier_threat(void *scanner, void *e)
+{
+    uint8_t r = g_fleeOrig(scanner, e);
+    if (!r || !is_fauna((const uint8_t *)e)) return r;
+    int s, nv, tk; def_size_info((const uint8_t *)e, &s, &nv, &tk);
+    if (!s || s >= g_fleeMinSize) return r;                       /* no size prop, or big enough to run a soldier over */
+    static int logged;
+    if (logged < 8) { logged++; logf_("soldier flee: a soldier does not get out of the way of fauna %p (size %d, below %d)", e, s, g_fleeMinSize); }
+    return 0;
+}
+static int install_soldier_flee(void)
+{
+    if (!g_tagCtorCStr) { logf_("soldier flee: no tag constructor"); return 0; }
+    size_tags_init();
+    if (!vt_hook(g_fleeVt, FLEE_SLOT, (void *)fx_soldier_threat, (void **)&g_fleeOrig)) { logf_("soldier flee: the vtable slot could not be written"); return 0; }
     return 1;
 }
 #endif /* FX_TEST */

@@ -88,7 +88,7 @@ step yet: copy `gem_fauna.dll` and `gem_fauna.ini` from its `dist\` folder by ha
 | `gem_researchpath` | `_indomitus_DLL_research_path` | research tree: path highlight and "Requires" tooltip |
 | `gem_revivefilter` | `_indomitus_DLL_revivefilter` | who may revive a downed soldier, by `revive_by_` tags |
 | `gem_scriptext` | `_indomitus_DLL_scriptext` | script conditions, damage options and events |
-| `gem_sensortags` | `_indomitus_DLL_sensortags` | `sensor_off` / `no_target` tags |
+| `gem_scripttags` | `_indomitus_DLL_scripttags` | script-set tags that drive the engine: `sensor_off` / `no_target` / `visor_off_`, bot recon airstrike, trailer tags, cargo loading, hatch. Replaces `gem_sensortags` (`_indomitus_DLL_sensortags`): never ship both |
 | `gem_sessiondump` | `_indomitus_DLL_sessiondump` | diagnostic: a minidump at every exit (shipped switched off) |
 | `gem_squadfollow` | `_indomitus_DLL_squadfollow` | squad members follow without restarting their run |
 | `gem_teamsound` | `_indomitus_DLL_teamsound\src` | per-player sound variants (`@side`, `@army`, `@who`) |

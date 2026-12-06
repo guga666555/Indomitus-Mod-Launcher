@@ -73,6 +73,8 @@ static void init(HMODULE self)
     g_dodgeTankSize = ini_int("fauna_dodge_tank_size", 4);
     g_dodgeAllies = ini_int("fauna_dodge_allies", 0);
     ini_str("fauna_dodge_never_prop", g_dodgeNeverProp, g_dodgeNeverProp, sizeof g_dodgeNeverProp);
+    g_fleeMinSize = ini_int("fauna_soldier_flee_min_size", 3);
+    if (g_fleeMinSize < 1) g_fleeMinSize = 1; if (g_fleeMinSize > DODGE_SIZES + 1) g_fleeMinSize = DODGE_SIZES + 1;
     ini_str("fauna_size_prop", g_sizePropPrefix, g_sizePropPrefix, sizeof g_sizePropPrefix);
     ini_str("dc_health_icon", g_dcHpIcon, g_dcHpIcon, sizeof g_dcHpIcon);
     ini_str("dc_stamina_icon", g_dcStIcon, g_dcStIcon, sizeof g_dcStIcon);
@@ -161,6 +163,14 @@ static void init(HMODULE self)
                    g_sizePropPrefix, DODGE_SIZES, g_dodgeMargin, g_dodgeDefSize, g_dodgeTankSize, g_dodgeVehSize,
                    g_dodgeAllies ? "allies too" : (g_okAlly ? "allies only in direct control" : "allies too (ally check unavailable)"), g_dodgeNeverProp);
     }
+    /* simulation: soldiers do not get out of the way of small fauna (the soldier crush scanner's threat test, by size) */
+    if (g_fleeMinSize <= 1) logf_("soldiers and small fauna       off (ini: soldiers get out of the way of every fauna, as the engine does)");
+    else {
+        g_okFlee = find_soldier_flee() && install_soldier_flee();
+        if (!g_okFlee) logf_("soldiers and small fauna       OFF (engine code not recognised - soldiers get out of the way of every fauna)");
+        else logf_("soldiers and small fauna       ON (soldiers do not get out of the way of fauna with props \"%s1\"..\"%s%d\"; no size prop, bigger fauna and vehicles: as the engine does)",
+                   g_sizePropPrefix, g_sizePropPrefix, g_fleeMinSize - 1);
+    }
 
     g_okVit = find_vitality();
 
@@ -245,6 +255,8 @@ static void init(HMODULE self)
     else logf_("[off] auto bandage for a human player's fauna: as 0.12.3, only fauna of a bot in multiplayer and conquest [fauna_auto_bandage_who=legacy]");
     if (g_okIconHeight) logf_("[ON ] over-head icon height from the def prop \"%s<N>\" (0.13.0) [icon_height=1]", g_ihPrefix);
     else logf_("[off] over-head icon height (0.13.0): %s [icon_height=%d]", g_wantIconHeight ? "not installed in this exe, see above" : "off (ini)", g_wantIconHeight);
+    if (g_okFlee) logf_("[ON ] soldiers do not get out of the way of fauna below size %d (0.14.0) [fauna_soldier_flee_min_size=%d]", g_fleeMinSize, g_fleeMinSize);
+    else logf_("[off] soldiers and small fauna (0.14.0): %s [fauna_soldier_flee_min_size=%d]", g_fleeMinSize > 1 ? "not installed, see above" : "off (ini)", g_fleeMinSize);
 }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved)

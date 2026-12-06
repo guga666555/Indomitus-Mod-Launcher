@@ -1,4 +1,4 @@
-# GEM Fauna 0.13.1
+# GEM Fauna 0.14.0
 
 Engine extension DLL for Call to Arms: Gates of Hell (GEM, 1.067) that makes **fauna** - vehicle-class units whose def
 carries `{props "fauna_main"}` - behave like infantry in the HUD and in squads. Split out of GEM ScriptExt 0.7.0 (the fauna
@@ -31,6 +31,7 @@ fails only turns its feature off (see `gem_fauna.log`).
 | direct control (foot chassis): a fauna walks into soldiers (ram / run over) and objects (crush) instead of stopping at their edge like a soldier; obstacles are tested with the fauna's own pather class (its obstacleID), not the soldier's | `fauna_dc_contact`, `fauna_dc_crush_objects`, `fauna_dc_pather` | **simulation** |
 | AI-controlled fauna do not contact (ram / crush / push) allied units - enemies and neutrals only | `fauna_ai_ally_contact`, `fauna_ai_ally_contact_vehicles` | **simulation** |
 | AI fauna get out of the way of bigger moving units (`{props "fauna_size<N>"}`), like soldiers dodge vehicles | `fauna_dodge*`, `fauna_size_prop` | **simulation** |
+| soldiers do not get out of the way of small fauna: `fauna_size1` and `fauna_size2` no longer make a soldier run aside like a vehicle does (0.14.0) | `fauna_soldier_flee_min_size=3` | **simulation** |
 | `{extender "vitality"}` (Health) on a wheel/track/human_carrier chassis no longer kills the game (any unit, not only fauna) | `vitality_any_chassis` | **simulation** |
 | diagnostics | `crash_log`, `ui_debug`, `fauna_sprint_debug` | - |
 
@@ -70,6 +71,8 @@ src/fx/crashlog.c   vectored exception log, ExitProcess/TerminateProcess IAT tra
 src/fx/headicon.c   find_head_icon / install_head_icon: the over-head marker name builder (entry hook), icon_<name> prop
 src/fx/iconheight.c find_icon_height / install_icon_height: the marker's height add in the eButtonActor update
                     (`addss xmm0,[80.0]` -> call stub), iconheight_<N> prop
+src/fx/dodge.c      find_dodge / install_dodge: the vehicle brain's crush condition by size (AI fauna dodge bigger
+                    units); find_soldier_flee / install_soldier_flee: the soldier crush scanner's threat test (0.14.0)
 src/fx/main.c       init order: tag ctor + prop cond -> squads (sim: elect, formation) -> pace + sprint -> vitality -> bandages -> UI
                     (+ stamina fields, head icon) -> box select (+ box create) -> icon height
 src/fx/test_main.c  FX_TEST main
@@ -359,7 +362,38 @@ unit's `{props "fauna_size<N>"}` (1-9, cached per def), else `fauna_dodge_defaul
 out. The fauna's FSM must have the vehicle "crush" transition (the vehicle FSM has it); the log says
 `dodge: fauna ... runs the vehicle crush check` the first time it is evaluated for a fauna.
 
+## Soldiers and small fauna (0.14.0)
+
+A soldier gets out of the way of vehicles with the crush scanner of his root state: `Human::eHS_RootGeneric` holds an
+`Actor::eCrushScannerVehicle`. Every tick the scanner walks the engine's list of moving units and their paths and asks
+its virtual slot 4 whether a unit can run the soldier over; for a unit that can, it tests whether the soldier stands in
+that unit's path (allies with a smaller margin) and, if so, makes him step aside. Slot 4 is 36 bytes, the same in the
+game, the editor and the server: `test byte [unit+30h],8` (vehicle class) and not a chassis of type 7.
+
+Fauna are vehicle class, so every fauna counted. A fauna that walks up to a soldier to fight him has a path that ends on
+that soldier: he ran aside, again and again, and a soldier with a melee weapon never got to fight it.
+
+The DLL replaces that one vtable slot. The engine's answer is asked first and stands, except for a fauna whose
+`{props "fauna_size<N>"}` is below `fauna_soldier_flee_min_size` (default 3, so `fauna_size1` and `fauna_size2`): that
+unit is no threat. What does not change:
+
+- fauna of that size or bigger, and real vehicles;
+- a fauna without a size prop (the default size of the dodge rule is not used here: no prop, no exemption);
+- the scanner of the non-human root state (`Actor::eCrushScannerVehicleHuman` in `Actor::eAS_Root`): it has its own
+  vtable and calls the engine function directly;
+- what happens on contact. A size 1 or 2 fauna that does walk into a soldier still contacts him as before.
+
+`fauna_soldier_flee_min_size=1` turns the rule off. The log says
+`soldier flee: a soldier does not get out of the way of fauna ...` the first 8 times the rule decides.
+`tests/soldier_flee_test.c` checks the rule on fake units with the real `dodge.c` and `fauna.c`.
+
 ## History
+- 0.14.0 - Dec 6 2026: soldiers do not get out of the way of small fauna. The soldier crush scanner's threat test
+  (`Actor::eCrushScannerVehicle` slot 4, vtable hook in `src/fx/dodge.c`) answers no for a fauna with `fauna_size1` or
+  `fauna_size2`; ini `fauna_soldier_flee_min_size=3` (1 = off). Reason: soldiers kept running away from small fauna as
+  if they were vehicles, so melee soldiers never fought them. The size and never-dodge prop Tags are now built once for
+  both size rules (`size_tags_init`). Finder found in game, editor and server 1.069; `tests/soldier_flee_test.c`
+  (30 checks) passes. Not run in game yet.
 - 0.13.1 - Nov 30 2026, local build by Alex: everything since the released 0.12.3 in one dll = 0.12.5 (who
   bandages by itself) + 0.13.0 (over-head icon height), and each of the two can be switched back to what 0.12.3
   does: `icon_height=0`, and the new `fauna_auto_bandage_who` = `all` (default, the 0.12.5 rule) /

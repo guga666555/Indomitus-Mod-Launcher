@@ -1,4 +1,4 @@
-# GEM Guidance 1.1.5 — fire-and-forget lock-on + drift
+# GEM Guidance 1.1.8 — fire-and-forget lock-on + drift
 
 Module `gem_guidance.c` of **`gem_weaponscript.dll`**; settings in the `[guidance]` section of `gem_weaponscript.ini`. Shared code: `..\common\gem_common.h`. Launcher integration / install: `..\README.md`.
 
@@ -109,6 +109,58 @@ time, zero when over 600 units):
 
 This applies to every `lock_on` weapon (the HKM launchers too). Log: `lock: <class> ... (volume centre)`.
 
+## 1.1.6: air-only lock (`lock_air`)
+
+A `lock_on` weapon that also carries the weapon tag `lock_air` (ini `AirLockTag`) is for aircraft only. At lock time
+(inside SpawnBullet) the dll reads the locked entity's script tags (entity+0x1D0, the finder GEM Overcharge uses). A
+lock on the ground or on an entity with none of `AirTags` (default `air_vehicle,valkyrie`, at most 8) gives the round
+a fuse: after `AirFuseMs` (1000 in 1.1.6) of bullet ticks the dll calls the engine's bullet end routine with
+explode = 1 at the round's position and returns 0 from Bullet::Quant, the same call and return the engine makes when
+a round passes its max distance (there with explode = 0). Skipped while the bullet flags carry 0x405 (finished /
+relaunch / done).
+
+- Bullet end routine `F(bullet, char explode, const float3 *pos, char finish)` (1.069: game exe+0x84B380, editor
+  exe+0x6C68B0, server exe+0x65DC20), found by its call inside Bullet::Quant (`mov r9b,1 / lea r8,[rip+zero3] /
+  xor edx,edx / mov rcx,rdi / call F / xor al,al`, one match per exe) and checked by the target's prologue. It sends
+  network event 5 when the round is synced, so clients see the same blast.
+- Without the entity-tag finder or the bullet end routine a `lock_air` weapon is a plain `lock_on` weapon (startup
+  line `air-only lock-on OFF`).
+- `{bullet_detonate}` cannot do this from script: it only sets bullet flag 2, which is read in the hit processing.
+
+Mod use: the Whirlwind Hunter's Skyspear (`{tag "lock_air"}`). Log (first `LockLog` locks): `lock_air: the lock below
+is not an aircraft, the round blows up <AirFuseMs> ms after launch`, then `lock_air: round blown up after <ms> ms at
+<x y z>`.
+
+In game on 1.1.6 (Alex, Dec 6 2026): the round only vanished. The end routine's explode flag raises a terrain event
+with power 0 and never reaches the ammo's blast, so 1.1.7 calls another routine.
+
+## 1.1.7: the round really explodes
+
+At the fuse the dll calls the engine's bullet explode routine `X(bullet)` (1.069: game exe+0x848580, editor
+exe+0x6C3AA0, server exe+0x65AE40) and returns 0 from Bullet::Quant. X is what a round runs when it detonates: sync
+event 2, the ammo's blast list, the terrain event with the ammo's power, then the end routine. Found by its call site
+in the hit processing (`mov rcx,r15 / call X / xor r9d,r9d / lea r8,[rip+zero3] / xor edx,edx / mov rcx,r15 /
+call F`, F = the end routine of 1.1.6) and checked by the target's prologue. Without it: `air-only lock-on OFF`.
+
+- `AirFuseMs`: dll default 250, shipped ini 100 (Alex: "do 0.1s"). One bullet tick is 20-65 ms, so the burst comes at
+  the first tick at or past the value.
+- What the burst SHOWS is script, not the dll: the engine raises `detonate` on the terrain `air`, handled in the mod's
+  `set/interaction_terrain/effects/air.inc`, one `stuff` branch per ammo. An ammo without a branch bursts with no fx
+  and no sound. The Skyspear's branch: `else stuff "sam"` -> `{spawn "ex_air_he_size3"}`.
+- In game (Alex, Dec 6 2026, editor): works with the branch above.
+
+## 1.1.8: script event on the firing unit (`AirEvent`)
+
+A shot that gets the fuse also raises the script event `AirEvent` (default `lock_air_refused`, empty = none) on the
+weapon's owner (`weapon+0x90`: the vehicle for a vehicle gun), inside SpawnBullet after the engine has created the
+bullet. The event code is GEM RepairFilter's / GEM BoardFilter's (TagCtor / CtxCtor / Fire / CtxDtor taken from the
+engine's `throw_off_end` site; fire = game exe+0x781240, editor exe+0x5F7B60, server exe+0x594580). One event per
+shot, no cooldown; it runs on the machine that simulates the shot. Startup line `air-only lock-on warning ON (...)`;
+without the fire sequence `air-only lock-on warning OFF` and the fuse still works.
+
+Mod use: `{on "lock_air_refused" {Damage_Report "basis" "<f(impact)><c(RED)>Incorrect lock-on target"}}` in the
+vehicle interaction block. A `lock_air` weapon on a unit without such a handler just gets no message.
+
 ## How it works
 
 Hooks:
@@ -150,6 +202,10 @@ Finders: `Bullet::Launch` via the `Invalid bullet velocity - %g` assert; `Bullet
 | `TurnMax` | 720 | 720 | largest N accepted in `turn_N` (deg/s; a bigger N is cut to this) |
 | `LeadMaxMs` | 3000 | 3000 | `lock_lead` looks at most this far ahead (ms) |
 | `SeekerCone` | 90 | 90 | a turn_N / lock_lead round whose aim point is more than this many degrees off its nose stops steering (0 = never) |
+| `AirLockTag` | lock_air | lock_air | 1.1.6: weapon tag for an air-only `lock_on` weapon |
+| `AirTags` | air_vehicle,valkyrie | air_vehicle,valkyrie | entity tags that count as aircraft (comma list, at most 8) |
+| `AirFuseMs` | 100 | 250 | an `AirLockTag` round locked on anything else blows up this long after launch (1.1.6: 1000) |
+| `AirEvent` | lock_air_refused | lock_air_refused | 1.1.8: script event raised on the firing unit for such a shot (empty = none) |
 | `AllowMultiplayer` | 1 | 0 | 0 = no lock-on in network games (drift always applies) |
 | `Verbose` | 1 | 1 | log the lines above (`LogFile` / `Console` are in `[weaponscript]`) |
 
@@ -166,3 +222,6 @@ match, moving targets, whether the engine's 10°/s turn limit loses fast crossin
 1.1.4 (ordered target) / 1.1.5 (volume centre): chain_test ALL OK on the three exes.
 1.1.5 in game: works (Alex, Nov 30 2026; the test case of 1.1.3-1.1.5 was the Whirlwind Hunter's Skyspear against
 flying Valkyries in the editor). Multiplayer with turn_N / lock_lead: not reported yet.
+1.1.6 (lock_air): chain_test ALL OK on the three 1.069 exes; in game the round only vanished (Alex, Dec 6 2026).
+1.1.7 (real explosion, 100 ms): chain_test ALL OK on the three 1.069 exes; works in game (Alex, Dec 6 2026, editor).
+1.1.8 (`AirEvent`): chain_test ALL OK on the three 1.069 exes; not tested in game yet (Dec 6 2026).

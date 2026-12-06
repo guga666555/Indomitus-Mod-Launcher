@@ -109,6 +109,7 @@ summary=Creature units (vehicle-class units with the def prop `fauna_main`) beha
 - Script events `start_healing` and `stop_healing` fire on a bandage heal, as for a soldier.
 - Sprint: the double-click run order and Shift in direct control make a creature sprint, limited by its stamina.
 - In direct control a creature runs into soldiers and crushes objects instead of stopping at their edge.
+- Soldiers do not run aside from small creatures (def props `fauna_size1` and `fauna_size2`) as they do from vehicles, so they stand and fight them. Bigger creatures still make them step out of the way.
 - `{extender "vitality"}` works on any chassis without crashing the game.
 
 ; ---------------------------------------------------------------- vehicles and weapons
@@ -124,6 +125,7 @@ summary=New weapon behaviours switched on by tags in the weapon and ammo files.
 - `turn_<N>` on a `lock_on` weapon: its missiles turn at N degrees per second instead of the engine's fixed 10, and keep chasing a target they have flown past.
 - `lock_lead` on a `lock_on` weapon: its missiles steer at the point where they will meet a moving target.
 - A `turn_<N>` or `lock_lead` missile whose target ends up more than 90 degrees off its nose loses the lock and flies straight on.
+- `lock_air` on a `lock_on` weapon: an anti-air missile. A round that locked the ground, or a unit without one of the tags `air_vehicle` and `valkyrie`, explodes a tenth of a second after launch, and the firing unit gets the script event `lock_air_refused` so the mod can show a warning.
 - `drift_<N>` on the weapon: its rounds veer off their line with a steady sideways pull.
 
 [gem_bombbay]
@@ -215,13 +217,17 @@ summary=Every unit carries a tag for its owning player.
 - Units get the tag `team<N>` for player N (`team0` to `team17`) at spawn, purchase, call-in and capture.
 - The tag follows the unit when its owner changes.
 
-[gem_sensortags]
-name=SensorTags
+[gem_scripttags]
+name=ScriptTags
 group=Scripting for mod makers
-summary=Tags that switch a unit's sight off, switch off one of its visors, or hide it from enemy targeting.
+summary=Tags a script puts on a unit to drive the engine: sight and targeting, towed cargo, hatches and bot airstrikes. Called SensorTags before.
 - `sensor_off`: the unit sees nothing and spots nothing for its side until the tag is removed. Its sight cones are not drawn either, crew aboard or not (call-ins waiting to arrive).
 - `visor_off_<name>`: switches off the one visor called `<name>` in the unit's `{sensor}` block. It sees nothing and draws no cone, while the unit's other visors keep working. Example: `visor_off_radar` while a radar dish is broken.
 - `no_target`: enemies do not shoot at the unit or walk up to it (used for drop pods until they land).
+- `recon_go_<key>` on a plane: it flies the engine's reconnaissance airstrike to the unit tagged `recon_at_<key>`, circles there for 50 seconds, flies back and is removed. Used for the aircraft the multiplayer bots buy.
+- `to_trailer_<word>` added to a towing unit: the tag `<word>` goes onto the trailer it tows, which a script cannot reach otherwise.
+- `cargo_load_<place>` added to a carrier: the vehicle it tows is taken into the carrier's place `<place>` and carried on that place's bone. The carrier gets the tag `cargo_in_<place>` once it is loaded, and `{with_linked_entity "<place>" {unlink}}` sets the vehicle down again.
+- `hatch_close` and `hatch_open` added to a vehicle: its hatch closes or opens as with the hatch button, hiding or showing the crew in `{sealable}` places.
 
 [gem_usercontrol]
 name=UserControl

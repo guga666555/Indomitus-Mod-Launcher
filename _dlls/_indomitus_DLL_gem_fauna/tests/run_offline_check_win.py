@@ -8,6 +8,8 @@
      given (an exe whose name holds _server must answer "nothing to hook")
   5. tests\\autobandage_gate_test.c (0.13.1): who bandages by itself under fauna_auto_bandage_who = all /
      no_direct_control / legacy, on fake units (the real bandage.c)
+  6. tests\\soldier_flee_test.c (0.14.0): which units a soldier still gets out of the way of under
+     fauna_soldier_flee_min_size, on fake units (the real dodge.c and fauna.c)
 usage: python -B tests\\run_offline_check_win.py <zig.exe> <old source dir or -> <exe> [<exe> ...]
 Output goes to stdout; the caller keeps it (out\\test_output.txt).
 """
@@ -94,6 +96,15 @@ def main():
     print("autobandage_gate_test build: exit", rc, t.strip() or "")
     ok &= rc == 0
     rc, t = run([abt])
+    print(t.rstrip())
+    ok &= rc == 0
+    print("=== 6. soldier flee test")
+    sft = os.path.join(HERE, "out", "soldier_flee_test.exe")
+    rc, t = run([zig, "cc", "-target", "x86_64-windows-gnu", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter",
+                 "-Wno-unused-function", "-Wno-unused-variable", "-I", "src", "-o", sft, r"tests\soldier_flee_test.c"])
+    print("soldier_flee_test build: exit", rc, t.strip() or "")
+    ok &= rc == 0
+    rc, t = run([sft])
     print(t.rstrip())
     ok &= rc == 0
     for f in os.listdir(os.path.join(HERE, "out")):
