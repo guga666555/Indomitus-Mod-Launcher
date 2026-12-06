@@ -405,6 +405,15 @@ static int auto_active(const void *u)
     return s && s->ad_until && (int32_t)(s->ad_until - now_ms()) > 0;
 }
 static int is_vehicle(const uint8_t *t) { return t && (t[0x30] & 0x02) && !(t[0x30] & 0x04); }
+/* gem_melee 0.1.32 (Alex, Dec 6 2026: infantry "aren't engaging fauna with melee, they just take grenades out or shoot"):
+ * [FaunaMelee] an enemy fauna unit (vehicle-class actor whose def carries Prop) counts as enemy infantry for the auto-draw,
+ * the probe, an order's pick and the charge; its origin may be DrawExtra farther than [AutoDraw] Distance (a wide body).
+ * The orders stay the vehicle ones (attack order, hull contact): eFight is the paired hand fight. */
+static int   cfg_fm_on = 1;
+static char  cfg_fm_prop[TLEN] = "fauna_main";
+static float cfg_fm_extra = 60.0f;
+static int is_fauna(const uint8_t *t) { return cfg_fm_on && cfg_fm_prop[0] && core_def_has_prop && is_vehicle(t) && core_def_has_prop(t, cfg_fm_prop); }
+static float ad_dist_for(const uint8_t *t) { return is_fauna(t) ? cfg_ad_dist + cfg_fm_extra : cfg_ad_dist; }
 static int veh_ordered(const uint8_t *u, const uint8_t *tgt);      /* explicit attack order on that vehicle */
 static int tag_stance(const uint8_t *ent) { return vec_has(ent + cfg_enttags, g_tagl, n_tagl) == 1; }
 /* 0.7.42 (Alex, Nov 20 2026: "unless the unit has the melee_infantry tag it doesn't cycle their weapons to melee; but if they are in
@@ -740,7 +749,7 @@ static int ms_decide(const uint8_t *ctx)
     if (cfg_veh_on && m) {                                                      /* hand melee against a vehicle */
         const uint8_t *ti = *(const uint8_t *const *)(ctx + 0x10);
         const uint8_t *tg = ti ? *(const uint8_t *const *)(ti + 0x18) : NULL;
-        if (is_vehicle(tg) && vec_has(ammo + cfg_ammotags + TAGS_VEC, cfg_vtags, n_vtags) == 1) {
+        if (is_vehicle(tg) && !is_fauna(tg) && vec_has(ammo + cfg_ammotags + TAGS_VEC, cfg_vtags, n_vtags) == 1) {
             if (veh_ordered(ent, tg)) return ts ? MELEE : PASS;                 /* told to attack this vehicle */
             if (!ts) { st_veh_reject++; return REJECT; }                        /* only stance units melee vehicles */
             if (order_target(ent, 1) == tg) return MELEE;                       /* 0.7.1: already charging it (dll order): infantry-first no longer pulls the weapon (units stood beside tanks) */
@@ -778,7 +787,8 @@ static int ms_decide(const uint8_t *ctx)
                 if (pti) {
                     float dx = *(const float *)(ent + 0x74) - *(const float *)(pti + 0x28);
                     float dy = *(const float *)(ent + 0x78) - *(const float *)(pti + 0x2C);
-                    if (dx * dx + dy * dy > cfg_ad_dist * cfg_ad_dist) return REJECT;
+                    float pad = ad_dist_for(*(const uint8_t *const *)(pti + 0x18));
+                    if (dx * dx + dy * dy > pad * pad) return REJECT;
                 }
                 return MELEE;
             }
@@ -1545,7 +1555,7 @@ static void charge_note(const uint8_t *ctx, int inhand, int stance)
     if (is_friend(ent, tgt, "charge")) return;               /* same owner player or (0.1.30) an ally: never charge a friend */
     if ((tgt[0x30] & 0x04) && linked_raw(tgt)) return;        /* 0.7.3: crew / passengers can't be fought, don't charge them */
     int veh = is_vehicle(tgt), ts = tag_stance(ent), stalled = 0;
-    if (veh && !(cfg_veh_on && ts)) return;                  /* vehicles: stance units only (ms_decide already applied infantry-first) */
+    if (veh && !(cfg_veh_on && ts) && !is_fauna(tgt)) return;   /* vehicles: stance units only (ms_decide already applied infantry-first); 0.1.32: fauna as infantry */
     if (cfg_down_on && vec_has(tgt + cfg_enttags, cfg_downtag, 1) == 1) return;   /* downed */
     if (ignored_target(tgt)) return;                           /* 0.7.40: IgnoreTargetTags (waiting call-ins, hidden units) are never charged */
     if (!stance && vec_has(ent + cfg_enttags, g_ctagl, 1) != 1) return;
@@ -1588,7 +1598,7 @@ static void charge_note(const uint8_t *ctx, int inhand, int stance)
         if (pt && pt != ent && (pt[0x30] & 0x02) && pt[0xDA8] != ent[0xDA8] && !((pt[0x30] & 0x04) && linked_raw(pt))
             && !(cfg_down_on && vec_has(pt + cfg_enttags, cfg_downtag, 1) == 1)) {
             int pveh = is_vehicle(pt);
-            if (!pveh || (cfg_veh_on && ts)) {
+            if (!pveh || (cfg_veh_on && ts) || is_fauna(pt)) {
                 if (pt != tgt) {
                     st_redirect++;
                     if (cfg_log && g_xlines < 80) { g_xlines++; logf_("charge: [%u ms] unit %p: the scan chose %p, the player ordered %p: charging that one, at %.0f (redirects %u)", *g_clock, (void *)ent, (void *)tgt, (const void *)pt, dist3(ent, pt), st_redirect); }
@@ -1636,7 +1646,7 @@ static void charge_note(const uint8_t *ctx, int inhand, int stance)
         unit_t *us = unit_of(ent, 0);
         if (us && us->auto_drawn) {
             if (vec_has(ent + cfg_enttags, g_ctagl, 1) != 1 && !auto_active(ent)) us->auto_drawn = 0;
-            else if (d > cfg_ad_dist) return;                /* 0.7.26: fight range only (was 2 x): beyond it the unit goes back to its gun */
+            else if (d > ad_dist_for(tgt)) return;           /* 0.7.26: fight range only (was 2 x): beyond it the unit goes back to its gun */
         }
     }
     uint32_t now = *g_clock;
@@ -1830,9 +1840,12 @@ static void scan_note(const uint8_t *ctx)
     if (!ent || !ti || !(ent[0x30] & 0x04) || is_linked(ent)) return;
     if (in_manual(ent)) return;                                                 /* 0.7.11: no auto-draw under direct control */
     const uint8_t *tgt = *(const uint8_t *const *)(ti + 0x18);
-    if (!tgt || tgt == ent || !(tgt[0x30] & 0x04)) return;                     /* enemy infantry only */
+    int fa = is_fauna(tgt);                                                     /* 0.1.32 */
+    if (!tgt || tgt == ent || (!(tgt[0x30] & 0x04) && !fa)) return;            /* enemy infantry only (0.1.32: and fauna) */
     if (tgt[0xDA8] == ent[0xDA8]) return;
-    if (linked_raw(tgt)) return;                                                /* 0.7.3: a gun's / vehicle's crew is not "infantry seen" (it kept stance units off cannons) */
+    if (fa && is_friend(ent, tgt, "fauna scan")) return;
+    if (!fa && linked_raw(tgt)) return;                                         /* 0.7.3: a gun's / vehicle's crew is not "infantry seen" (it kept stance units off cannons) */
+    const float ad = fa ? cfg_ad_dist + cfg_fm_extra : cfg_ad_dist;
     if (cfg_down_on && vec_has(tgt + cfg_enttags, cfg_downtag, 1) == 1) return;
     if (!may_melee(ent)) return;                                                /* 0.7.42: never probed, held or drawn for (infantry seen only feeds the stance vehicle rule) */
     float dx = *(const float *)(ent + 0x74) - *(const float *)(ti + 0x28);
@@ -1840,13 +1853,13 @@ static void scan_note(const uint8_t *ctx)
     float dz = *(const float *)(ent + 0x7C) - *(const float *)(ti + 0x30);
     float d2 = dx * dx + dy * dy + dz * dz;
     uint32_t now = *g_clock;
-    int in_inf = cfg_veh_on && d2 <= cfg_inf_range * cfg_inf_range;
-    int in_ad = cfg_ad_on && d2 <= cfg_ad_dist * cfg_ad_dist && has_melee(ent);   /* 0.7.18: long memory */
+    int in_inf = cfg_veh_on && !fa && d2 <= cfg_inf_range * cfg_inf_range;
+    int in_ad = cfg_ad_on && d2 <= ad * ad && has_melee(ent);   /* 0.7.18: long memory */
     if (in_ad && !cfg_ad_player) {
         const uint8_t *br = *(const uint8_t *const *)(ent + 0xDC8);
         if (br && (br[0x398] & 3) == 1) in_ad = 0;
     }
-    if (cfg_log && cfg_ad_on && d2 <= cfg_ad_dist * cfg_ad_dist) {             /* 0.7.15: enemy infantry in auto-draw range - log each state change */
+    if (cfg_log && cfg_ad_on && d2 <= ad * ad) {                               /* 0.7.15: enemy infantry in auto-draw range - log each state change */
         const uint8_t *br = *(const uint8_t *const *)(ent + 0xDC8);
         int st = (has_melee(ent) ? 1 : 0) | (vec_has(ent + cfg_enttags, g_ctagl, 1) == 1 ? 2 : 0) | (in_ad ? 4 : 0)
                | (br && (br[0x398] & 3) == 1 ? 8 : 0) | (tag_stance(ent) ? 16 : 0);
@@ -1854,12 +1867,12 @@ static void scan_note(const uint8_t *ctx)
         if (ds->ad_diag != st + 1 && g_addiag < 120) {
             ds->ad_diag = st + 1; g_addiag++;
             logf_("adiag: [%u ms] unit %p enemy %p at %.0f (draw range %.0f): melee offered recently %d, melee in hand %d, player unit %d, stance %d -> %s",
-                  now, (void *)ent, (const void *)tgt, sqrtf(d2), cfg_ad_dist, st & 1, (st >> 1) & 1, (st >> 3) & 1, (st >> 4) & 1,
+                  now, (void *)ent, (const void *)tgt, sqrtf(d2), ad, st & 1, (st >> 1) & 1, (st >> 3) & 1, (st >> 4) & 1,
                   !(st & 1) ? "NO DRAW (engine never offered this unit's melee ammo in the last 20 s)"
                   : (st & 2) ? "nothing to do (in hand)" : (st & 4) ? "draw" : "NO DRAW (PlayerUnits=0)");
         }
     }
-    if (cfg_ad_on && cfg_probe_on && (cfg_probe_any || d2 <= cfg_ad_dist * cfg_ad_dist) && !has_melee(ent) && !tag_stance(ent)
+    if (cfg_ad_on && cfg_probe_on && (cfg_probe_any || d2 <= ad * ad) && !has_melee(ent) && !tag_stance(ent)
         && vec_has(ent + cfg_enttags, g_ctagl, 1) != 1) {                       /* 0.7.16: enemy close (0.7.18: any enemy), melee unknown -> probe */
         const uint8_t *br = *(const uint8_t *const *)(ent + 0xDC8);
         if (cfg_ad_player || !(br && (br[0x398] & 3) == 1)) {
@@ -1976,12 +1989,13 @@ static int order_pick(const uint8_t *ctx, const uint8_t *ret)
     if (!ent || !ti || !(ent[0x30] & 0x04) || is_linked(ent) || in_manual(ent)) return 0;
     if (ad_player_skip(ent) && !tag_stance(ent)) return 0;                      /* 0.7.36 */
     const uint8_t *tgt = *(const uint8_t *const *)(ti + 0x18);
-    if (!tgt || tgt == ent || !(tgt[0x30] & 0x04) || tgt[0xDA8] == ent[0xDA8] || linked_raw(tgt)) return 0;
+    int ofa = is_fauna(tgt);                                                    /* 0.1.32 */
+    if (!tgt || tgt == ent || (!(tgt[0x30] & 0x04) && !ofa) || tgt[0xDA8] == ent[0xDA8] || (!ofa && linked_raw(tgt))) return 0;
     float dx = *(const float *)(ent + 0x74) - *(const float *)(ti + 0x28);
     float dy = *(const float *)(ent + 0x78) - *(const float *)(ti + 0x2C);
     float dz = *(const float *)(ent + 0x7C) - *(const float *)(ti + 0x30);
     float d = sqrtf(dx * dx + dy * dy + dz * dz);
-    if (d > cfg_ad_dist) return 0;
+    if (d > (ofa ? cfg_ad_dist + cfg_fm_extra : cfg_ad_dist)) return 0;
     if (!may_melee(ent)) return 0;                                              /* 0.7.42: no probe / hold / fight order from an order's pick */
     int po = explicit_target(ent) == tgt, st = tag_stance(ent), hv = holds_keep_weapon(ent);
     int go = order_goes_melee(ent, tgt, d, po, st, hv);
@@ -4122,6 +4136,10 @@ static void load_ini(const char *ini)
     cfg_fight_cd   = (uint32_t)GetPrivateProfileIntA("AutoDraw", "FightCooldownMs", 1500, ini);
     if (!cfg_probe_ms) cfg_probe_ms = 1;
     cfg_veh_on     = GetPrivateProfileIntA("Vehicles", "Enabled", 1, ini);
+    cfg_fm_on      = GetPrivateProfileIntA("FaunaMelee", "Enabled", 1, ini);                    /* gem_melee 0.1.32 */
+    GetPrivateProfileStringA("FaunaMelee", "Prop", "fauna_main", cfg_fm_prop, sizeof cfg_fm_prop, ini);
+    GetPrivateProfileStringA("FaunaMelee", "DrawExtra", "60", buf, sizeof buf, ini);
+    cfg_fm_extra = (float)atof(buf); if (cfg_fm_extra < 0.0f) cfg_fm_extra = 0.0f;
     cfg_inf_ms     = (uint32_t)GetPrivateProfileIntA("Vehicles", "InfantryMs", 500, ini);
     GetPrivateProfileStringA("Vehicles", "InfantryRange", "400", buf, sizeof buf, ini);
     cfg_inf_range = (float)atof(buf); if (cfg_inf_range < 0.0f) cfg_inf_range = 0.0f;
@@ -4312,6 +4330,7 @@ static void install(void)
     if (cfg_veh_on) logf_("  vehicles ON: stance units melee vehicles with %s ammo, infantry first (InfantryMs=%u within InfantryRange=%.0f, crews excluded), close order %s from CloseDistance=%.0f, "
                           "hull contact: a unit tagged %s (script: touching a ram volume) or stalled within AdjacentMax=%.0f of the vehicle centre has its melee range measured from where it stands for AdjacentMs=%u",
                           cfg_vtags[0], cfg_inf_ms, cfg_inf_range, cfg_veh_attack ? "attack" : "eFight", cfg_close_veh, n_contacttag ? cfg_contacttag[0] : "-", cfg_adj_extra, cfg_adj_ms);
+    if (cfg_fm_on && cfg_fm_prop[0]) logf_("  fauna as infantry ON (0.1.32): an enemy vehicle-class unit with the def prop %s is meleed like infantry (auto-draw within Distance+%.0f, probe, order picks, charge; attack order, no eFight)", cfg_fm_prop, cfg_fm_extra);
     /* 0.7.1 reload cancel */
     if (cfg_rc_on) {
         if (s.rc_err) logf_("  reload cancel OFF: %s", s.rc_err);
@@ -5622,6 +5641,36 @@ int main(int argc, char **argv)
 #undef JTI
 #undef JNOTE
 #undef JTRY
+    }
+    /* gem_melee 0.1.32: fauna as infantry */
+    {
+        static fake_t fa, fu; static uint8_t fti[0x40]; uint8_t fc[0x20] = { 0 };
+        int (*sv_prop)(const uint8_t *, const char *) = core_def_has_prop; takeitem_t sv_take = g_takeitem;
+        memset(&fa, 0, sizeof fa); fa.obj[0x30] = 2; fa.obj[0xDA8] = 1;
+        memset(&fu, 0, sizeof fu); fu.obj[0x30] = 6;
+        fake_vec(fu.obj + cfg_enttags, fu.tags, "faction_ig", NULL, NULL);
+        *(void **)(fti + 0x18) = fa.obj; *(float *)(fti + 0x28) = 140.0f;
+        *(void **)(fc + 8) = fu.obj; *(void **)(fc + 0x10) = fti;
+        f_clock += 60000; g_takeitem = (takeitem_t)(void *)f_nop;
+        core_def_has_prop = NULL;
+        *(void **)fc = hvy.obj;    int q1 = ms_decide(fc) == REJECT;                    /* a plain vehicle: no stance, refused */
+        core_def_has_prop = t_def_prop; t_prop_ent = fa.obj; strcpy(cfg_fm_prop, "superheavy");
+        int q2 = is_fauna(fa.obj) && ms_decide(fc) == PASS;                             /* fauna, far: engine's choice, melee seen */
+        *(void **)fc = bolter.obj; int q3 = ms_decide(fc) == PASS;                      /* at 140 before any scan: gun kept */
+        scan_note(fc);                                                                  /* 140 <= Distance 100 + DrawExtra 60 */
+        int q4 = ms_decide(fc) == REJECT;                                               /* hold: gun refused */
+        *(void **)fc = hvy.obj;    int q5 = ms_decide(fc) == MELEE;                     /* ... and the blade is taken */
+        f_clock += 60000;
+        *(float *)(fti + 0x28) = 200.0f; scan_note(fc);
+        *(void **)fc = bolter.obj; int q6 = ms_decide(fc) == PASS;                      /* beyond the draw range: gun again */
+        cfg_fm_on = 0; *(float *)(fti + 0x28) = 140.0f; scan_note(fc);
+        int q7 = ms_decide(fc) == PASS; *(void **)fc = hvy.obj; q7 = q7 && ms_decide(fc) == REJECT;   /* Enabled=0: the vehicle rule */
+        cfg_fm_on = 1; strcpy(cfg_fm_prop, "fauna_main"); t_prop_ent = NULL; core_def_has_prop = sv_prop; g_takeitem = sv_take;
+        memset(g_dpend, 0, sizeof g_dpend);
+        int okf = q1 && q2 && q3 && q4 && q5 && q6 && q7;
+        fprintf(stderr, "gem_melee 0.1.32 fauna: vehicle refused %d | fauna far %d gun kept %d | in draw range: gun refused %d blade %d | out of range %d | off %d -> %s\n",
+                q1, q2, q3, q4, q5, q6, q7, okf ? "OK" : "FAIL");
+        if (!okf) fails++;
     }
     printf("filter: %zu cases + 3 hook cases + charge, %d failed\n", sizeof c / sizeof c[0], fails);
     if (fails) bad = 1;

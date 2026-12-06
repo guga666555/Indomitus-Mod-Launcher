@@ -1,4 +1,4 @@
-# GEM Melee 0.1.31
+# GEM Melee 0.1.32
 
 `gem_melee.dll` is GEM MeleeStance 0.7.42, GEM MeleeChase 0.5.4 and GEM PenFilter 0.1.1 in one engine hook DLL for Call to
 Arms: Gates of Hell 1.069 (the Indomitus launcher payload; game, editor and dedicated server, one file for all three exes).
@@ -704,3 +704,8 @@ the old texts with a module prefix):
   is attacked: Alex's call.
 - Launcher card: a `[gem_melee]` section for Guga's `launcher\res\features.txt` is proposed in
   `compat\launcher_features_gem_melee.txt`; the old `[gem_meleestance]` / `[gem_meleechase]` cards then show nothing.
+
+0.1.32 (Dec 6 2026, Alex: infantry "aren't engaging fauna with melee, they just take grenades out or shoot"): an enemy
+fauna unit (vehicle-class, def prop `[FaunaMelee] Prop` = fauna_main) counts as enemy infantry for the stance module's
+auto-draw, probe, order picks and charge; its orders stay the vehicle ones. `[FaunaMelee] Enabled=0` = 0.1.31. Everything
+else is 0.1.31.
