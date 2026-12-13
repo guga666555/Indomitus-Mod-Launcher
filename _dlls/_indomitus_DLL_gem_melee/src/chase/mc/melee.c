@@ -59,6 +59,8 @@ typedef void *(*MoveCircleFn)(void *circle, uint64_t flags);
 typedef uint64_t (*UpdateFn)(void *order, uint64_t phase, uint64_t a, uint64_t b);
 typedef void (*FinishSubFn)(void *order);
 static void **g_vtVsRoot, **g_vtMoveTask;
+static void **g_vtCircle;                                               /* gem_melee 0.1.40 player charge: eBoundingCircle2 */
+static uint32_t o_setAiOrder;                                           /* gem_melee 0.1.40: brain vtable slot that takes the AI order */
 static SlotFn g_vsTickOrig;
 static MoveCircleFn g_moveCircle, g_moveCircleOrig;
 static UpdateFn g_mtUpdateOrig;
@@ -399,6 +401,13 @@ static int find_vehicle(void)
     for (uint8_t *q = g_apSite + 5; q < g_apSite + 0x20; q++)
         if (q[0] == 0x48 && q[1] == 0x3B && q[2] == 0x81) { o_aiOrder = *(uint32_t *)(q + 3); break; }
     if (o_aiOrder < 0x40 || o_aiOrder > 0x400) { logf_("vehicle: AI order slot not found"); return 0; }
+    /* gem_melee 0.1.40 player charge: the circle the tick builds (eBoundingCircle2) and the brain slot that takes the order
+       (mov rdx,[rcx] ; mov r8,[rdx+SLOT] ; mov rdx,rax ; call r8). Missing = no player charge, the rest still works. */
+    g_vtCircle = find_vtable_rtti(".?AVeBoundingCircle2@@");
+    for (uint8_t *q = g_apSite + 5; q < g_apSite + 0x30 && !o_setAiOrder; q++)
+        if (q[0] == 0x4C && q[1] == 0x8B && q[2] == 0x42 && q[4] == 0x48 && q[5] == 0x8B && q[6] == 0xD0 && q[7] == 0x41 && q[8] == 0xFF && q[9] == 0xD0)
+            o_setAiOrder = q[3];
+    if (!g_vtCircle || !o_setAiOrder || (o_setAiOrder & 7)) { g_vtCircle = NULL; logf_("vehicle: player charge OFF (circle vtable / AI order setter not found)"); }
     /* target record position: movss xmm0,[r12+X] ; movss xmm1,[r12+Y] in the tick */
     for (uint8_t *p = tick; p < tick + 0x800 && !o_recX; p++) {
         if (p[0] != 0xF3 || p[1] != 0x41 || p[2] != 0x0F || p[3] != 0x10 || p[4] != 0x44 || p[5] != 0x24) continue;
@@ -1199,8 +1208,97 @@ static void log_no_melee(uint8_t *e)
     logf_("unit %p approaches but has no weapon tagged \"%s\" - not chased. Weapon tags:%s", (void *)e, g_meleeTag, nw ? buf : " (no weapons)");
 }
 
+/* gem_melee 0.1.40 player charge: the vanilla approach is AI-only (exe+0x804450 / 0x91B2B0), so a human player's melee-priority
+   fauna unit gets the same approach from the dll. Brain +0x398 & 3 = owner (0 AI), & 0x3000 == 0x1000 = hold position; explicit
+   orders: +0x39C & 0x1000 = the order deque is in use (count +0x88), else the override order at the AI order slot. */
+#define PC_MAX   (50.0f * WORLD_SCALE)
+#define PC_UNITS 64
+static struct { const uint8_t *e; uint32_t ms; } g_pc[PC_UNITS];
+static volatile LONG g_pcLogged;
+static int pc_eligible(uint8_t *brain, uint8_t *e, int prio)
+{
+    if (!g_vtCircle || prio != 2 || !brain) return 0;
+    uint32_t m398 = *(uint32_t *)(brain + 0x398), m39c = *(uint32_t *)(brain + 0x39C);
+    if (!(m398 & 3) || (m398 & 0x3000) == 0x1000) return 0;          /* AI unit (vanilla approaches) / hold position */
+    if (m39c & 0x1000) { if (*(int32_t *)(brain + 0x88) > 0) return 0; }   /* the player's own order runs */
+    else if (*(void **)(brain + o_aiOrder)) return 0;
+    return 1;                                                        /* gem_melee 0.1.41: any vehicle-class unit (was def prop fauna_main) */
+}
+/* 1 = an approach order was built and set */
+static int player_charge(uint8_t *brain, uint8_t *e, float tx, float ty, float mel, float dh)
+{
+    uint32_t now = *g_simTime;
+    EnterCriticalSection(&g_cs);
+    int k = -1, fr = -1;
+    for (int i = 0; i < PC_UNITS; i++) { if (g_pc[i].e == e) { k = i; break; } if (fr < 0 && !g_pc[i].e) fr = i; }
+    if (k >= 0 && (uint32_t)(now - g_pc[k].ms) < 1000) { LeaveCriticalSection(&g_cs); return 0; }
+    if (k < 0) { k = fr >= 0 ? fr : (int)(((uintptr_t)e >> 4) % PC_UNITS); g_pc[k].e = e; }
+    g_pc[k].ms = now;
+    LeaveCriticalSection(&g_cs);
+    struct { void **vt; float x, y, r; uint32_t pad; } circ = { g_vtCircle, tx, ty, mel * 0.95f, 0 };
+    void *o = ap_move(&circ, 0);
+    if (!o) return 0;
+    if (o != *(void **)(brain + o_aiOrder)) {
+        typedef void (*SetOrderFn)(void *brain, void *order);
+        ((SetOrderFn)(*(void ***)brain)[o_setAiOrder / 8])(brain, o);
+    }
+    if (g_logChase && InterlockedIncrement(&g_pcLogged) <= 40)
+        logf_("player charge: [%u ms] melee unit %p runs at its target %.1f m away (reach %.1f m), approach order %p", now, (void *)e, dh / WORLD_SCALE, mel / WORLD_SCALE, o);
+    return 1;
+}
+
+/* gem_melee 0.1.39 diagnostic: why a melee unit that wants to close gets no approach (the gates of the eVS_Root tick) */
+#define ADIAG_MAX 300
+#define ADIAG_UNITS 32
+static volatile LONG g_adiagLines;
+static struct { const uint8_t *e; uint32_t ms; float x, y; } g_adiag[ADIAG_UNITS];
+static unsigned long long adiag_vt(const void *o)
+{
+    const uint8_t *vt = o ? *(const uint8_t *const *)o : NULL;
+    return vt ? EXE_OFF(vt) : 0;
+}
+static void adiag_log(uint8_t *brain, uint8_t *e, void *o, float ap0, void *ord0, int prio, float mel, float rng, float dc, int pc)
+{
+    if (g_adiagLines >= ADIAG_MAX || !g_simTime) return;
+    uint32_t now = *g_simTime;
+    float *p = (float *)(e + ENT_POS), moved = -1.0f;
+    EnterCriticalSection(&g_cs);
+    int k = -1, fr = -1;
+    for (int i = 0; i < ADIAG_UNITS; i++) { if (g_adiag[i].e == e) { k = i; break; } if (fr < 0 && !g_adiag[i].e) fr = i; }
+    if (k >= 0 && (uint32_t)(now - g_adiag[k].ms) < 1000) { LeaveCriticalSection(&g_cs); return; }
+    if (k < 0) { k = fr >= 0 ? fr : (int)(((uintptr_t)e >> 4) % ADIAG_UNITS); g_adiag[k].e = e; }
+    else moved = dist2d(p[0], p[1], g_adiag[k].x, g_adiag[k].y);
+    g_adiag[k].ms = now; g_adiag[k].x = p[0]; g_adiag[k].y = p[1];
+    LeaveCriticalSection(&g_cs);
+    if (InterlockedIncrement(&g_adiagLines) > ADIAG_MAX) return;
+    uint32_t m398 = *(uint32_t *)(brain + 0x398), m39c = *(uint32_t *)(brain + 0x39C);
+    float *z = (float *)(brain + 0x124);
+    void *ord1 = *(void **)(brain + o_aiOrder);
+    int nl = -1, n7 = 0;
+    uint8_t *h = *(uint8_t **)(e + 0xDD8);
+    if (h) {
+        uint8_t **lb = *(uint8_t ***)(h + 0x30), **le = *(uint8_t ***)(h + 0x38);
+        if (lb && le >= lb && le - lb <= 64) {
+            nl = (int)(le - lb);
+            for (uint8_t **q = lb; q < le; q++) {
+                uint8_t *x = *q, *y = x ? *(uint8_t **)(x + 0xA8) : NULL;
+                if (y && *(int32_t *)(y + 0x18) == 7) n7++;
+            }
+        }
+    }
+    logf_("adiag: [%u ms] unit %p prio %d mel %.1f m rng %.1f m target %.1f m | approach %s, moved %.1f m since last | ap %.1f -> %.1f | "
+          "398 %08X (3000:%X C00:%X 3:%X) 39C %08X (200000:%d) zone %.1f %.1f r %.1f | BAA %u 1C0 %08X | order vt %llX -> %llX, E8 %p | DD8 list %d, type7 %d",
+          now, (void *)e, prio, mel / WORLD_SCALE, rng / WORLD_SCALE, dc / WORLD_SCALE, pc ? "PLAYER CHARGE" : o ? "ORDERED" : "none", moved < 0 ? -1.0f : moved / WORLD_SCALE,
+          ap0 < 0 ? -1.0f : ap0 / WORLD_SCALE, *(float *)(brain + o_approach) < 0 ? -1.0f : *(float *)(brain + o_approach) / WORLD_SCALE,
+          m398, m398 & 0x3000, m398 & 0xC00, m398 & 3, m39c, (m39c & 0x200000) ? 1 : 0, z[0] / WORLD_SCALE, z[1] / WORLD_SCALE, z[2] / WORLD_SCALE,
+          (unsigned)e[0xBAA], *(uint32_t *)(e + 0x1C0), adiag_vt(ord0), adiag_vt(ord1), *(void **)(brain + 0xE8), nl, n7);
+}
+
 static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
 {
+    int dgWant = 0, dgPrio = 0; float dgAp = 0, dgMel = 0, dgRng = 0, dgDc = 0; void *dgOrd = NULL;   /* gem_melee 0.1.39 adiag */
+    int pcWant = 0; float pcX = 0, pcY = 0;                                                         /* gem_melee 0.1.40 player charge */
+    { static volatile LONG pcSaid; if (g_vtCircle && !InterlockedExchange(&pcSaid, 1)) logf_("player charge ON (eBoundingCircle2 vtable exe+0x%llX, brain slot +0x%X, every vehicle-class unit, max %.0f m)", EXE_OFF(g_vtCircle), o_setAiOrder, PC_MAX / WORLD_SCALE); }
     t_chase = 0; t_haveV = 0; t_mel = 0; t_air = 0; t_wide = 0; t_ent = NULL; t_tgt = NULL;
     mission_check();                                                    /* 0.5.2 */
     uint8_t *brain = *(uint8_t **)((uint8_t *)s + o_vStateBrain);
@@ -1285,6 +1383,11 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
                         logf_("melee unit %p: tagged %s - approach to melee reach (%.1f m) cancelled", (void *)e, g_tagHold, *cur / WORLD_SCALE);
                     *cur = -1.0f;
                 }
+                if (meleeUnit && mel > 0) {                                  /* gem_melee 0.1.39 adiag */
+                    float dc = dist2d(p[0], p[1], tx, ty), dh = t_wide ? dc : tgt_dist(e, rec, tx, ty);
+                    if (dh > mel) { dgWant = 1; dgPrio = prio; dgMel = mel; dgRng = rng; dgDc = dh; }
+                    if (dh > mel && dh <= PC_MAX && !atRing && pc_eligible(brain, e, prio)) { pcWant = 1; pcX = tx; pcY = ty; dgMel = mel; dgDc = dh; }   /* 0.1.40 */
+                }
                 if (prio != 1 && mel > 0 && *cur < 0) {
                     float d = t_wide ? dist2d(p[0], p[1], tx, ty) : tgt_dist(e, rec, tx, ty), back = receding(p[0], p[1], tx, ty, vx, vy);   /* gem_melee 0.1.10; 0.1.27: the centre with the hull ring */
                     int atHull = t_wide ? atRing : (d <= mel && d < dist2d(p[0], p[1], tx, ty) && !away);   /* gem_melee 0.1.21: in reach of a part of a wide target that is not getting away: the hold at the hull
@@ -1302,9 +1405,12 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
         }
     }
 
+    if (dgWant) { dgAp = *(float *)(brain + o_approach); dgOrd = *(void **)(brain + o_aiOrder); }   /* gem_melee 0.1.39 adiag */
     t_apOrder = NULL;
     uint64_t r = g_vsTickOrig(s, a, b, c);
+    int pcDone = pcWant && !t_apOrder && player_charge(brain, e, pcX, pcY, dgMel, dgDc);             /* gem_melee 0.1.40 player charge */
     void *o = t_apOrder; t_apOrder = NULL;
+    if (dgWant) adiag_log(brain, e, o, dgAp, dgOrd, dgPrio, dgMel, dgRng, dgDc, pcDone);            /* gem_melee 0.1.39 adiag */
     if (!o || !brain || *(void **)(brain + o_aiOrder) != o) return r;  /* no approach, or not (any more) the AI order */
     if (!t_chase) { if (!t_air) log_no_melee(e); return r; }
     if (!(t_apR > 0.0f) || t_apR > 2000.0f * WORLD_SCALE) return r;

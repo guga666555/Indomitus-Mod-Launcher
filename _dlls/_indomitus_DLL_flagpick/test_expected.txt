@@ -1,0 +1,34 @@
+2 flags, 5600 battles on 35 maps: attacker's best entry point under 250 m from a flag: engine 0.0 % -> hooks 0.0 % | 350 m or more: 84.7 % -> 95.8 % | mean 454 m -> 477 m | side changed in 19.4 % | 9.6 of 10 flag sets seen per map
+  OK
+3 flags, 5600 battles on 35 maps: attacker's best entry point under 250 m from a flag: engine 0.3 % -> hooks 0.0 % | 350 m or more: 75.0 % -> 89.3 % | mean 409 m -> 434 m | side changed in 27.1 % | 9.5 of 10 flag sets seen per map
+  OK
+rzhev f3+f4+f5, bot attacks from b unless swapped: bit follows the better side OK
+    side classes: a 1, b 2 (lower is better)
+PickSide=0: the engine's bit stands                                            OK
+the user attacks, UserAttacks=0: the engine's bit stands                       OK
+the user attacks, UserAttacks=0: selectable unchanged                          OK
+the user attacks, UserAttacks=1: a set is drawn                                OK
+used == selectable: nothing to choose                                          OK
+selectable 4 of 5: only the first four can be drawn                            OK
+the flag vector is still the same five flags                                   OK
+no session: selectable unchanged, bit unchanged                                OK
+an entry point with a NaN position: engine left alone                          OK
+every position the same point: engine left alone                               OK
+a team without entry points: engine left alone                                 OK
+same seed, same set (no re-roll at a reload)                                   OK
+one flag in play: a bit comes back                                             OK
+ALL OK
+D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms.exe:
+  flag sort call exe+0x434631 -> exe+0x43C290 | side swap store exe+0x4347C8
+  map points exe+0x14AD2C0 / +0x14AD2C8 | user team exe+0x15D43D0 bot team exe+0x15D4430 | name equality exe+0x565340
+  patches: written | second patch refused: sort call site changed (patched by another dll?)  OK
+  stub 1 run: sort called 1 time(s), selectable 5 -> 3, used 3  OK
+  stub 2 run: engine bit 0 -> stored 0, engine bit 1 -> stored 0  OK
+D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_server.exe:
+  flag sort call exe+0x286011 -> exe+0x28DB60 | side swap store exe+0x2861A8
+  map points exe+0x1116330 / +0x1116338 | user team exe+0x12196A0 bot team exe+0x1219700 | name equality exe+0x37D9B0
+  patches: written | second patch refused: sort call site changed (patched by another dll?)  OK
+  stub 1 run: sort called 1 time(s), selectable 5 -> 3, used 3  OK
+  stub 2 run: engine bit 0 -> stored 0, engine bit 1 -> stored 0  OK
+D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_ed.exe: flag pick not found (no conquest code in this exe)
+ini src\gem_flagpick.ini: Enabled=1 Log=1 PickFlags=1 PickSide=1 UserAttacks=1 MinPoints=2 Accept=3 | classes: 350x2 350x1 275x2 275x1 200x2 200x1  OK

@@ -1,0 +1,105 @@
+logic (fake engine objects and helpers)
+  ok   default rules: astartes -> fraggrenade, mortargas; gasmask -> gasgrenade (Astartes breeds carry gasmask too)
+  ok   guardsman (no rule tag): the engine's own scan runs
+danger seen by a rule unit: grenade, item tags: size2 grenade fraggrenade fg
+ignored: rule 1 (unit tag "astartes")
+  ok   astartes, frag 2 m away: copy runs, no danger
+danger seen by a rule unit: grenade, item tags: plague fg grenade gasgrenade
+ignored: rule 2 (unit tag "gasmask")
+  ok   astartes, thrown gas grenade 2 m: no danger
+danger seen by a rule unit: grenade, item tags: grenade gasgrenade
+ignored: rule 2 (unit tag "gasmask")
+  ok   astartes, gas cloud fake grenade 1 m: no danger
+danger seen by a rule unit: grenade, item tags: size2 krak grenade kraknade
+  ok   astartes, krak grenade 2 m: still a danger
+danger seen by a rule unit: grenade, item tags: size2 grenade fraggrenade fg
+  ok   gasmask guardsman, frag 2 m: still a danger
+danger seen by a rule unit: grenade, item tags: grenade gasgrenade
+ignored: rule 2 (unit tag "gasmask")
+  ok   gasmask guardsman, gas fake grenade 1 m: no danger
+danger seen by a rule unit: grenade, item tags: plague fg grenade gasgrenade
+ignored: rule 2 (unit tag "gasmask")
+danger seen by a rule unit: grenade, item tags: size2 grenade fraggrenade fg
+  ok   gasmask, gas grenade first + frag behind it in the same list: the frag is the danger
+danger seen by a rule unit: explosive, item tags: satchel
+  ok   astartes, explosive (flag bit 13) 2 m: still a danger
+danger seen by a rule unit: explosive, item tags: grenade gasgrenade
+ignored: rule 2 (unit tag "gasmask")
+  ok   astartes, an explosive-flagged gas fake: ignored too (any list)
+ignored: rule 2 (unit tag "gasmask"), by the danger's entity tag
+  ok   gasmask, gas fake after {explosive 1}: no stuff item, entity tag gasgrenade: no danger
+ignored: rule 2 (unit tag "gasmask"), by the danger's entity tag
+  ok   astartes, the same in the grenade list: no danger
+danger seen by a rule unit: explosive, list 0, no stuff item; entity flags 00002000, entity tags: activated
+  ok   gasmask, explosive with no item and other entity tags: still a danger
+  ok   Cadian next to the tagged gas fake: the engine's own scan runs (he runs)
+danger seen by a rule unit: grenade, item tags: plague fg grenade gasgrenade
+  ok   astartes WITHOUT the gasmask tag, gas grenade: a danger (gas comes from the gasmask rule)
+danger seen by a rule unit: grenade, item tags: fake_grenade_20 grenade fg
+  ok   gasmask, fake_grenade_20 (medium gas cloud, no gasgrenade tag): still a danger
+ignored: rule 1 (unit tag "astartes"), by the danger's entity tag
+  ok   astartes, plague mortar cloud fake (entity tag mortargas): no danger
+danger seen by a rule unit: explosive, list 0, no stuff item; entity flags 00002000, entity tags: mortargas
+  ok   gasmask guardsman, plague mortar cloud fake: still a danger
+danger seen by a rule unit: explosive, list 0, no stuff item; entity flags 00002000, entity tags: (no tag container)
+  ok   astartes, untagged explosive fake (biobomb cloud after {explosive 1}): still a danger
+  ok   frag 4 m (inside detect 5, outside danger zone 3): no danger, as the engine
+  ok   frag still flying (speed 10 > 3 x 1): no danger, as the engine
+  ok   frag with entity flag bit 28: no danger, as the engine
+  ok   frag in list 2 (not the grenade list): no danger, as the engine
+danger seen by a rule unit: explosive, item tags: satchel
+danger seen by a rule unit: grenade, item tags: size2 grenade fraggrenade fg
+  ok   dangers in list 0 and list 3: the last list wins, as the engine
+  ok   early-out true: nothing scanned
+  ok   rule parsing
+  ok   bad rules refused
+  ok   unit tag container without self pointers: no rule (engine scan)
+ALL OK
+finders on D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms.exe
+  ok   scanner (game/server layout) and entity tags found
+  vtable exe+0x1110C48 scan exe+0x91FFA0 | early exe+0x91B200 dyncast exe+0xF3A598 vel exe+0x73A2A0 | td 14D8B50 -> 14D8B78 | name exe+0x15A32A0 speed exe+0x15754C0 | tags +0x1D0
+  ok   every address equals the static RE of call_to_arms.exe 1.069
+parity: the engine's scan function vs the copy (mapped exe)
+danger seen by a rule unit: explosive, list 0, no stuff item; entity flags 00002000, entity tags: (no tag container)
+  ok   explosive 2 m list 0                         engine found=1 copy found=1
+  ok   explosive 6.5 m (outside danger zone)        engine found=0 copy found=0
+  ok   explosive 8 m (outside detect)               engine found=0 copy found=0
+  ok   grenade-list entity 6 m (outside detect 5)   engine found=0 copy found=0
+  ok   grenade-list entity with bit 28              engine found=0 copy found=0
+  ok   plain entity 2 m                             engine found=0 copy found=0
+danger seen by a rule unit: explosive, list 0, no stuff item; entity flags 00002000, entity tags: (no tag container)
+danger seen by a rule unit: explosive, list 3, no stuff item; entity flags 10002000, entity tags: (no tag container)
+  ok   bit 28 + explosive 2.9 m                     engine found=1 copy found=1
+ALL OK
+finders on D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_server.exe
+  ok   scanner (game/server layout) and entity tags found
+  vtable exe+0xE0F598 scan exe+0x7322F0 | early exe+0x72D4D0 dyncast exe+0xC7CAB8 vel exe+0x54D580 | td 11411D0 -> 11411F8 | name exe+0x11EA790 speed exe+0x11BEB50 | tags +0x1D0
+  ok   every address equals the static RE of call_to_arms_server.exe 1.069
+parity: the engine's scan function vs the copy (mapped exe)
+danger seen by a rule unit: explosive, list 0, no stuff item; entity flags 00002000, entity tags: (no tag container)
+  ok   explosive 2 m list 0                         engine found=1 copy found=1
+  ok   explosive 6.5 m (outside danger zone)        engine found=0 copy found=0
+  ok   explosive 8 m (outside detect)               engine found=0 copy found=0
+  ok   grenade-list entity 6 m (outside detect 5)   engine found=0 copy found=0
+  ok   grenade-list entity with bit 28              engine found=0 copy found=0
+  ok   plain entity 2 m                             engine found=0 copy found=0
+danger seen by a rule unit: explosive, list 0, no stuff item; entity flags 00002000, entity tags: (no tag container)
+danger seen by a rule unit: explosive, list 3, no stuff item; entity flags 10002000, entity tags: (no tag container)
+  ok   bit 28 + explosive 2.9 m                     engine found=1 copy found=1
+ALL OK
+finders on D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_ed.exe
+  ok   scanner (editor layout) and entity tags found
+  vtable exe+0xF70A28 scan exe+0x79DC40 | early exe+0x798D20 dyncast exe+0xD28858 vel exe+0x5AD430 | td 1346690 -> 13466B8 | name exe+0x13FE9D0 speed exe+0x13D2960 | tags +0x1D0
+  ok   every address equals the static RE of call_to_arms_ed.exe 1.069
+parity: the engine's scan function vs the copy (mapped exe)
+danger seen by a rule unit: explosive, list 0, no stuff item; entity flags 00002000, entity tags: (no tag container)
+  ok   explosive 2 m list 0                         engine found=1 copy found=1
+  ok   explosive 6.5 m (outside danger zone)        engine found=0 copy found=0
+  ok   explosive 8 m (outside detect)               engine found=0 copy found=0
+  ok   grenade-list entity 6 m (outside detect 5)   engine found=0 copy found=0
+  ok   grenade-list entity with bit 28              engine found=0 copy found=0
+  ok   plain entity 2 m                             engine found=0 copy found=0
+danger seen by a rule unit: explosive, list 0, no stuff item; entity flags 00002000, entity tags: (no tag container)
+danger seen by a rule unit: explosive, list 3, no stuff item; entity flags 10002000, entity tags: (no tag container)
+  ok   bit 28 + explosive 2.9 m                     engine found=1 copy found=1
+ALL OK

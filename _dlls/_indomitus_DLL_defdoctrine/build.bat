@@ -1,5 +1,5 @@
 @echo off
-rem GEM DefDoctrine 0.4 build - Indomitus Launcher payload dll
+rem GEM DefDoctrine 0.5 build - Indomitus Launcher payload dll
 rem   build.bat                       -> dist\gem_defdoctrine.dll + dist\gem_defdoctrine.ini
 rem   build.bat payload               -> the above, then copies both into ..\..\launcher\payload\
 rem   build.bat test <binaries\x64>   -> dist\dd_test.exe: the rule on fake units and a fake research map, then the

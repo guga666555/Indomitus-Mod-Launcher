@@ -85,6 +85,20 @@ static int  cfg_mforce = 1;             /* gem_melee 0.1.12 [PenFilter] MeleeFor
 static char cfg_shield[TLEN] = "ion";   /* gem_melee 0.1.24 [PenFilter] ShieldTag: volume tag of shield panels (Knight ion shield) */
 static char cfg_skipv[MAXT][TLEN] = { "ram", "select" };   /* gem_melee 0.1.24 [PenFilter] SkipVolumes: never armour (clear boxes) */
 static int  n_skipv = 2;
+static char cfg_upt[MAXT][TLEN] = { "halo_up" };   /* gem_melee 0.1.35 [PenFilter] ShieldUpTags: target tags = an all-round carried shield is up */
+static int  n_upt = 1;
+static char cfg_aprop[MAXT][TLEN] = { "ion_ff" };        /* gem_melee 0.1.36 [PenFilter] ShieldArcProps: def props = the arc shield is an entity of its own */
+static int  n_aprop = 1;
+static int cfg_diagarc = 0;                              /* gem_melee 0.1.37 [PenFilter] DiagArc: log picks / solver answers against such a target */
+static char cfg_aup[MAXT][TLEN] = { "ion_ff_up" };       /* gem_melee 0.1.36 [PenFilter] ShieldArcUpTags: target tags = that shield's up ping is current */
+static int  n_aup = 1;
+#define ARC_MAX 8
+static char  cfg_arc[ARC_MAX][TLEN] = { "ion_front", "ion_left", "ion_rear", "ion_right" };   /* gem_melee 0.1.36 [PenFilter] ShieldArcs: tag:from:to */
+static float cfg_arc_lo[ARC_MAX] = { -45, 45, 135, -135 }, cfg_arc_hi[ARC_MAX] = { 45, 135, 225, -45 };
+static int   n_arc = 4;
+#define SHAPE_MAX 16
+static float cfg_shz[SHAPE_MAX] = { -10, 91, 182, 248, 274 }, cfg_shr[SHAPE_MAX] = { 164, 157, 130, 81, 0 };   /* gem_melee 0.1.36 [PenFilter] ShieldArcShape */
+static int   n_shape = 5;
 #define BLK_COS 0.9063078f      /* cos 25 deg: a blocked volume is tried again once the shooter's direction in its frame turns more */
 static char cfg_pierce[TLEN] = "pierce";
 static char cfg_exempt[MAXT][TLEN] = { "melee_light", "melee_heavy", "melee" };
@@ -264,8 +278,9 @@ typedef struct {
     uint8_t *clk;
     uint8_t *box_vt, *poly_vt;
     uint8_t *sph_vt, *cyl_vt;                                    /* gem_melee 0.1.34-g1: TraceVolume::eSphere / eCylinder (hull_near.c) */
+    uint8_t *vref;                  /* gem_melee 0.1.36: a volume's world-matrix refresh */
     uint8_t *ismanual;
-    const char *err_ma, *err_bld, *err_ai, *err_arm, *err_b, *err_clk, *err_box, *err_p, *err_x, *err_gv, *err_stop, *err_man;
+    const char *err_ma, *err_bld, *err_ai, *err_arm, *err_b, *err_clk, *err_box, *err_p, *err_x, *err_gv, *err_stop, *err_man, *err_vref;
 } sites_t;
 
 /* ---------------------------------------------------------------- patterns */
@@ -680,6 +695,25 @@ static void find_all(uint8_t *base, sites_t *s)
     if (!s->box_vt || !s->poly_vt) s->err_box = "TraceVolume::eBox / ePolyhedron vtable not found";
     s->sph_vt = rtti_vtable(base, ".?AVeSphere@TraceVolume@@");      /* gem_melee 0.1.34-g1: not found = those volumes stay out of the hull reach, as before */
     s->cyl_vt = rtti_vtable(base, ".?AVeCylinder@TraceVolume@@");
+
+    /* gem_melee 0.1.36: volume world-matrix refresh, from the engine's target position getter `add rcx,LIST ; call lookup ;
+     * mov rdi,rax ; test rax,rax ; je ; mov rcx,rax ; call refresh ; lea rax,[rdi+POS]`; the refresh itself starts
+     * `mov rax,[rcx+48h] ; movzx eax,word [rax+1ECh] ; cmp [rcx+8],ax` (the bone's change counter vs the volume's) */
+    {
+        static const uint8_t rf[] = { 0x48, 0x8B, 0x41, 0x48, 0x0F, 0xB7, 0x80, 0xEC, 0x01, 0x00, 0x00, 0x66, 0x39, 0x41, 0x08 };
+        pat_parse(&p, "48 81 C1 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B F8 48 85 C0 74 ?? 48 8B C8 E8 ?? ?? ?? ?? 48 8D 47");
+        uint8_t *fn = NULL; int n = 0, two = 0;
+        for (uint8_t *q = lo; q + p.n <= hi; q++) {
+            if (q[0] != p.b[0] || !pat_at(q, &p)) continue;
+            uint8_t *r = rel32(q + 24);
+            if (!IN_TEXT(r) || !IN_TEXT(r + sizeof rf) || memcmp(r, rf, sizeof rf)) continue;
+            if (fn && r != fn) two = 1;
+            fn = r; n++;
+        }
+        if (!n) s->err_vref = "volume refresh not found";
+        else if (two) s->err_vref = "volume refresh ambiguous";
+        else s->vref = fn;
+    }
 #undef IN_TEXT
 }
 
@@ -720,6 +754,8 @@ static fp_rel    e_rel;
 static fp_solve  e_solve;
 static fp_v      e_clear;
 static fp_wstop  e_wstop;
+typedef void (*fp_vref)(void *);
+static fp_vref   e_vref;              /* gem_melee 0.1.36 */
 __attribute__((used)) void *g_tagtest;
 
 static int hookA_on, hookB_on, hookP_on, hookX_on, prio_on, facing_on, solve_on;
@@ -1133,8 +1169,15 @@ static void hold_put(uint32_t sid, uint32_t tid, uint32_t key, uint32_t now, flo
  * reached the hull ends in REJECT and a stopped weapon; the hold drops as soon as sig changes (arc turned, collapsed, back up). */
 #define SH_ARCS 8
 #define SH_TMP 128
-typedef struct { const void *def; uint32_t nvol; int set, narc, npanel; char arc[SH_ARCS][TLEN]; uint64_t mask[SH_ARCS]; } sh_memo_t;
+typedef struct { const void *def; uint32_t nvol; int set, narc, npanel; char arc[SH_ARCS][TLEN]; uint64_t mask[SH_ARCS]; int form, first; } sh_memo_t;   /* gem_melee 0.1.36: form, first */
 static sh_memo_t m_sh[256];
+static int sh_logged(const void *def, int np)   /* gem_melee 0.1.36: 1 = first time for this def / panel count (a memo two Knights of one def evict logged per call) */
+{
+    static struct { const void *def; int np; } seen[32]; static int next;   /* under g_lock */
+    for (int i = 0; i < 32; i++) if (seen[i].def == def && seen[i].np == np) return 0;
+    seen[next].def = def; seen[next].np = np; next = (next + 1) & 31;
+    return 1;
+}
 static int tagv_bounds(const uint8_t *info, const uint8_t **tb, const uint8_t **te)
 {
     *tb = *(const uint8_t *const *)(info + 0x398); *te = *(const uint8_t *const *)(info + 0x398 + 8);
@@ -1158,6 +1201,7 @@ static uint64_t shield_sig(const uint8_t *target, int *npanel)
             int panel = 0; size_t n; const char *s;
             for (t = tb; t + 0x60 <= te; t += 0x60) if ((s = str_get(t + 0x40, &n)) && eq_ci(s, n, cfg_shield)) panel = 1;
             if (!panel) continue;
+            if (!m->npanel) m->first = (int)i;                           /* gem_melee 0.1.36: the panel the arc frame comes from */
             m->npanel++;
             for (t = tb; t + 0x60 <= te; t += 0x60) {
                 if (!(s = str_get(t + 0x40, &n)) || !n || n >= TLEN || eq_ci(s, n, cfg_shield) || eq_ci(s, n, "no_target")) continue;
@@ -1169,16 +1213,148 @@ static uint64_t shield_sig(const uint8_t *target, int *npanel)
         }
         for (int k = 0; k < nt && m->narc < SH_ARCS; k++)
             if (tc[k] >= 2) { strcpy(m->arc[m->narc], tn[k]); m->mask[m->narc++] = tm[k]; }
-        if (m->npanel) {
+        for (int k = 0; k < n_aprop && m->npanel && core_def_has_prop && !m->form; k++) m->form = core_def_has_prop(target, cfg_aprop[k]) != 0;   /* gem_melee 0.1.36 */
+        if (m->npanel && sh_logged(def, m->npanel)) {
             char a[SH_ARCS * (TLEN + 1)] = "";
             for (int k = 0; k < m->narc; k++) { if (k) strcat(a, ","); strcat(a, m->arc[k]); }
             logf_("shield: def %p has %d panel volume(s) tagged \"%s\" in %d arc(s): %s", (const void *)def, m->npanel, cfg_shield, m->narc, m->narc ? a : "-");
+            if (m->form) logf_("shield: def %p: its arcs are a shield entity of their own (ShieldArcProps): hook B reads the shell", (const void *)def);   /* gem_melee 0.1.36 */
         }
     }
     *npanel = m->npanel;
     uint64_t sig = 0;
     for (int k = 0; k < m->narc; k++) if (core_ent_has_tag(target, m->arc[k])) sig |= m->mask[k];
     return sig;
+}
+/* gem_melee 0.1.35 (Alex, Dec 9 2026: "units should shoot the shields to drain them for heavier weapons to deal big damage"):
+ * an all-round carried shield (GEM Forcefield: its own entity, which the aim trial sees through since Forcefield 0.2) is up:
+ * the target carries one of ShieldUpTags (Terminator `halo_up`), so the rounds hit the shield whatever the hull is. Arc shields
+ * are not covered: a shooter-bearing test overrode B's exact trace on the live Knights (their up panels are on the Knight and the
+ * trace already hits them first). An arc shield that is an entity of its own (ion_ff Knight): arc_cross below (0.1.36). */
+static int shield_up(const uint8_t *target)
+{
+    if (!n_upt || !core_ent_has_tag || !target) return 0;
+    for (int i = 0; i < n_upt; i++) if (core_ent_has_tag(target, cfg_upt[i])) return 1;
+    return 0;
+}
+/* gem_melee 0.1.36 (Alex, Dec 9 2026: "Yes, build it"): an arc shield that is an entity of its own (ShieldArcProps: the ion_ff
+ * Knight's ff_knight) is not on the aim trial's trace (Forcefield 0.2 lets the trial see through it), so B reads it: the line eye ->
+ * hit point enters the shell (ShieldArcShape: height:radius pairs, a dome about the panel frame's Z axis, convex) inside an up arc
+ * (ShieldArcs: tag:from:to, bearing in the panel frame, 0 = +X, 90 = +Y) = the rounds hit the shield. Panel frame = the bone of the
+ * target's first ShieldTag panel (Knight `basis`), brought up to date by the engine's own volume refresh first (a bullet-disabled
+ * panel's matrix is only refreshed on demand). Never for a target whose panels are its own volumes (live Knights: the trace hits
+ * their up panels first).
+ * gem_melee 0.1.38 (Alex, Dec 10 2026: "neither autocannon team is shooting it"): 0.1.36 read the panel VOLUME's frame, which the
+ * engine centres on the polyhedron (7.5 m out on the shell), so every check said "stale"; the frame is the panel's bone now. */
+#define ARC_OFF 40.0f                   /* the panel bone's origin more than 2 m from the target's position = a stale frame: no answer */
+typedef struct { float bear, sbear, off; const char *why; int sb, entry, fo; } arc_t;   /* sb / entry / fo: that bearing / offset was worked out */
+static int g_arclines;                  /* under g_lock */
+static int g_diaglines;                 /* gem_melee 0.1.37 DiagArc, under g_lock */
+static int arc_live(const uint8_t *target)   /* the shield entity's up ping keeps one of ShieldArcUpTags on the target (empty = no ping needed) */
+{
+    if (!n_aup) return 1;
+    if (!core_ent_has_tag || !target) return 0;
+    for (int i = 0; i < n_aup; i++) if (core_ent_has_tag(target, cfg_aup[i])) return 1;
+    return 0;
+}
+static int arc_form(const uint8_t *target)   /* after shield_sig for this target (its def memo): the arcs are an entity of their own */
+{
+    const uint8_t *def = target ? *(const uint8_t *const *)(target + 0x548) : NULL;
+    if (!def) return 0;
+    const sh_memo_t *m = &m_sh[mix64((uint64_t)(uintptr_t)def) & 255];
+    return m->set && m->def == def && m->form;
+}
+static float shell_r(float z)           /* the shell's radius at height z (panel frame); -1 = above or below it */
+{
+    if (n_shape < 2 || z < cfg_shz[0] || z > cfg_shz[n_shape - 1]) return -1.0f;
+    int i = 0;
+    while (i < n_shape - 2 && z > cfg_shz[i + 1]) i++;
+    float dz = cfg_shz[i + 1] - cfg_shz[i];
+    return dz > 0.0f ? cfg_shr[i] + (cfg_shr[i + 1] - cfg_shr[i]) * (z - cfg_shz[i]) / dz : cfg_shr[i];
+}
+static int in_shell(const float *l) { float r = shell_r(l[2]); return r >= 0.0f && l[0] * l[0] + l[1] * l[1] <= r * r; }
+static int in_arc(float a, float lo, float hi)   /* bearing a within lo -> hi, counter-clockwise (deg) */
+{
+    float w = hi - lo, d = fmodf(a - lo, 360.0f);                  /* no loop: a broken bound gives NaN = no arc, never a hang */
+    w = w >= 360.0f ? 360.0f : fmodf(w, 360.0f);                   /* a span over 360 deg = the whole circle */
+    if (w <= 0.0f) w += 360.0f;
+    if (d < 0.0f) d += 360.0f;
+    return d <= w;
+}
+/* gem_melee 0.1.38: a bone's world frame. bone+0xA8 = 3x4 rows (x / y / z axis in world, then the origin); the engine builds a
+ * volume's frame as its local [info+0x3C8] x this (volume refresh exe+0x621300, multiply exe+0x16CDF0). The root `basis` carries
+ * GEM's Y mirror (det -1), as the .vol data does. ax / ay / az = row / |row|^2, so (p - c) . ax is the bone-local coordinate even
+ * on a scaled bone. 0 = no bone or a degenerate matrix. */
+static int bone_frame(const uint8_t *bone, float ax[3], float ay[3], float az[3], float c[3])
+{
+    if (!bone) return 0;
+    const float *m = (const float *)(bone + 0xA8);
+    float *v[3] = { ax, ay, az };
+    for (int i = 0; i < 3; i++) {
+        float l2 = m[3 * i] * m[3 * i] + m[3 * i + 1] * m[3 * i + 1] + m[3 * i + 2] * m[3 * i + 2];
+        if (!(l2 > 1e-4f) || !(l2 < 1e4f)) return 0;               /* scale 0.01 .. 100, NaN fails */
+        for (int k = 0; k < 3; k++) v[i][k] = m[3 * i + k] / l2;
+    }
+    for (int k = 0; k < 3; k++) { c[k] = m[9 + k]; if (!(fabsf(c[k]) < 1e7f)) return 0; }
+    return 1;
+}
+/* 1 + the ShieldArcs index of the up arc the line enters; 0 = no (o->why says why, NULL = not that form or no arc up) */
+static int arc_cross(const uint8_t *target, const float *eye, const float *pt, arc_t *o)
+{
+    o->bear = o->sbear = o->off = 0.0f; o->why = NULL; o->sb = o->entry = o->fo = 0;
+    int np = 0;
+    if (!shield_sig(target, &np) || !arc_form(target)) return 0;
+    if (!arc_live(target)) { o->why = "no up ping from the shield entity (ShieldArcUpTags): down or silent"; return 0; }
+    if (!e_vref || !n_arc || n_shape < 2) { o->why = "off (no volume refresh, ShieldArcs or ShieldArcShape)"; return 0; }
+    const uint8_t *def = *(const uint8_t *const *)(target + 0x548);
+    const sh_memo_t *m = &m_sh[mix64((uint64_t)(uintptr_t)def) & 255];
+    uint8_t **b = *(uint8_t ***)(target + 0x510), **e = *(uint8_t ***)(target + 0x518);
+    uint8_t *pv = b && m->first >= 0 && b + m->first < e ? b[m->first] : NULL;
+    if (!pv || !*(void **)(pv + 0x48)) { o->why = "no panel volume"; return 0; }
+    e_vref(pv);                                                     /* the engine's own: the bone brought up to date if it moved since */
+    float ax[3], ay[3], az[3], c[3], le[3], lh[3], x[3];
+    if (!bone_frame(*(const uint8_t *const *)(pv + 0x48), ax, ay, az, c)) { o->why = "the panel bone's frame is unusable"; return 0; }
+    const float *tp = (const float *)(target + 0x74);
+    float d2 = (c[0] - tp[0]) * (c[0] - tp[0]) + (c[1] - tp[1]) * (c[1] - tp[1]);
+    o->off = sqrtf(d2) / 20.0f; o->fo = 1;
+    if (d2 > ARC_OFF * ARC_OFF) { o->why = "the panel bone is off the target (stale)"; return 0; }
+    for (int k = 0; k < 3; k++) {
+        const float *a = k == 0 ? ax : k == 1 ? ay : az;
+        le[k] = (eye[0] - c[0]) * a[0] + (eye[1] - c[1]) * a[1] + (eye[2] - c[2]) * a[2];
+        lh[k] = (pt[0] - c[0]) * a[0] + (pt[1] - c[1]) * a[1] + (pt[2] - c[2]) * a[2];
+    }
+    o->sbear = atan2f(le[1], le[0]) * (180.0f / 3.14159265f); o->sb = 1;
+    if (in_shell(le)) { o->why = "the shooter is inside the shell"; return 0; }
+    if (!in_shell(lh)) { o->why = "the hit point is outside the shell"; return 0; }
+    float t0 = 0.0f, t1 = 1.0f;                                       /* convex shell, eye out, hit point in: one entry, bisected */
+    for (int i = 0; i < 24; i++) {
+        float tm = 0.5f * (t0 + t1);
+        for (int k = 0; k < 3; k++) x[k] = le[k] + (lh[k] - le[k]) * tm;
+        if (in_shell(x)) t1 = tm; else t0 = tm;
+    }
+    for (int k = 0; k < 3; k++) x[k] = le[k] + (lh[k] - le[k]) * t1;
+    if (x[2] <= cfg_shz[0] + 0.5f) { o->why = "the line passes under the shell (it has no floor)"; return 0; }   /* entered through the base */
+    o->bear = atan2f(x[1], x[0]) * (180.0f / 3.14159265f); o->entry = 1;
+    for (int k = 0; k < n_arc; k++)
+        if (in_arc(o->bear, cfg_arc_lo[k], cfg_arc_hi[k]) && core_ent_has_tag(target, cfg_arc[k])) return k + 1;
+    o->why = "the line enters a down arc";
+    return 0;
+}
+static void arc_log(uint32_t now, const uint8_t *shooter, const uint8_t *target, const float *eye, const float *pt, int arc, const arc_t *o)
+{
+    if (!cfg_log || g_arclines >= 60) return;
+    g_arclines++;
+    char a[128], t[128];
+    ent_desc(shooter, a, sizeof a); ent_desc(target, t, sizeof t);
+    const float *tp = (const float *)(target + 0x74);
+    float dx = eye[0] - tp[0], dy = eye[1] - tp[1];
+    char sb[48] = "", eb[40] = "", fb[48] = "";
+    if (o->sb) snprintf(sb, sizeof sb, " at bearing %.0f deg (panel frame)", o->sbear);
+    if (o->entry) snprintf(eb, sizeof eb, " (entry bearing %.0f deg)", o->bear);
+    if (o->fo) snprintf(fb, sizeof fb, ", panel bone %.1f m off its position", o->off);   /* gem_melee 0.1.38 */
+    logf_("arc [%u ms] shooter %s target %s: %.1f m away%s, hit point %+.1f m up%s -> %s%s%s",
+          now, a, t, sqrtf(dx * dx + dy * dy) / 20.0f, sb, (pt[2] - tp[2]) / 20.0f, fb, arc ? "PASS, the line enters the up arc " : "hull judged: ",
+          arc ? cfg_arc[arc - 1] : o->why, eb);
 }
 static int vol_skip(const uint8_t *vol)                            /* gem_melee 0.1.24: SkipVolumes (name or tag): no armour, never counts */
 {
@@ -1217,7 +1393,7 @@ static void epoch_check(uint32_t now)
         memset(m_ammo, 0, sizeof m_ammo); memset(m_par, 0, sizeof m_par); memset(m_bs, 0, sizeof m_bs);
         memset(m_mat, 0, sizeof m_mat); memset(m_thr, 0, sizeof m_thr); memset(g_vl, 0, sizeof g_vl);
         g_epoch++; ST.flushes++;
-        g_vlines = 0;
+        g_vlines = 0; g_arclines = 0; g_diaglines = 0;                /* gem_melee 0.1.36: g_arclines; 0.1.37: g_diaglines */
         if (cfg_log) logf_("new battle [%u ms]: sim clock went back from %u ms, caches cleared (LogVerdicts budget restarts)", now, was);
     }
     g_core_seen = ce;   /* gem_melee */
@@ -1234,9 +1410,9 @@ __attribute__((used)) void pf_record(void *ctx, void *weapon, void *ret, void *r
 
 /* ---------------------------------------------------------------- per-pick state (per thread): P opens it, B counts, X closes */
 static __thread struct {
-    int open, tries, maxtries, bblocks, haskey, cut;
+    int open, tries, maxtries, bblocks, haskey, cut, diag;     /* diag: gem_melee 0.1.37 DiagArc */
     void *target, *weapon;
-    uint32_t sid, tid, key; float gdist;
+    uint32_t sid, tid, key, dtid, depoch; float gdist;          /* dtid / depoch: gem_melee 0.1.37 DiagArc (id + battle of a diag pick) */
 } t_pick;
 
 /* ---------------------------------------------------------------- shared pierce test */
@@ -1248,7 +1424,9 @@ typedef struct {
     int rs;                     /* penetration-range state: 1 = pen >= 1e-5 at this distance */
     int verdict, held; uint32_t since;
     uint64_t sig; int npanel;   /* gem_melee 0.1.24: target's shield panels that are up / panel count */
+    int up;                     /* gem_melee 0.1.35: an all-round carried shield is up (ShieldUpTags) */
 } prep_t;
+static uint64_t hsig(const prep_t *p) { return p->sig ^ (p->up ? 0x9E3779B97F4A7C15ULL : 0); }   /* gem_melee 0.1.35: a held verdict drops when it goes up / down */
 typedef struct { int vidx, face, nvol, ncached; float cos, thr; } vinfo_t;
 
 /* fills the numbers both A and P need once the target is known to be a filtered-ammo enemy vehicle */
@@ -1273,6 +1451,8 @@ static void prep_fill(prep_t *p, uint8_t *ammo, uint8_t *shooter, uint8_t *targe
     p->gdist = edist(shooter, target);
     p->rs = p->pen >= 1e-5f;
     p->sig = shield_sig(target, &p->npanel);                         /* gem_melee 0.1.24 */
+    p->up = shield_up(target);                                       /* gem_melee 0.1.35 */
+    if (p->sig && arc_form(target) && !arc_live(target)) p->sig = 0; /* gem_melee 0.1.36: that arc shield sends no up ping (down or silent): no panel counts */
     p->state = p->rs ? 1 : 2;                                      /* HitVolume: below 1e-5 nothing pierces */
 }
 
@@ -1367,11 +1547,11 @@ static void a_verdict(prep_t *p, uint32_t now)
 {
     int v; vinfo_t vi; memset(&vi, 0, sizeof vi); vi.vidx = -1; vi.face = -1; vi.thr = INF_THR;
     int shield = 0;
-    if (hold_get_s(p->sid, p->tid, p->key, now, p->gdist, p->rs, p->sig, &v, &p->since)) { p->held = 1; ST.a_held++; }
+    if (hold_get_s(p->sid, p->tid, p->key, now, p->gdist, p->rs, hsig(p), &v, &p->since)) { p->held = 1; ST.a_held++; }
     else {
         v = p->state == 1 ? any_volume_ok(p, now, &vi) : 0;
-        if (!v && p->state == 1 && p->sig) { v = 1; shield = 1; }  /* gem_melee 0.1.24: a shield panel is up: shoot it, B judges each pick */
-        hold_put_s(p->sid, p->tid, p->key, now, p->gdist, p->rs, p->sig, v);
+        if (!v && p->state == 1 && (p->sig || p->up)) { v = 1; shield = 1; }  /* gem_melee 0.1.24: a shield panel is up: shoot it, B judges each pick; 0.1.35: or an all-round carried shield */
+        hold_put_s(p->sid, p->tid, p->key, now, p->gdist, p->rs, hsig(p), v);
         p->since = now;
         if (v) ST.a_allow++; else ST.a_reject++;
     }
@@ -1386,6 +1566,7 @@ static void a_verdict(prep_t *p, uint32_t now)
     ent_desc(p->shooter, a, sizeof a); ent_desc(p->target, b, sizeof b); was_str(w, sizeof w, pv, preps, nm_allow);
     if (p->held) snprintf(d, sizeof d, "held since %u ms", p->since);
     else if (!(p->pen >= 1e-5f)) snprintf(d, sizeof d, "no penetration at this range");
+    else if (shield && p->up) snprintf(d, sizeof d, "no hull volume pierceable, all-round carried shield up (ShieldUpTags): the shield is the target");   /* gem_melee 0.1.35 */
     else if (shield) snprintf(d, sizeof d, "no hull volume pierceable, shield up (%d of %d panels): the shield is the target", __builtin_popcountll(p->sig), p->npanel);
     else if (v) snprintf(d, sizeof d, "vol#%d face %d cos %.2f needs %.1f", vi.vidx, vi.face, vi.cos, vi.thr);
     else if (vi.vidx >= 0) snprintf(d, sizeof d, "no candidate pierceable (%d volumes, %d blocked by B); nearest vol#%d face %d needs %s%.1f",
@@ -1447,7 +1628,7 @@ __attribute__((used)) int pf_vol(uint8_t *ctx, uint8_t **slot)
     prep_t *p = prep(ctx);
     int ok = 1;
     if (p->state == 2) ok = 0;
-    else if (p->state == 1) {
+    else if (p->state == 1 && !p->up) {                             /* gem_melee 0.1.35: an all-round carried shield is up: every row is the shield */
         uint8_t **b = *(uint8_t ***)(p->target + 0x510);
         ok = vol_ok(p, *slot, (uint32_t)(slot - b), now_ms(), NULL);
     }
@@ -1510,6 +1691,7 @@ __attribute__((used)) int pf_pick(uint8_t *aim, uint8_t *weapon, uint8_t *target
 {
     (void)aim;
     int cur = (int)(int32_t)cur64;
+    int pdiag = t_pick.diag, ptries = t_pick.tries; uint32_t pdtid = t_pick.dtid, pdep = t_pick.depoch; t_pick.diag = 0;   /* gem_melee 0.1.37 DiagArc */
     uint8_t **b = g_vb ? *g_vb : NULL, **e = g_ve ? *g_ve : NULL;
     int n = (b && e >= b && e - b <= 4096) ? (int)(e - b) : 0;
     t_pick.open = 1; t_pick.target = target; t_pick.weapon = weapon;
@@ -1526,6 +1708,19 @@ __attribute__((used)) int pf_pick(uint8_t *aim, uint8_t *weapon, uint8_t *target
     uint32_t now = now_ms();
     epoch_check(now);
     prep_t p; prep_weapon(&p, weapon, shooter, target, ammo);
+    if (cfg_diagarc && cfg_log && g_diaglines < 160) {             /* gem_melee 0.1.37 DiagArc: picks against an own-entity arc shield */
+        if (pdiag && pdep == g_epoch) {                            /* no pointer kept: a pick of an earlier battle gets no line */
+            g_diaglines++;
+            logf_("Pdiag [%u ms] the previous pick of this thread (target 0x%X) called the solver %d time(s)", now, pdtid, ptries);
+        }
+        if (arc_form(target) && g_diaglines < 160) {
+            char da[128], dt[128];
+            t_pick.diag = 1; t_pick.dtid = ent_id(target); t_pick.depoch = g_epoch; g_diaglines++;
+            ent_desc(shooter, da, sizeof da); ent_desc(target, dt, sizeof dt);
+            logf_("Pdiag [%u ms] shooter %s target %s ammo \"%s\": pick opened, noAimCheck %d, %d candidate(s), previous volume %d, filter state %d, arc sig 0x%llX, up ping %d",
+                  now, da, dt, p.am ? p.am->name : "?", (int)(noaim & 0xFF), n, cur, p.state, (unsigned long long)p.sig, arc_live(target));
+        }
+    }
     if (!p.state) {
         /* gem_melee 0.1.10: melee (exempt) ammo of a vehicle-brain unit against a vehicle: the picker draws any volume at random and
          * range-checks that one, so against a Baneblade a 6 m fist mostly drew parts out of reach. The list is cut to the MELEE_NEAR
@@ -1664,11 +1859,39 @@ __attribute__((used)) int pf_solve(uint8_t *firer, uint8_t *aim, void *a3, void 
     int inpick = t_pick.open && t_pick.target == target;
     if (inpick) t_pick.tries++;
     int st = e_solve(firer, aim, a3, a4, r, a6);
+    if (inpick && t_pick.diag && cfg_diagarc && cfg_log) {           /* gem_melee 0.1.37 DiagArc: every solver answer in such a pick */
+        AcquireSRWLockExclusive(&g_lock);
+        if (g_diaglines < 160) {
+            g_diaglines++;
+            int ht = r ? *(const int32_t *)r : 0;                     /* the solver zeroes the record on entry; type 3 / 4 = entity hit (trace exe+0x836820) */
+            uint8_t *he = (ht == 3 || ht == 4) ? *(uint8_t **)(r + 0x18) : NULL, *hv = he ? *(uint8_t **)(r + 0x20) : NULL;   /* 3: target or none, 4: friendly, 5: last hit of the query list */
+            uint8_t *w1 = *(uint8_t **)(firer + 0x10), *s1 = w1 ? *(uint8_t **)(w1 + 0x90) : NULL;
+            uint8_t *av = e_getvol ? (uint8_t *)e_getvol(aim) : NULL;
+            char dh[128] = "-", dv[96] = "-", dw[96] = "-";
+            const uint8_t *hl = he ? *(const uint8_t *const *)(he + 0x560) : NULL, *hh = hl ? *(const uint8_t *const *)(hl + 8) : NULL;   /* link record, holder */
+            if (he && (he == target || hh == target)) ent_desc(he, dh, sizeof dh);   /* props only for the target or an entity linked to it */
+            else if (he) snprintf(dh, sizeof dh, "0x%X(other entity, holder 0x%X)", ent_id(he), hh ? ent_id(hh) : 0);
+            if (he && hv) vol_desc(hv, vol_index(he, hv), dv, sizeof dv);
+            if (av && target) vol_desc(av, vol_index(target, av), dw, sizeof dw);
+            logf_("Bdiag [%u ms] try %d shooter 0x%X: solver status %d (1 no solution, 2 out of range or nothing hit, 3 hit, 4 friendly first, 5 blocked), record type %d, %s %s%s, hit volume %s, aimed volume %s",
+                  now_ms(), t_pick.tries, s1 ? ent_id(s1) : 0, st, ht, st == 5 ? "last hit of the query list" : st == 4 ? "friendly hit" : "hit entity", dh,
+                  he ? (he == target ? " (the target)" : hh == target ? " (linked to the target)" : " (NOT the target)") : "", dv, dw);
+        }
+        ReleaseSRWLockExclusive(&g_lock);
+    }
     if (inpick && t_mpick) {                                     /* gem_melee 0.1.12: a vehicle brain's melee pick */
         t_mpick = 2; MD.calls++; MD.st[st & 7]++;
         /* a swing needs no firing solution (the fire event plays the animation, the contactor does the damage): the part is inside
          * the picker's range check already, so a refusal by the solver (elevation limit, no ballistic solution) is answered as 3 */
-        if (st != 3 && cfg_mforce) { MD.forced++; return 3; }
+        if (st != 3 && cfg_mforce) {
+            MD.forced++;
+            if (t_pick.diag && cfg_diagarc && cfg_log) {              /* gem_melee 0.1.37 DiagArc: what the picker gets */
+                AcquireSRWLockExclusive(&g_lock);
+                if (g_diaglines < 160) { g_diaglines++; logf_("Bdiag [%u ms] try %d: MeleeForceAim -> the picker gets 3 (solver said %d)", now_ms(), t_pick.tries, st); }
+                ReleaseSRWLockExclusive(&g_lock);
+            }
+            return 3;
+        }
     }
     if (st != 3) {
         /* no solution / elevation limit / line of fire blocked on a list P cut: that volume is unreachable for a moment, so the
@@ -1725,7 +1948,15 @@ __attribute__((used)) int pf_solve(uint8_t *firer, uint8_t *aim, void *a3, void 
             bs.dv_type = 0; bs.dv_val = pen;
             bstate_t pre; blk_t b; memset(&b, 0, sizeof b); memset(&pre, 0, sizeof pre);
             int pierced = 0, evald = 0;
-            if (pen >= 1e-5f) {
+            int shieldhit = pen >= 1e-5f && shield_up(target);         /* gem_melee 0.1.35 */
+            if (!shieldhit && pen >= 1e-5f) {                           /* gem_melee 0.1.36: an arc shield that is an entity of its own */
+                float ey[3] = { sp[0], sp[1], sp[2] + 30.0f }; arc_t ao;
+                int arcx = arc_cross(target, ey, R.pt, &ao);
+                if (arcx) shieldhit = 2;
+                if (arcx || ao.why) arc_log(now0, shooter, target, ey, R.pt, arcx, &ao);
+            }
+            if (shieldhit) pierced = 1;                                 /* a carried shield is up (all-round, or the line enters an up arc): the rounds hit it */
+            else if (pen >= 1e-5f) {
                 e_angle(&bs, params, cosv);
                 e_block(&b, target, shooter, &R, &bs);
                 if (!b.mat || (b.mat[0xB0] & 4)) pierced = 1;      /* HitVolume: such a volume does not stop the round */
@@ -1774,13 +2005,17 @@ __attribute__((used)) int pf_solve(uint8_t *firer, uint8_t *aim, void *a3, void 
                 else { char x[128]; vol_desc(aimed, aidx, x, sizeof x); snprintf(av, sizeof av, "%s \"%s\"", x, an); }
                 if (!evald) logf_("B [%u ms] shooter %s target %s ammo \"%s\" d=%.0f (%.1f m) pen=%.1f hit %s face %d cos %.2f, aimed %s -> %s (%s)%s",
                                   now, a, t, am->name, dist, dist / 20.0f, pen, hv, R.face, cosv, av, pierced ? "PIERCE" : "BLOCK",
-                                  pen < 1e-5f ? "no penetration at this range" : "volume material does not stop the round", w);
+                                  shieldhit == 2 ? "the line enters an up arc of the shield (ShieldArcs): the rounds hit it" : shieldhit ? "an all-round carried shield is up: the rounds hit it" : pen < 1e-5f ? "no penetration at this range" : "volume material does not stop the round", w);
                 else logf_("B [%u ms] shooter %s target %s ammo \"%s\" d=%.0f (%.1f m) pen=%.1f pen6=%.1f vs flag-1 threshold %.1f "
                            "(full-penetration armour %.1f) calibre %.1f min %.1f mat flags 0x%X -> flags 0x%X%s; hit %s face %d cos %.2f, aimed %s -> %s%s",
                            now, a, t, am->name, dist, dist / 20.0f, pen, pen6, thr1, eff, pre.calibre, minc, mfl, bs.flags,
                            b.enemy ? "" : " (not an enemy)", hv, R.face, cosv, av, pierced ? "PIERCE" : "BLOCK", w);
             }
         }
+    }
+    if (res != st && inpick && t_pick.diag && cfg_diagarc && cfg_log && g_diaglines < 160) {   /* gem_melee 0.1.37 DiagArc: what the picker gets */
+        g_diaglines++;
+        logf_("Bdiag [%u ms] try %d shooter 0x%X: hook B verdict BLOCK -> the picker gets %d (solver said %d)", now0, t_pick.tries, ent_id(shooter), res, st);
     }
     ReleaseSRWLockExclusive(&g_lock);
     return res;
@@ -1825,12 +2060,13 @@ __attribute__((used)) void pf_exhaust(uint8_t *aim, uint8_t *weapon, uint8_t *ta
         prep_weapon(&p, weapon, shooter, target, ammo);
         if (p.state) {
             v = p.state == 1 ? any_volume_ok(&p, now, &vi) : 0;
-            hold_put_s(p.sid, p.tid, p.key, now, p.gdist, p.rs, p.sig, v);   /* gem_melee 0.1.24: panels never count here */
+            if (!v && p.state == 1 && p.up) v = 1;                       /* gem_melee 0.1.35: an all-round carried shield is up: keep shooting it */
+            hold_put_s(p.sid, p.tid, p.key, now, p.gdist, p.rs, hsig(&p), v);   /* gem_melee 0.1.24: panels never count here */
         }
     }
     /* stop a weapon whose aim slot holds this target only when that aim can no longer pierce: verdict REJECT, or the volume
      * in the slot is B-blocked / fails the face test. A weapon firing at a volume it can pierce (a lower group) keeps firing. */
-    if (cfg_exstop && e_wstop && weapon && v >= 0 && *(void **)(weapon + S.wstuffoff)) {
+    if (cfg_exstop && e_wstop && weapon && v >= 0 && !p.up && *(void **)(weapon + S.wstuffoff)) {   /* gem_melee 0.1.35: !p.up */
         uint8_t *sl[2] = { weapon + S.ws1, weapon + S.ws2 };
         for (int i = 0; i < 2 && !stop; i++) {
             if (!slot_on(sl[i], target)) continue;
@@ -1964,6 +2200,7 @@ static void load_ini(const char *ini)
 #define GI(k, d) GetPrivateProfileIntA("PenFilter", k, d, ini)
     cfg_enabled = GI("Enabled", 1);
     cfg_log = GI("Log", 1);
+    cfg_diagarc = GI("DiagArc", 0);                                   /* gem_melee 0.1.37 */
     cfg_logverdicts = GI("LogVerdicts", 400);
     cfg_rowfilter = GI("HookRowFilter", 1);
     cfg_aimcheck = GI("HookAimCheck", 1);
@@ -1999,6 +2236,39 @@ static void load_ini(const char *ini)
     n_skipv = 0;
     for (char *t = strtok(buf, ", "); t && n_skipv < MAXT; t = strtok(NULL, ", "))
         if (strlen(t) < TLEN) strcpy(cfg_skipv[n_skipv++], t);
+    GetPrivateProfileStringA("PenFilter", "ShieldUpTags", "halo_up", buf, sizeof buf, ini);             /* gem_melee 0.1.35 */
+    n_upt = 0;
+    for (char *t = strtok(buf, ", "); t && n_upt < MAXT; t = strtok(NULL, ", "))
+        if (strlen(t) < TLEN) strcpy(cfg_upt[n_upt++], t);
+    GetPrivateProfileStringA("PenFilter", "ShieldArcProps", "ion_ff", buf, sizeof buf, ini);           /* gem_melee 0.1.36 */
+    n_aprop = 0;
+    for (char *t = strtok(buf, ", "); t && n_aprop < MAXT; t = strtok(NULL, ", "))
+        if (strlen(t) < TLEN) strcpy(cfg_aprop[n_aprop++], t);
+    GetPrivateProfileStringA("PenFilter", "ShieldArcUpTags", "ion_ff_up", buf, sizeof buf, ini);
+    n_aup = 0;
+    for (char *t = strtok(buf, ", "); t && n_aup < MAXT; t = strtok(NULL, ", "))
+        if (strlen(t) < TLEN) strcpy(cfg_aup[n_aup++], t);
+    GetPrivateProfileStringA("PenFilter", "ShieldArcs", "ion_front:-45:45, ion_left:45:135, ion_rear:135:225, ion_right:-135:-45", buf, sizeof buf, ini);
+    n_arc = 0;
+    for (char *t = strtok(buf, ", "); t && n_arc < ARC_MAX; t = strtok(NULL, ", ")) {   /* tag:from:to */
+        char *c1 = strchr(t, ':'), *c2 = c1 ? strchr(c1 + 1, ':') : NULL;
+        if (!c2 || c1 == t || c1 - t >= TLEN) continue;
+        float lo = (float)atof(c1 + 1), hi = (float)atof(c2 + 1);
+        if (!(fabsf(lo) <= 3600.0f) || !(fabsf(hi) <= 3600.0f)) continue;   /* not a bearing (inf, NaN, huge): skipped */
+        memcpy(cfg_arc[n_arc], t, (size_t)(c1 - t)); cfg_arc[n_arc][c1 - t] = 0;
+        cfg_arc_lo[n_arc] = lo; cfg_arc_hi[n_arc] = hi; n_arc++;
+    }
+    GetPrivateProfileStringA("PenFilter", "ShieldArcShape", "-10:164, 91:157, 182:130, 248:81, 274:0", buf, sizeof buf, ini);
+    n_shape = 0;
+    for (char *t = strtok(buf, ", "); t && n_shape < SHAPE_MAX; t = strtok(NULL, ", ")) {   /* height:radius, heights rising */
+        char *c1 = strchr(t, ':');
+        if (!c1) continue;
+        float z = (float)atof(t), r = (float)atof(c1 + 1);
+        if (!(fabsf(z) < 1e5f) || !(fabsf(r) < 1e5f)) { n_shape = 0; break; }
+        if (n_shape && !(z > cfg_shz[n_shape - 1])) { n_shape = 0; break; }
+        cfg_shz[n_shape] = z; cfg_shr[n_shape] = r > 0.0f ? r : 0.0f; n_shape++;
+    }
+    if (n_shape < 2) n_shape = 0;
 }
 static void prio_desc(char *out, size_t cap)
 {
@@ -2099,6 +2369,7 @@ static void install_at(uint8_t *base)
         e_rel = (fp_rel)S.relof; e_solve = (fp_solve)S.solver; g_tagtest = S.tagtest;
         e_getvol = S.err_gv ? NULL : (fp_p)S.getvol;
         e_wstop = S.err_stop ? NULL : (fp_wstop)S.wstop;
+        e_vref = (fp_vref)S.vref;                                  /* gem_melee 0.1.36 */
     }
     facing_on = cfg_facing && S.box_vt != NULL && S.poly_vt != NULL;
     int want = cfg_rowfilter || cfg_aimcheck || cfg_prio || cfg_exhaust;
@@ -2207,6 +2478,24 @@ static void install_at(uint8_t *base)
     logf_("shield panels ShieldTag=%s: %s | SkipVolumes=%s (never counted as armour)", cfg_shield[0] ? cfg_shield : "(empty)",
           !cfg_shield[0] ? "OFF (ini)" : core_ent_has_tag ? "ON (an up panel lets the ammo through A, panels never count for X)"
           : "OFF (no entity tag test: the chase module did not find it)", n_skipv ? sk : "-");
+    char ut[MAXT * (TLEN + 1)] = "";                                 /* gem_melee 0.1.35 */
+    for (int i = 0; i < n_upt; i++) { strcat(ut, cfg_upt[i]); if (i + 1 < n_upt) strcat(ut, ","); }
+    logf_("carried shields (0.1.35): ShieldUpTags=%s (while the target carries one: A / B let through every ammo with penetration at that range, X never stops): %s",
+          n_upt ? ut : "-", core_ent_has_tag ? "ON" : "OFF (no entity tag test)");
+    {   /* gem_melee 0.1.36 */
+        char ap[MAXT * (TLEN + 1)] = "", dn[MAXT * (TLEN + 1)] = "", ar[ARC_MAX * (TLEN + 24)] = "", sh[SHAPE_MAX * 24] = "";
+        for (int i = 0; i < n_aprop; i++) { strcat(ap, cfg_aprop[i]); if (i + 1 < n_aprop) strcat(ap, ","); }
+        for (int i = 0; i < n_aup; i++) { strcat(dn, cfg_aup[i]); if (i + 1 < n_aup) strcat(dn, ","); }
+        for (int i = 0; i < n_arc; i++) { char x[TLEN + 24]; snprintf(x, sizeof x, "%s%s:%.0f:%.0f", i ? "," : "", cfg_arc[i], cfg_arc_lo[i], cfg_arc_hi[i]); strcat(ar, x); }
+        for (int i = 0; i < n_shape; i++) { char x[24]; snprintf(x, sizeof x, "%s%.0f:%.0f", i ? "," : "", cfg_shz[i], cfg_shr[i]); strcat(sh, x); }
+        const char *st = !n_aprop ? "OFF (ShieldArcProps empty)" : !n_arc ? "OFF (ShieldArcs empty)" : !n_shape ? "OFF (ShieldArcShape empty or its heights do not rise)"
+                       : !cfg_shield[0] ? "OFF (ShieldTag empty)" : !S.vref ? "OFF (volume refresh not found)" : !e_vref ? "OFF (PenFilter engine calls off)"
+                       : !S.box_vt || !S.poly_vt ? "OFF (trace volume vtables not found: no panel frame)"
+                       : !hookB_on ? "OFF (hook B off: nothing reads the shell; A still needs the up ping)"
+                       : !core_ent_has_tag || !core_def_has_prop ? "OFF (no entity tag / def prop test: the chase module did not find it)" : "ON";
+        logf_("arc shields that are an entity of their own (0.1.36): ShieldArcProps=%s ShieldArcUpTags=%s ShieldArcs=%s ShieldArcShape=%s, volume refresh exe+0x%llX: %s, DiagArc=%d",
+              n_aprop ? ap : "-", n_aup ? dn : "-", n_arc ? ar : "-", n_shape ? sh : "-", OFF(S.vref), st, cfg_diagarc);
+    }
 }
 
 /* gem_melee: module API (core.h); outside #ifndef PF_TEST, so the self-test build has it too */
@@ -2356,6 +2645,7 @@ static int stub_test(void)
 static uint32_t fk_clock = 1000;
 static float fk_penv = 100.0f;
 static int fk_solve_st = 3; static uint8_t *fk_hit_ent, *fk_hit_vol;
+static float fk_hit_pt[3];                                          /* gem_melee 0.1.36: the hit record's point */
 static uint8_t *fk_ammo, *fk_params, *fk_wsd, *fk_armour, fk_mat[0x200];
 static void *fk_cleared; static void *fk_stop_w; static int fk_stop_arg, fk_stops;
 static void *fk_loaded(void *s) { (void)s; return fk_ammo; }
@@ -2378,9 +2668,11 @@ static void *fk_getvol(void *rec) { return *(void **)((uint8_t *)rec + 0x90); } 
 static int fk_solve(void *f, void *aim, void *a3, void *a4, void *out, void *a6)
 {
     (void)f; (void)aim; (void)a3; (void)a4; (void)a6;
+    if (out) memset(out, 0, 0x48);                                   /* gem_melee 0.1.37: the engine zeroes the record on every call */
     if (out && fk_solve_st == 3) {
-        uint8_t *r = (uint8_t *)out; memset(r, 0, 0x48);
+        uint8_t *r = (uint8_t *)out;
         *(uint8_t **)(r + 0x18) = fk_hit_ent; *(uint8_t **)(r + 0x20) = fk_hit_vol;
+        memcpy(r + 8, fk_hit_pt, 12);
         ((float *)(r + 0x28))[2] = 1.0f; ((float *)(r + 0x34))[2] = -1.0f;
     }
     return fk_solve_st;
@@ -2398,7 +2690,11 @@ static void fk_eval(void *b)   /* flag 1 when the pen in the bullet state reache
 }
 static uint8_t *fk_vol[4], *fk_cand[8], **fk_vec[3];
 static char fk_etag[TLEN];                                          /* gem_melee 0.1.24: the fake target's one entity tag */
-static int fk_ent_tag(const uint8_t *e, const char *t) { (void)e; return fk_etag[0] && !_stricmp(fk_etag, t); }
+static char fk_etag2[TLEN], fk_dprop[TLEN];                         /* gem_melee 0.1.36: a second entity tag, the fake def's one prop */
+static int fk_ent_tag(const uint8_t *e, const char *t) { (void)e; return (fk_etag[0] && !_stricmp(fk_etag, t)) || (fk_etag2[0] && !_stricmp(fk_etag2, t)); }
+static int fk_def_prop(const uint8_t *e, const char *p) { (void)e; return fk_dprop[0] && !_stricmp(fk_dprop, p); }
+static int fk_vrefs; static float *fk_vfix;                         /* fk_vfix: the frame value the refresh brings up to date */
+static void fk_vref(void *v) { (void)v; fk_vrefs++; if (fk_vfix) *fk_vfix = 0.0f; }
 static void fk_thr4(float a, float b, float c, float d)
 {
     float t[4] = { a, b, c, d };
@@ -2407,6 +2703,12 @@ static void fk_thr4(float a, float b, float c, float d)
 }
 static void fk_reset_cands(void) { for (int i = 0; i < 4; i++) fk_cand[i] = fk_vol[i]; fk_vec[0] = fk_cand; fk_vec[1] = fk_cand + 4; fk_vec[2] = fk_cand + 8; }
 static int fk_idx(const uint8_t *v) { for (int i = 0; i < 4; i++) if (fk_vol[i] == v) return i; return -1; }
+static void fk_bonez(uint8_t *bone, float deg, float sc)   /* gem_melee 0.1.38: bone world frame turned `deg` about Z, scale sc, origin 0 */
+{
+    float r = deg * 3.14159265f / 180.0f, c = cosf(r) * sc, s = sinf(r) * sc, *m = (float *)(bone + 0xA8);
+    memset(m, 0, 12 * sizeof(float));
+    m[0] = c; m[1] = s; m[3] = -s; m[4] = c; m[8] = sc;
+}
 static void fk_rotz(uint8_t *vol, float deg)    /* world->local matrix of a box volume turned `deg` about Z, centre at the origin */
 {
     float r = deg * 3.14159265f / 180.0f, c = cosf(r), s = sinf(r), *m = (float *)(vol + 0x58 + 0x30);
@@ -2547,6 +2849,134 @@ static int logic_test(void)
         int sgood = sa && sa2 && sb && sc && sc2 && sd && se;
         if (!sgood) printf("gem_melee 0.1.24 shield / SkipVolumes: ram %d %d, sig %d, A/X %d %d, turn/down %d, no tag test %d -> FAIL\n", sa, sa2, sb, sc, sc2, sd, se);
         ok &= sgood;
+    }
+
+    /* gem_melee 0.1.35: all-round carried shields (ShieldUpTags); arc panels unchanged; prints only on a failure */
+    {
+        memset(c_blk, 0, sizeof c_blk); memset(c_unr, 0, sizeof c_unr); memset(c_hold, 0, sizeof c_hold); memset(m_sh, 0, sizeof m_sh);
+        int (*eht)(const uint8_t *, const char *) = core_ent_has_tag; core_ent_has_tag = fk_ent_tag;
+        fk_thr4(999, 999, 999, 999);
+        prep_t ps; int hv = -1;
+        /* a: nothing pierceable: REJECT; halo_up: a new hold key, ALLOW */
+        fk_etag[0] = 0; prep_weapon(&ps, weapon, shooter, target, fk_ammo); a_verdict(&ps, fk_clock);
+        int ua = ps.up == 0 && ps.verdict == 0;
+        strcpy(fk_etag, "halo_up"); prep_weapon(&ps, weapon, shooter, target, fk_ammo);
+        int ub = ps.up == 1 && !hold_get_s(ps.sid, ps.tid, ps.key, fk_clock, ps.gdist, ps.rs, hsig(&ps), &hv, NULL);
+        a_verdict(&ps, fk_clock); ub = ub && ps.verdict == 1;
+        /* b: B passes a hull hit the armour stops while halo_up (no block cached); without the tag: BLOCK (5) */
+        fk_reset_cands(); t_call_p(aim, weapon, target, -1, 0);
+        fk_hit_ent = target; fk_hit_vol = vol[0]; *(uint8_t **)(aim + 0x90) = vol[0]; fk_solve_st = 3;
+        int s1 = pf_solve(firer, aim, NULL, NULL, NULL, NULL);
+        int uc = s1 == 3 && !blk_hit(0x8000, 0xC00A, k, 0, fk_clock, 2000.0f, vol[0], target, eye);
+        fk_etag[0] = 0; fk_reset_cands(); t_call_p(aim, weapon, target, -1, 0);
+        int s2 = pf_solve(firer, aim, NULL, NULL, NULL, NULL); uc = uc && s2 == 5;
+        /* c: the tag gone: the hold under the salted key no longer answers, A judges again: REJECT */
+        prep_weapon(&ps, weapon, shooter, target, fk_ammo); a_verdict(&ps, fk_clock); int ud = ps.up == 0 && ps.verdict == 0;
+        /* d: arc panels (Knight form) with an arc up are no carried shield: B still judges the hull it hit (BLOCK), as in 0.1.34 */
+        memset(c_blk, 0, sizeof c_blk);
+        const char *qf1[] = { "ion_s01_1", "ion", "ion_front", "no_target" }, *qf2[] = { "ion_s01_2", "ion", "ion_front", "no_target" };
+        const char **qv[2] = { qf1, qf2 }; uint8_t *pv[2];
+        for (int i = 0; i < 2; i++) {
+            pv[i] = (uint8_t *)calloc(1, 0x100); uint8_t *pi = (uint8_t *)calloc(1, 0x400);
+            fake_tags(pi + 0x398, 4, qv[i]); *(uint8_t **)(pv[i] + 0x30) = pi; *(float *)(pv[i] + 0x80) = 1.0f;
+        }
+        uint8_t *list6[6] = { vol[0], vol[1], vol[2], vol[3], pv[0], pv[1] };
+        *(uint8_t ***)(target + 0x510) = list6; *(uint8_t ***)(target + 0x518) = list6 + 6;
+        uint8_t *qdef = (uint8_t *)calloc(1, 0x400); *(uint8_t **)(target + 0x548) = qdef;
+        int nq = 0; strcpy(fk_etag, "ion_front");
+        int ue = shield_sig(target, &nq) != 0 && nq == 2;
+        fk_reset_cands(); t_call_p(aim, weapon, target, -1, 0);
+        int s3 = pf_solve(firer, aim, NULL, NULL, NULL, NULL); ue = ue && s3 == 5;
+        core_ent_has_tag = eht; fk_etag[0] = 0;
+        *(uint8_t **)(target + 0x548) = NULL; *(uint8_t ***)(target + 0x510) = list; *(uint8_t ***)(target + 0x518) = list + 4;
+        memset(c_blk, 0, sizeof c_blk); memset(c_unr, 0, sizeof c_unr); memset(c_hold, 0, sizeof c_hold); memset(m_sh, 0, sizeof m_sh);
+        int ugood = ua && ub && uc && ud && ue;
+        if (!ugood) printf("gem_melee 0.1.35 carried shields: A no tag %d, halo_up %d, B halo %d (%d %d), tag gone %d, arc panels still judged %d (%d) -> FAIL\n",
+                           ua, ub, uc, s1, s2, ud, ue, s3);
+        ok &= ugood;
+    }
+
+    /* gem_melee 0.1.36: an arc shield that is an entity of its own (ShieldArcProps); prints only on a failure */
+    {
+        memset(c_blk, 0, sizeof c_blk); memset(c_unr, 0, sizeof c_unr); memset(c_hold, 0, sizeof c_hold); memset(m_sh, 0, sizeof m_sh);
+        int (*eht)(const uint8_t *, const char *) = core_ent_has_tag; core_ent_has_tag = fk_ent_tag;
+        int (*edp)(const uint8_t *, const char *) = core_def_has_prop; core_def_has_prop = fk_def_prop;
+        fp_vref evr = e_vref; e_vref = fk_vref; fk_vrefs = 0; fk_vfix = NULL;
+        uint8_t *bvt = S.box_vt, *pvt = S.poly_vt; static uint64_t avt[2], atv[2];
+        atv[0] = (uint64_t)(uintptr_t)avt; S.poly_vt = (uint8_t *)avt; S.box_vt = (uint8_t *)(avt + 1);
+        fk_thr4(999, 999, 999, 999);
+        const char *g1[] = { "ion_s01_1", "ion", "ion_front", "no_target" }, *g2[] = { "ion_s02_1", "ion", "ion_front", "no_target" };
+        const char *g3[] = { "ion_s04_1", "ion", "ion_left", "no_target" }, *g4[] = { "ion_s05_1", "ion", "ion_left", "no_target" };
+        const char **gv[4] = { g1, g2, g3, g4 }; uint8_t *av[4];
+        uint8_t *abone = (uint8_t *)calloc(1, 0x200); fk_bonez(abone, 0, 1.0f);   /* 0.1.38: the panels' bone = the frame, at the target's position */
+        float *bm = (float *)(abone + 0xA8);
+        for (int i = 0; i < 4; i++) {                                 /* panels (polyhedra) on that bone; their own frames sit on the panel, 7.5 m out, as the engine's */
+            av[i] = (uint8_t *)calloc(1, 0x100); uint8_t *ai = (uint8_t *)calloc(1, 0x400);
+            fake_tags(ai + 0x398, 4, gv[i]); *(uint8_t **)(av[i] + 0x30) = ai; *(float *)(av[i] + 0x80) = 1.0f;
+            *(uint8_t **)(av[i] + 0x50) = (uint8_t *)atv; *(void **)(av[i] + 0x48) = (void *)abone; fk_rotz(av[i], 0);
+            float *mv = (float *)(av[i] + 0x58 + 0x30); mv[9] = -150.0f; mv[11] = -40.0f;
+        }
+        uint8_t *list8[8] = { vol[0], vol[1], vol[2], vol[3], av[0], av[1], av[2], av[3] };
+        *(uint8_t ***)(target + 0x510) = list8; *(uint8_t ***)(target + 0x518) = list8 + 8;
+        uint8_t *adef = (uint8_t *)calloc(1, 0x400); *(uint8_t **)(target + 0x548) = adef;
+        float *spp = (float *)(shooter + 0x74), sp0[3] = { spp[0], spp[1], spp[2] };
+        fk_hit_ent = target; fk_hit_vol = vol[0]; *(uint8_t **)(aim + 0x90) = vol[0]; fk_solve_st = 3;
+        int res[16]; prep_t ps;
+#define ARC_B(i, x, y, z, hx, hy, hz) do { spp[0] = (x); spp[1] = (y); spp[2] = (z); fk_hit_pt[0] = (hx); fk_hit_pt[1] = (hy); fk_hit_pt[2] = (hz); \
+            memset(c_blk, 0, sizeof c_blk); fk_reset_cands(); t_call_p(aim, weapon, target, -1, 0); res[i] = pf_solve(firer, aim, NULL, NULL, NULL, NULL); } while (0)
+        strcpy(fk_dprop, "ion_ff"); strcpy(fk_etag, "ion_front"); strcpy(fk_etag2, "ion_ff_up");
+        ARC_B(0, 2000.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);              /* a: front up, shooter in front: PASS (3) */
+        ARC_B(1, 0.0f, 2000.0f, 0.0f, 0.0f, 0.0f, 0.0f);              /* b: shooter on the left (+Y), the left arc down: BLOCK (5) */
+        ARC_B(2, 1532.09f, 1285.58f, 0.0f, 0.0f, 60.0f, 0.0f);        /* c: bearing 40 (front by bearing), hit 3 m left: enters the left arc (55 deg): BLOCK */
+        strcpy(fk_etag, "ion_left");
+        ARC_B(3, 1532.09f, 1285.58f, 0.0f, 0.0f, 60.0f, 0.0f);        /* d: the same line, the left arc up: PASS */
+        strcpy(fk_etag, "ion_front");
+        ARC_B(4, 100.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);               /* e: shooter 5 m out, inside the shell: BLOCK */
+        ARC_B(5, 2000.0f, 0.0f, -300.0f, 40.0f, 0.0f, 0.0f);          /* f: shooter 15 m below, the line passes under the shell to a foot: BLOCK */
+        ARC_B(6, 2000.0f, 0.0f, -300.0f, 40.0f, 0.0f, 150.0f);        /* g: the same shooter, the line enters the front side (z 127): PASS */
+        fk_etag2[0] = 0;
+        ARC_B(7, 2000.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);              /* h: no up ping (shield down or silent): BLOCK */
+        prep_weapon(&ps, weapon, shooter, target, fk_ammo); int pd = ps.sig == 0;          /* and A counts no panel */
+        int nup = n_aup; n_aup = 0;                                   /* ShieldArcUpTags empty: no ping needed */
+        int r0 = -1; ARC_B(0, 2000.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f); r0 = res[0]; res[0] = 3;   /* PASS without the tag */
+        n_aup = nup; pd = pd && r0 == 3;
+        strcpy(fk_etag2, "ion_ff_up"); memset(m_sh, 0, sizeof m_sh);
+        prep_weapon(&ps, weapon, shooter, target, fk_ammo); pd = pd && ps.sig != 0;   /* the ping on: A keeps the panels */
+        fk_etag2[0] = 0;
+        fk_dprop[0] = 0; memset(m_sh, 0, sizeof m_sh);               /* the form is def data, kept in the memo */
+        prep_weapon(&ps, weapon, shooter, target, fk_ammo); pd = pd && ps.sig != 0;   /* not that form (live Knight): no ping needed, the tags stand */
+        strcpy(fk_etag2, "ion_ff_up");
+        ARC_B(8, 2000.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);              /* i: not that form, front up, shooter in front: the hull is judged: BLOCK */
+        strcpy(fk_dprop, "ion_ff"); memset(m_sh, 0, sizeof m_sh);
+        bm[9] = -100.0f;                                              /* j: the bone 5 m off the target and the refresh leaves it (stale): BLOCK */
+        ARC_B(9, 2000.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        int nv0 = fk_vrefs; fk_vfix = &bm[9];                         /* k: the refresh brings it up to date before the frame is read: PASS */
+        ARC_B(10, 2000.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        int nref = fk_vrefs - nv0; fk_vfix = NULL; bm[9] = 0.0f;
+        fk_bonez(abone, 90.0f, 1.0f);                                 /* the Knight turned (its bone; the panel frames left as they were): front = world +Y, left = world -X */
+        ARC_B(11, 0.0f, 2000.0f, 0.0f, 0.0f, 0.0f, 0.0f);             /* l: shooter at world +Y (its front), front up: PASS */
+        strcpy(fk_etag, "ion_left");
+        ARC_B(12, 0.0f, 2000.0f, 0.0f, 0.0f, 0.0f, 0.0f);             /* m: the same shooter, only the left arc up: BLOCK */
+        ARC_B(13, -2000.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);            /* n: shooter at world -X (its left), left up: PASS */
+        strcpy(fk_etag, "ion_front"); fk_bonez(abone, 0, 2.0f);       /* o: a bone scaled x2: a shooter 12.5 m out is inside the (twice as big) shell: BLOCK */
+        ARC_B(14, 250.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        ARC_B(15, 400.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);              /* p: the same bone, a shooter 20 m out (10 m in its frame, outside the shell), front up: PASS */
+        fk_bonez(abone, 0, 1.0f);
+#undef ARC_B
+        int geo = shell_r(-10.0f) == 164.0f && shell_r(274.0f) == 0.0f && shell_r(275.0f) < 0.0f && shell_r(-11.0f) < 0.0f
+                  && fabsf(shell_r(136.5f) - 143.5f) < 0.01f && in_arc(-30.0f, -45.0f, 45.0f) && in_arc(180.0f, 135.0f, 225.0f)
+                  && in_arc(-170.0f, 135.0f, 225.0f) && !in_arc(100.0f, -135.0f, -45.0f) && in_arc(-90.0f, -135.0f, -45.0f)
+                  && !in_arc(10.0f, INFINITY, 0.0f) && !in_arc(10.0f, NAN, 0.0f) && in_arc(200.0f, 10.0f, 10.0f)
+                  && in_arc(200.0f, -45.0f, 405.0f) && in_arc(100.0f, 45.0f, -45.0f) && !in_arc(0.0f, 45.0f, -45.0f);   /* no hang on a broken bound */
+        int want[16] = { 3, 5, 5, 3, 5, 5, 3, 5, 5, 5, 3, 3, 5, 3, 5, 3 }, gr = geo && pd && nref > 0;
+        for (int i = 0; i < 16; i++) gr = gr && res[i] == want[i];
+        spp[0] = sp0[0]; spp[1] = sp0[1]; spp[2] = sp0[2]; fk_hit_pt[0] = fk_hit_pt[1] = fk_hit_pt[2] = 0.0f; fk_dprop[0] = 0; fk_etag[0] = 0; fk_etag2[0] = 0;
+        core_ent_has_tag = eht; core_def_has_prop = edp; e_vref = evr; S.box_vt = bvt; S.poly_vt = pvt;
+        *(uint8_t **)(target + 0x548) = NULL; *(uint8_t ***)(target + 0x510) = list; *(uint8_t ***)(target + 0x518) = list + 4;
+        memset(c_blk, 0, sizeof c_blk); memset(c_unr, 0, sizeof c_unr); memset(c_hold, 0, sizeof c_hold); memset(m_sh, 0, sizeof m_sh);
+        if (!gr) printf("gem_melee 0.1.36 arc shield on its own entity: B %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d (3 5 5 3 5 5 3 5 5 5 3 3 5 3 5 3), A no ping / empty UpTags / ping on / live %d, shell %d, refresh %d -> FAIL\n",
+                        res[0], res[1], res[2], res[3], res[4], res[5], res[6], res[7], res[8], res[9], res[10], res[11], res[12], res[13], res[14], res[15], pd, geo, nref);
+        ok &= gr;
     }
 
     /* gem_melee 0.1.9: +tag parts (a `no_target` gun volume the engine's picker does not collect) */
@@ -2785,6 +3215,21 @@ static int logic_test(void)
                    fk_cleared == aim, (int)(ST.x_exh - ex0), xc[c].want_full, fk_stops, xc[c].want_stop, hv, xc[c].want_hold, good ? "OK" : "FAIL");
             ok &= good;
         }
+        {   /* gem_melee 0.1.35: case 0 with an all-round carried shield up (halo_up): no stop, ALLOW held under the shield's key */
+            int (*eht)(const uint8_t *, const char *) = core_ent_has_tag; core_ent_has_tag = fk_ent_tag; strcpy(fk_etag, "halo_up");
+            memset(c_hold, 0, sizeof c_hold); memset(c_blk, 0, sizeof c_blk); fk_thr4(999, 999, 999, 999);
+            blk_put(0x8000, 0xC00A, k, 1, fk_clock, 2000.0f, vol[1], target, eye);
+            t_pick.open = 1; t_pick.target = target; t_pick.weapon = weapon; t_pick.maxtries = 1; t_pick.tries = 1;
+            t_pick.bblocks = 1; t_pick.haskey = 1; t_pick.cut = 1; t_pick.sid = 0x8000; t_pick.tid = 0xC00A; t_pick.key = k; t_pick.gdist = 2000.0f;
+            *(int32_t *)(slot1 + 8) = 1; *(uint8_t **)(slot1 + 0x18) = target; *(uint8_t **)(slot1 + 0x90) = vol[2];
+            *(int32_t *)(dcprop + 0x18) = 0; *(int32_t *)(aim + 8) = 1; fk_cleared = NULL; fk_stops = 0;
+            t_call_x(aim, weapon, target);
+            int hv = -1, hk = hold_get_s(0x8000, 0xC00A, k, fk_clock, 2000.0f, 1, 0x9E3779B97F4A7C15ULL, &hv, NULL);
+            int xg = fk_cleared == aim && fk_stops == 0 && hk && hv == 1;
+            core_ent_has_tag = eht; fk_etag[0] = 0; memset(c_hold, 0, sizeof c_hold); memset(c_blk, 0, sizeof c_blk);
+            if (!xg) printf("gem_melee 0.1.35 X with halo_up: clear %d, stops %d (0), held %d verdict %d (1) -> FAIL\n", fk_cleared == aim, fk_stops, hk, hv);
+            ok &= xg;
+        }
         *(int32_t *)(dcprop + 0x18) = 0; *(int32_t *)(slot1 + 8) = 0;
     }
 
@@ -2842,6 +3287,17 @@ static int logic_test(void)
         printf("direct control: A without %d (3), with the property %d (2), P list untouched %d (4), with the DD8 bit %d (2) -> %s\n",
                d0, d1, dn, d2, gd ? "OK" : "FAIL");
         ok &= gd;
+        {   /* gem_melee 0.1.35: A per row (A1) with halo_up: the tracks row (nothing pierceable) passes; without the tag it does not.
+             * Clocks after the cases above (a clock going back is a new battle and clears the caches) */
+            int (*eht)(const uint8_t *, const char *) = core_ent_has_tag; core_ent_has_tag = fk_ent_tag;
+            memset(c_hold, 0, sizeof c_hold); fk_thr4(999, 999, 999, 999); t_rec.weapon = weapon; fk_penv = 100.0f;
+            strcpy(fk_etag, "halo_up"); fk_clock = 40020; int hr = t_call_a2(0, actx), hv1 = t_call_a1(actx, list + 2);
+            fk_etag[0] = 0; fk_clock = 40021; int nr = t_call_a2(0, actx), nv1 = t_call_a1(actx, list + 2);
+            core_ent_has_tag = eht; memset(c_hold, 0, sizeof c_hold);
+            int gh = hr == 2 && hv1 == 1 && nr == 3 && nv1 == 0;
+            if (!gh) printf("gem_melee 0.1.35 A rows with halo_up: row %d volume %d (2 1), no tag row %d volume %d (3 0) -> FAIL\n", hr, hv1, nr, nv1);
+            ok &= gh;
+        }
 
         /* new battle: the clock going back clears every cache and the per-tick prep memo */
         fk_thr4(999, 999, 10, 999);
@@ -2917,6 +3373,17 @@ int main(int argc, char **argv)
                b ? "OK" : "FAIL", S.err_gv ? " (no aim-volume getter)" : "", p ? "OK" : "FAIL", x ? "OK" : "FAIL",
                S.err_stop ? " (no weapon stop)" : "", S.box_vt && S.poly_vt ? "OK" : "OFF", S.err_man ? "FAIL" : "OK");
         if (!a || !b || !p || !x || S.scan_err || S.err_gv || S.err_stop || S.err_man) bad = 1;
+        {   /* gem_melee 0.1.36: the volume refresh the arc shell test calls; 1.069 offsets from the 0.1.35 review RE (prints only on a failure) */
+            const char *nm = strrchr(argv[i], '/'), *nb = strrchr(argv[i], '\\');
+            if (nb && (!nm || nb > nm)) nm = nb;
+            nm = nm ? nm + 1 : argv[i];
+            unsigned long long want = !_stricmp(nm, "call_to_arms.exe") ? 0x7A8A30ULL : !_stricmp(nm, "call_to_arms_ed.exe") ? 0x621080ULL
+                                    : !_stricmp(nm, "call_to_arms_server.exe") ? 0x5BBD70ULL : 0;
+            if (!S.vref || (want && OFF(S.vref) != want)) {
+                printf("  gem_melee 0.1.36 volume refresh exe+0x%llX (1.069: 0x%llX)%s%s -> FAIL\n", OFF(S.vref), want, S.err_vref ? ", " : "", S.err_vref ? S.err_vref : "");
+                bad = 1;
+            }
+        }
         if (!patch_test((uint8_t *)m)) bad = 1;
     }
     if (!stub_test()) bad = 1;

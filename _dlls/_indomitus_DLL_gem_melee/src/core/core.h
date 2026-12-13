@@ -10,7 +10,7 @@
 #include <stdarg.h>
 
 #define GEM_MELEE_NAME     "GEM Melee"
-#define GEM_MELEE_VERSION  "0.1.34-g4"
+#define GEM_MELEE_VERSION  "0.1.41-g4"
 #define GEM_MELEE_DLL      "gem_melee.dll"
 #define GEM_MELEE_MODULES  "stance 0.7.42, chase 0.5.4, pen 0.1.1"
 

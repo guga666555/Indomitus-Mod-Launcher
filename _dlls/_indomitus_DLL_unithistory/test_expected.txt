@@ -1,0 +1,79 @@
+  tag case 0: battles 0 marked 0 best 0 - "" user 1 OK
+  tag case 1: battles 4 marked 1 best 0 - "" user 1 OK
+  tag case 2: battles 12 marked 0 best 635 v "griffon" user 0 OK
+  tag case 3: battles 0 marked 1 best 30 h "mp/tg/warhammer/bp_trooper" user 0 OK
+  tag case 4: battles 0 marked 0 best 0 - "" user 0 OK
+  tag case 5: battles 3 marked 0 best 0 - "" user 0 OK
+  name case 0: "mp/ig/warhammer/ig_guncrew" -> tag "mp+ig+warhammer+ig_guncrew" -> "mp/ig/warhammer/ig_guncrew" OK
+  name case 1: "Leman_Russ" -> tag "leman_russ" -> "leman_russ" OK
+  name case 2: "squad(ig)" -> refused "squad" -> "" OK
+  name case 3: "a b" -> refused "a" -> "" OK
+  name case 4: "" -> refused "" -> "" OK
+  name case 5: "t-34.85" -> tag "t-34.85" -> "t-34.85" OK
+  plain name "ig guncrew" OK | cost cache OK | tag split "uh_k_30_h_mp+tg+x uh_k_7_v_griffon" / "uh_dep uh_b_4" OK
+  page: sort OK | names "Leman Russ Battle Tank" "Armoured Fist Autogun..." OK | pages OK | slots OK
+  record: file OK | battle (hook) OK | battle (counters) OK | save / load OK | bind / older save OK | date "12.07.2026.M42" world "Tyrane Tertius, Feudal World" OK
+  battle worlds (0.10): no CampaignLink OK | named from its export OK | no record there OK | save / load OK | 0.9 line + token OK
+  theatre world (0.12): text OK | headquarters pick OK | tithe grade (0.13) OK
+record: battle 25: vehicle lr_cc_hb_hb (squad lr_cc_hb_hb, id 0x835e) is still in the army as a hull - taken off the fallen
+record: battle 25: emplacement ig_mortar (squad ig_mortar, id 0x8337) is still in the army as a hull - taken off the fallen
+record: battle 25: hulls back in the army: 1 vehicles, 1 emplacements | gone for good: 1 vehicles, 0 emplacements
+  hull back in the army (0.21): one hull one loss OK | id kept in the file OK | taken off the fallen OK | settled in the file OK
+  spawners (0.16): call-ins matched OK | real units not OK | pattern test OK
+  not emplacements (0.17): crates and trailers out, guns stay OK
+  crates and trailers off the counts (0.18) OK
+  soldier name in the record (0.19) OK
+  battle back before the army (0.15): waits for it OK | empty army after 15 s OK | next battle OK | hook data kept OK | other campaign's dropped OK / OK
+ALL OK
+D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms.exe timestamp 6AFC6D57
+  ui 1 squads 1 panels 1 tags 1 stats 1 kill 1 cost 1 loc 1
+  vtables: view 102F6E0 fbtn 10396B8 stext 105E568 vetp 102D650 stagep 102D978 pup 102D328 panels 102CC10 102FC60 102C0B8 102C390 102C668 squads 102E9E8
+  dialog: notify C8 text 78 fbtn frame 180 | FindChild ABD890 NotifyMap AC2C50 SetText D4240 Loc 485CD0 / 506DF0
+  member list: view inspector 1D0 list 208 items 1A0 selected 1CC | row vtable 103DAE0 id 150 label 58
+  view: selected 9E0 SelectPortrait 112990 portrait squad 2F4 ShowSquad 17F9F0 panel owner 1E8
+  squads: object 1551688 (vtable there now: not yet constructed) record 108 members 90 EntityById A7E740 human breed 1370
+  tags: +1D0 ctor 565830 copy 565910 add 565B90 remove 565C50 SetTags 72D620 dtor 565A30 FromString 566B70
+  session: view +1D8 won 270 played 274 points 2C8 point size 210 owner E8
+  session fields: name 80 army A0 enemy 100 difficulty 160
+  attacking flag (0.23): found, session +248
+  squad record: stage 68 entry 70 entry name 48
+  pictures: class 10279B0 image 148 SetImage AC5800 squad portrait 1964D0 assign A6400 normalise 6874C0 exists 673A30 dtor 686D30
+  dialog children found D8 | soldier portrait found: human breed object 1390 portrait name 5C8
+  kill: eActor vt[63] 805FB0 stats 1178 flags 30 name F0
+  cost: Tag 564F30 ConfigLookup D50D20 ~Tag 565010 GetCost D50820
+  soldier name (0.19) found: GetName 99ADE0 name id 1398 delete DA1E38
+  picture classes: plain yes, resizeable yes, clickable yes, breed / human no: ok
+  clickable picture: click handler (slot 46) sends notify 7: ok
+  resources level (0.13): found, session +21C
+  card fly-in (0.11): found | init 193780 slot 85 state +2B0 | engine answer: buy list yes, veterans yes, stage yes | replacement answers 0
+  tag case 0: battles 0 marked 0 best 0 - "" user 1 OK
+  tag case 1: battles 4 marked 1 best 0 - "" user 1 OK
+  tag case 2: battles 12 marked 0 best 635 v "griffon" user 0 OK
+  tag case 3: battles 0 marked 1 best 30 h "mp/tg/warhammer/bp_trooper" user 0 OK
+  tag case 4: battles 0 marked 0 best 0 - "" user 0 OK
+  tag case 5: battles 3 marked 0 best 0 - "" user 0 OK
+  name case 0: "mp/ig/warhammer/ig_guncrew" -> tag "mp+ig+warhammer+ig_guncrew" -> "mp/ig/warhammer/ig_guncrew" OK
+  name case 1: "Leman_Russ" -> tag "leman_russ" -> "leman_russ" OK
+  name case 2: "squad(ig)" -> refused "squad" -> "" OK
+  name case 3: "a b" -> refused "a" -> "" OK
+  name case 4: "" -> refused "" -> "" OK
+  name case 5: "t-34.85" -> tag "t-34.85" -> "t-34.85" OK
+  plain name "ig guncrew" OK | cost cache OK | tag split "uh_k_30_h_mp+tg+x uh_k_7_v_griffon" / "uh_dep uh_b_4" OK
+  page: sort OK | names "Leman Russ Battle Tank" "Armoured Fist Autogun..." OK | pages OK | slots OK
+  record: file OK | battle (hook) OK | battle (counters) OK | save / load OK | bind / older save OK | date "12.07.2026.M42" world "Tyrane Tertius, Feudal World" OK
+  battle worlds (0.10): no CampaignLink OK | named from its export OK | no record there OK | save / load OK | 0.9 line + token OK
+  theatre world (0.12): text OK | headquarters pick OK | tithe grade (0.13) OK
+record: battle 25: vehicle lr_cc_hb_hb (squad lr_cc_hb_hb, id 0x835e) is still in the army as a hull - taken off the fallen
+record: battle 25: emplacement ig_mortar (squad ig_mortar, id 0x8337) is still in the army as a hull - taken off the fallen
+record: battle 25: hulls back in the army: 1 vehicles, 1 emplacements | gone for good: 1 vehicles, 0 emplacements
+  hull back in the army (0.21): one hull one loss OK | id kept in the file OK | taken off the fallen OK | settled in the file OK
+  spawners (0.16): call-ins matched OK | real units not OK | pattern test OK
+  not emplacements (0.17): crates and trailers out, guns stay OK
+  crates and trailers off the counts (0.18) OK
+  soldier name in the record (0.19) OK
+  battle back before the army (0.15): waits for it OK | empty army after 15 s OK | next battle OK | hook data kept OK | other campaign's dropped OK / OK
+ALL OK
+campaign page: no campaign view
+D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_server.exe: campaign page not present, tags 0 kill 0 cost 0 (dll inert in this exe)
+campaign page: no campaign view
+D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_ed.exe: campaign page not present, tags 0 kill 0 cost 0 (dll inert in this exe)
