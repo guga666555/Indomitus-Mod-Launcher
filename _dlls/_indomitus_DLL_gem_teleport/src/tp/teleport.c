@@ -29,6 +29,7 @@ typedef struct TpInstr {
     float minRadius;                         /* metres: a click nearer than this is refused like one beyond max_radius (0 = none) */
     float noAi;                              /* 0.2.16: not 0 = never the action an AI jump uses */
     float spreadNear;                        /* metres: spread for a click at min_radius; grows linearly to `spread` at max_radius (< 0 = same as spread) */
+    float farClamp;                          /* 0.2.19: not 0 = a click beyond max_radius lands at max_radius on the line to the click */
     uint32_t magic;
 } TpInstr;
 #define TP_MAGIC 0x54504C54u                 /* 'TLPT' */
@@ -154,6 +155,7 @@ typedef struct TpOrder {
     int32_t active;                          /* in the teleporting set; cleared by the release */
     int32_t diag;                            /* flight ticks still to log (lift: lines) */
     float rot[9]; int32_t hasRot;            /* facing rows, re-applied after every SetPos */
+    int32_t snapZ;                           /* 0.2.19: clamped landing point - its height comes from SetPos, not from the click */
     uint32_t magic;
 } TpOrder;
 static void *g_orderVtStorage[21]; static void **const g_orderVt = g_orderVtStorage + 1;   /* [-1] = RTTI locator, 0..19 */
@@ -270,6 +272,7 @@ static int tp_order_update(TpOrder *o, int phase)
     if (o->state == 2) {                                     /* flight over (or instant): land */
         float *p = (float *)(o->entity + ENT_POS);
         if (g_verbose && g_tpLogged < 50) logf_("teleport: unit %p (%.1f %.1f %.1f) -> (%.1f %.1f %.1f)", o->entity, p[0], p[1], p[2], o->pos[0], o->pos[1], o->pos[2]);
+        if (o->snapZ && (o->entity[ENT_FLAGS] & 4)) { g_setPos(o->entity, o->pos, 0); o->pos[2] = p[2]; }   /* 0.2.19: ground height there */
         tp_place(o->entity, o->pos, o->hasRot ? o->rot : NULL, 0);          /* lands facing the way he flew */
         fire_net(o->entity, "teleport_jump");
         o->state = 3;
@@ -339,6 +342,7 @@ static void tp_instr_parse(TpInstr *i, void *reader)
         else if (!_stricmp(s, "min_radius")) dst = &i->minRadius;
         else if (!_stricmp(s, "spread_near")) dst = &i->spreadNear;
         else if (!_stricmp(s, "no_ai")) dst = &i->noAi;
+        else if (!_stricmp(s, "far_clamp")) dst = &i->farClamp;
         else logf_("{teleport}: unknown parameter \"%s\" (max_radius, min_radius, pre_use_delay, post_use_delay, spread, spread_near, flight_time, arc_ratio, arc_max, face_offset, band_mid, band_long)", s);
         if (g_rdPeek(reader, 9, 0)) { float v = g_rdFloat(reader); if (dst) *dst = v; }
         else if (dst) logf_("{teleport}: \"%s\" needs a number", s);
@@ -354,7 +358,8 @@ static void tp_instr_parse(TpInstr *i, void *reader)
     if (!(i->faceOffset >= -1.0f) || i->faceOffset > 360.0f) i->faceOffset = g_defFace;
     if (!(i->minRadius >= 0.0f) || i->minRadius >= i->maxRadius) { if (i->minRadius != 0.0f) logf_("{teleport}: min_radius %g ignored (must be 0 .. max_radius)", i->minRadius); i->minRadius = 0.0f; }
     if (!(i->spreadNear >= 0.0f) || i->spreadNear > 1000.0f) i->spreadNear = -1.0f;
-    logf_("{teleport} parsed: min_radius %g m, spread_near %g m (-1 = same as spread)", i->minRadius, i->spreadNear);
+    if (!(i->farClamp >= 0.0f) || i->farClamp > 1.0f) i->farClamp = 0.0f;
+    logf_("{teleport} parsed: min_radius %g m, spread_near %g m (-1 = same as spread), far_clamp %g", i->minRadius, i->spreadNear, i->farClamp);
     if (!(i->bandMid >= 0.0f)) i->bandMid = g_defBandMid;
     if (!(i->bandLong >= i->bandMid)) i->bandLong = i->bandMid > g_defBandLong ? i->bandMid : g_defBandLong;
     logf_("{teleport} parsed: max_radius %g m, pre_use_delay %g s, post_use_delay %g s, spread %g m, flight_time %g s, arc %g x dist (max %g m), face_offset %g, bands <%g / <%g m",
@@ -439,6 +444,13 @@ static uint8_t tp_instr_execute(TpInstr *i, uint8_t *action, uint8_t *order, uin
     }
     const float *tp = (const float *)(target + TGT_POS);
     float d = tp_dist2d(entity, tp), lim = i->maxRadius * *g_worldScale;
+    float ctp[3]; int clamped = 0;                           /* 0.2.19 far_clamp: too far -> max_radius on the line to the click */
+    if (d > lim && i->farClamp != 0.0f) {
+        const float *p = (const float *)(entity + ENT_POS); float k = lim / d;
+        ctp[0] = p[0] + (tp[0] - p[0]) * k; ctp[1] = p[1] + (tp[1] - p[1]) * k; ctp[2] = tp[2];
+        if (g_verbose) logf_("{teleport}: unit %p click %.1f units away, limit %.1f - far_clamp: aims at (%.1f %.1f) instead", entity, d, lim, ctp[0], ctp[1]);
+        tp = ctp; d = lim; clamped = 1;
+    }
     if (d > lim) { if (g_verbose) logf_("{teleport}: target %.1f units away, limit %.1f - action failed", d, lim); return 0; }
     if (d < i->minRadius * *g_worldScale) { if (g_verbose) logf_("{teleport}: target %.1f units away, minimum %.1f - action failed", d, i->minRadius * *g_worldScale); return 0; }
     TpOrder *o = (TpOrder *)g_engineNew(sizeof *o);
@@ -456,6 +468,7 @@ static uint8_t tp_instr_execute(TpInstr *i, uint8_t *action, uint8_t *order, uin
     o->preMs = (int32_t)(i->preS * 1000.0f + 0.5f); o->postMs = (int32_t)(i->postS * 1000.0f + 0.5f);
     o->flightMs = (int32_t)(i->flightS * 1000.0f + 0.5f);
     o->faceOffset = i->faceOffset;
+    o->snapZ = clamped;
     float jumpM = tp_dist2d(entity, o->pos) / *g_worldScale;                 /* the real jump: start -> scattered landing */
     float arcM = jumpM * i->arcRatio; if (arcM > i->arcMax) arcM = i->arcMax;
     o->arcH = arcM * *g_worldScale;
@@ -478,7 +491,7 @@ static void *tp_instr_ctor(void)
     memset(i, 0, sizeof *i);
     i->vt = g_instrVt; i->maxRadius = g_defRadius; i->preS = g_defPre; i->postS = g_defPost; i->spread = g_defSpread;
     i->flightS = g_defFlight; i->arcRatio = g_defArcRatio; i->arcMax = g_defArcMax; i->faceOffset = g_defFace;
-    i->bandMid = g_defBandMid; i->bandLong = g_defBandLong; i->spreadNear = -1.0f; i->noAi = 0.0f; i->magic = TP_MAGIC;
+    i->bandMid = g_defBandMid; i->bandLong = g_defBandLong; i->spreadNear = -1.0f; i->noAi = 0.0f; i->farClamp = 0.0f; i->magic = TP_MAGIC;
     return i;
 }
 
@@ -600,6 +613,26 @@ static void tp_aim(uint8_t *entity)
     watch_add(entity, "aimed");
 }
 
+/* 0.2.19 far_clamp, cursor side. The simulation (execute) clamps every too-far click, so IsApplicable must accept it on
+   the engine thread and on a server. Only the UI's own every-frame cursor test keeps a limit: on the thread that owns a
+   visible window a too-far unit is accepted while ANOTHER unit with the same instruction was in range within
+   TP_REACH_MS, so a click no selected unit can reach still shows the forbidden cursor. Local UI state only. */
+#define TP_REACH_MS 250
+static TpInstr *volatile g_reachInstr; static volatile ULONGLONG g_reachSeen;
+static volatile DWORD g_uiTid, g_notUiTid; static volatile ULONGLONG g_notUiAt;
+static BOOL CALLBACK tp_ui_enum(HWND w, LPARAM out) { if (IsWindowVisible(w)) { *(int *)out = 1; return FALSE; } return TRUE; }
+static int tp_is_ui_thread(void)
+{
+    DWORD t = GetCurrentThreadId();
+    if (t == g_uiTid) return 1;
+    if (g_engineTid && t == g_engineTid) return 0;
+    ULONGLONG now = GetTickCount64();
+    if (t == g_notUiTid && now - g_notUiAt < 1000) return 0;
+    int vis = 0; EnumThreadWindows(t, tp_ui_enum, (LPARAM)&vis);
+    if (vis) { g_uiTid = t; logf_("far_clamp: cursor test thread %lu owns the window", t); return 1; }
+    g_notUiTid = t; g_notUiAt = now;
+    return 0;
+}
 static uint8_t hook_is_applicable(uint8_t *action, uint8_t *flag, uint8_t *entity, uint8_t *target)
 {
     uint8_t r = g_isApplicableOrig(action, flag, entity, target);
@@ -612,7 +645,14 @@ static uint8_t hook_is_applicable(uint8_t *action, uint8_t *flag, uint8_t *entit
     tp_aim(entity);                                          /* before the range test: the rings show for an out-of-range cursor too */
     if (!entity || !target || *(int32_t *)(target + TGT_TYPE) != TGT_GROUND) return 0;
     float dd = tp_dist2d(entity, (const float *)(target + TGT_POS));
-    return dd <= i->maxRadius * *g_worldScale && dd >= i->minRadius * *g_worldScale;
+    if (dd < i->minRadius * *g_worldScale) return 0;
+    if (dd <= i->maxRadius * *g_worldScale) {
+        if (i->farClamp != 0.0f && tp_is_ui_thread()) { g_reachInstr = i; g_reachSeen = GetTickCount64(); }
+        return 1;
+    }
+    if (i->farClamp == 0.0f) return 0;
+    if (!tp_is_ui_thread()) return 1;                        /* simulation side: execute clamps */
+    return g_reachInstr == i && GetTickCount64() - g_reachSeen <= TP_REACH_MS;
 }
 
 /* 0.2.3: order listeners for other payload DLLs (GEM MeleeStance). Exported so they need no second inline hook on

@@ -187,6 +187,7 @@ summary=A `{teleport}` instruction for action buttons: the jump pack.
 - `{spread M}` scatters the soldiers of a squad within M metres of the click.
 - The jump's script events also reach the players of a dedicated-server match.
 - AI units can jump too: GEM Melee picks who jumps at what, and the jump is the same order a player's click gives, with the same effects, lock and cooldown.
+- Group jumps: with `{far_clamp 1}` a unit too far from the click jumps its maximum distance toward it instead of staying behind.
 
 [gem_forcefield]
 name=Forcefield
@@ -249,6 +250,15 @@ summary=Conquest: the flags of a battle and the map side the attacker enters fro
 - Applies when you attack and when the AI attacks (`UserAttacks=0` leaves your own attacks to the game).
 - On the tested conquest maps the attacker starts 350 m or more from every flag in about 96 % of two-flag battles (the game alone: 85 %) and 89 % of three-flag battles (75 %), and nearly every flag set still comes up.
 - If a map gives it nothing to work with, the game's own pick is used.
+
+[gem_botlink]
+name=BotLink
+group=Conquest
+summary=Conquest: the bot's script can give squad orders and check a squad's surroundings, which the game's own bot commands cannot do.
+- Bot infantry squads that come under fire stop and fight as a whole squad, instead of some men stopping while the rest walk on.
+- The bot's script can also move a squad, have one squad follow another, and ask whether enemies or friends are near a squad.
+- Only the machine that runs the bot needs it: your own game in single player, the host or server in multiplayer.
+- Conquest only for now. It does nothing in the editor.
 
 ; ---------------------------------------------------------------- scripting
 
