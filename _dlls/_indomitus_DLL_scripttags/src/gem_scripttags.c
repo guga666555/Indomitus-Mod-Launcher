@@ -1,4 +1,4 @@
-/* GEM ScriptTags 0.10 - entity tags set by script that drive the engine (Call to Arms: Gates of Hell, GEM 2, 1.069)
+/* GEM ScriptTags 0.11 - entity tags set by script that drive the engine (Call to Arms: Gates of Hell, GEM 2, 1.069)
  *
  * Up to 0.9 this dll was GEM SensorTags (gem_sensortags.dll); renamed at 0.10 (Alex, Dec 6 2026) as it does far more
  * than the sensor tag now. File names follow the dll (gem_scripttags.ini / .log); the ini sections keep their names.
@@ -127,6 +127,17 @@
  *   is aboard asks again. Found from the executor's bytes (cmp byte [rcx+X],1Ah ; mov rcx,[r8+PLACES] ; sete dl ; jmp)
  *   and checked against the 0.9 place layout. Same hook as 0.8 / 0.9: runs inside the script action on every machine
  *   that runs the script, so every MP machine needs it; the button's network command is not sent.
+ * 0.11 (Dec 6 2026, Alex: "can we just use the new dll function to force sealable and unseal even without a hatch
+ *   button") [Hatch] Seal: {tags add "hatch_seal"} seals every place that holds a man, {sealable} or not: the dll sets
+ *   the {sealable} bit (19) on the manned places that lack it, calls seal-all (close) and clears the bit again. The hatch
+ *   button is the def prop "hatch", which the engine adds itself when it reads a def whose placer has a {sealable} place
+ *   (game exe+0x80A578, editor +0x68462E: event -2 of the actor def reader, prop added to the def's prop list), so a def
+ *   without {sealable} never gets the button while script still hides its crew. hatch_open also opens places sealed this
+ *   way: seal-all sets EVERY sealed place to the requested state (sealable or not), only the dll's "no {sealable} place"
+ *   check was in the way. Engine readers of the sealed bit test it alone (place apply exe+0x78E7B0: a man in a sealed
+ *   place moves to a free unsealed place of the same group if there is one, else is hidden; placer refresh exe+0x790840
+ *   keeps sealed places sealed); the sealable bit is read only by seal-all, that refresh and the def reader. The last of
+ *   hatch_close / hatch_open / hatch_seal in one action wins.
  *
  * Build: build.bat   Offline finder + logic test: build.bat test
  */
@@ -138,7 +149,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define ST_VERSION "0.10"
+#define ST_VERSION "0.11"
 #define ST_SECT    "SensorTags"
 
 typedef struct { union { char buf[16]; char *ptr; } u; size_t size, cap; } MsString;
@@ -173,6 +184,8 @@ static char cfg_hclose[32] = "hatch_close"; /* Close: tag that closes the vehicl
 static size_t cfg_hclen = 11;
 static char cfg_hopen[32] = "hatch_open";   /* Open: tag that opens it */
 static size_t cfg_holen = 10;
+static char cfg_hseal[32] = "hatch_seal";   /* 0.11 Seal: tag that seals every manned place, {sealable} or not */
+static size_t cfg_hslen = 10;
 
 /* ---------------------------------------------------------------- log */
 static char  g_logpath[MAX_PATH];
@@ -1226,21 +1239,24 @@ static void cargo_pass(uint8_t *e, const uint8_t *actc)
 static volatile LONG g_ht_calls;
 static int g_ht_lines;
 /* a {tags add} on e has run: hatch_close / hatch_open (the last in the action wins) seals / unseals e's manned
-   {sealable} places with the engine's own hatch function, when that changes a place; the request goes off e again */
+   {sealable} places with the engine's own hatch function, when that changes a place; hatch_seal (0.11) seals every
+   manned place, {sealable} or not (bit 19 set for the call only); the request goes off e again */
 static void hatch_pass(uint8_t *e, const uint8_t *actc)
 {
     if (!tc_ok(actc) || !tc_ok(e + o_tags)) return;
     const uint8_t *b = *(uint8_t *const *)(actc + TC_VEC_BEG), *end = *(uint8_t *const *)(actc + TC_VEC_END);
     if (!b || end < b || (size_t)(end - b) > 64 * TAG_SIZE) return;
-    int want = -1, nc = 0, no = 0;
+    int want = -1, force = 0, nc = 0, no = 0, ns = 0;
     for (const uint8_t *t = b; t < end; t += TAG_SIZE) {
         const MsString *s = (const MsString *)(t + TAG_STR);
-        if (cfg_hclen && s->size == cfg_hclen && !memcmp(ms_cstr(s), cfg_hclose, cfg_hclen)) { want = 1; nc = 1; }
-        else if (cfg_holen && s->size == cfg_holen && !memcmp(ms_cstr(s), cfg_hopen, cfg_holen)) { want = 0; no = 1; }
+        if (cfg_hclen && s->size == cfg_hclen && !memcmp(ms_cstr(s), cfg_hclose, cfg_hclen)) { want = 1; force = 0; nc = 1; }
+        else if (cfg_holen && s->size == cfg_holen && !memcmp(ms_cstr(s), cfg_hopen, cfg_holen)) { want = 0; force = 0; no = 1; }
+        else if (cfg_hslen && s->size == cfg_hslen && !memcmp(ms_cstr(s), cfg_hseal, cfg_hslen)) { want = 1; force = 1; ns = 1; }
     }
     if (want < 0) return;
     if (nc) tag_edit(e, cfg_hclose, 0);
     if (no) tag_edit(e, cfg_hopen, 0);
+    if (ns) tag_edit(e, cfg_hseal, 0);
     const char *why = NULL;
     int quiet = 0, nseal = 0, nman = 0, nchg = 0;
     uint8_t *pl = *(uint8_t **)(e + o_places);
@@ -1250,23 +1266,37 @@ static void hatch_pass(uint8_t *e, const uint8_t *actc)
         uint8_t *q = *(uint8_t **)(pl + o_pbeg), *qe = *(uint8_t **)(pl + o_pbeg + 8);
         if (!q || qe < q || (size_t)(qe - q) % o_pstride || (size_t)(qe - q) / o_pstride > 256) why = "place vector implausible";
         else {
+            uint8_t *q0 = q;
             for (; q < qe; q += o_pstride) {                                /* what the engine's seal-all would touch */
                 uint32_t f = *(uint32_t *)(q + o_pflags);
-                int man = (f & PLACE_SEALABLE) && *(void **)(q + o_pman) && *(void **)(q + o_occ);
+                int man = (force || (f & PLACE_SEALABLE)) && *(void **)(q + o_pman) && *(void **)(q + o_occ);
                 if (f & PLACE_SEALABLE) nseal++;
                 if (man) nman++;
                 if ((man || (f & PLACE_SEALED)) && !!(f & PLACE_SEALED) != want) nchg++;
             }
-            if (!nseal) why = "no {sealable} place";
-            else if (!nchg) { why = !want ? "already open" : nman ? "already closed" : "nobody in a {sealable} place yet"; quiet = 1; }
-            else f_sealall(pl, (uint8_t)want);
+            if (want && !force && !nseal) why = "no {sealable} place";
+            else if (!nchg) { why = !want ? "already open" : nman ? "already closed" : force ? "nobody aboard yet" : "nobody in a {sealable} place yet"; quiet = 1; }
+            else if (!force) f_sealall(pl, (uint8_t)want);
+            else {                                                          /* 0.11: {sealable} for this call only */
+                uint32_t marked[8] = { 0 };                                 /* <= 256 places (checked above) */
+                int i = 0;
+                for (q = q0; q < qe; q += o_pstride, i++) {
+                    uint32_t *f = (uint32_t *)(q + o_pflags);
+                    if (!(*f & PLACE_SEALABLE) && *(void **)(q + o_pman) && *(void **)(q + o_occ)) {
+                        *f |= PLACE_SEALABLE; marked[i >> 5] |= 1u << (i & 31);
+                    }
+                }
+                f_sealall(pl, 1);
+                for (i = 0, q = q0; q < qe; q += o_pstride, i++)
+                    if (marked[i >> 5] & (1u << (i & 31))) *(uint32_t *)(q + o_pflags) &= ~PLACE_SEALABLE;
+            }
         }
     }
     InterlockedIncrement(&g_ht_calls);
     if (g_ht_lines < 400 && (!quiet || cfg_log)) {
         g_ht_lines++;
-        if (why) logf_("hatch: entity %p, %s: %s (pass %ld)", (void *)e, want ? cfg_hclose : cfg_hopen, why, g_ht_calls);
-        else logf_("hatch: entity %p %s, %d place(s) changed (pass %ld)", (void *)e, want ? "closed" : "opened", nchg, g_ht_calls);
+        if (why) logf_("hatch: entity %p, %s: %s (pass %ld)", (void *)e, force ? cfg_hseal : want ? cfg_hclose : cfg_hopen, why, g_ht_calls);
+        else logf_("hatch: entity %p %s, %d place(s) changed (pass %ld)", (void *)e, force ? "sealed" : want ? "closed" : "opened", nchg, g_ht_calls);
     }
 }
 static TagsExecFn orig_tagsexec;
@@ -1399,6 +1429,11 @@ static void load_ini(const char *ini)
         while (k && (buf[k - 1] == ' ' || buf[k - 1] == '\t')) buf[--k] = 0;
         if (k && k < sizeof cfg_hopen) { for (size_t i = 0; i < k; i++) buf[i] = (char)tolower((unsigned char)buf[i]); strcpy(cfg_hopen, buf); }
         cfg_holen = strlen(cfg_hopen); }
+    GetPrivateProfileStringA("Hatch", "Seal", cfg_hseal, buf, sizeof buf, ini);                    /* 0.11 */
+    {   size_t k = strlen(buf);
+        while (k && (buf[k - 1] == ' ' || buf[k - 1] == '\t')) buf[--k] = 0;
+        if (k && k < sizeof cfg_hseal) { for (size_t i = 0; i < k; i++) buf[i] = (char)tolower((unsigned char)buf[i]); strcpy(cfg_hseal, buf); }
+        cfg_hslen = strlen(cfg_hseal); }
     GetPrivateProfileStringA("NoTarget", "Tag", cfg_nttag, buf, sizeof buf, ini);
     {   size_t k = strlen(buf);
         while (k && (buf[k - 1] == ' ' || buf[k - 1] == '\t')) buf[--k] = 0;
@@ -1529,9 +1564,10 @@ static void install(void)
     else if (g_hatch_err) { f_sealall = NULL; logf_("  hatch NOT active: %s", g_hatch_err); }
     else {
         g_trl_hook = 1;
-        logf_("  hatch ON: {tags add \"%s\"} / {tags add \"%s\"} on a vehicle closes / opens its hatch as the hatch button does "
+        logf_("  hatch ON: {tags add \"%s\"} / {tags add \"%s\"} on a vehicle closes / opens its hatch as the hatch button does, "
+              "{tags add \"%s\"} seals every manned place, {sealable} or not "
               "(seal-all exe+0x%llX, ePlacer vtable exe+0x%llX | place man +0x%X, sealable bit 19, sealed bit 20)",
-              cfg_hclose, cfg_hopen, OFF(f_sealall), OFF(vt_placer), o_pman);
+              cfg_hclose, cfg_hopen, cfg_hseal, OFF(f_sealall), OFF(vt_placer), o_pman);
     }
 }
 
@@ -2064,6 +2100,9 @@ int main(int argc, char **argv)
                 g_fhas = trailer; } while (0)
             #define SEALED(i) (!!(*(uint32_t *)(hent[i] + o_pflags) & PLACE_SEALED))
             vt_placer = pvt; f_sealall = fake_sealall; cfg_hatch = 1; cfg_trl = 1; cfg_cargo = 1;
+            const char *h_seal[] = { "hatch_seal" }, *h_cs[] = { "hatch_close", "hatch_seal" }, *h_sc[] = { "hatch_seal", "hatch_close" },
+                       *h_snear[] = { "hatch_sealed", "xhatch_seal" };
+            #define SEALABLE(i) (!!(*(uint32_t *)(hent[i] + o_pflags) & PLACE_SEALABLE))
             const char *h_close[] = { "hatch_close" }, *h_open[] = { "hatch_open" }, *h_both[] = { "hatch_close", "soldier", "hatch_open" },
                        *h_near[] = { "hatch_closed", "hatch_", "xhatch_open" }, *h_trl[] = { "to_trailer_x", "hatch_close" };
             HPRESET(0); ACT(1, 1, h_close); hk_tagsexec(act, ctx, NULL, NULL);
@@ -2104,7 +2143,40 @@ int main(int argc, char **argv)
             HPRESET(0); cfg_trl = 0; cfg_cargo = 0; ACT(1, 1, h_close); hk_tagsexec(act, ctx, NULL, NULL);
             TK("hatch: works with [Trailer] and [Cargo] Enabled=0", SEALED(0), "tower:-hatch_close ;sealall:1;");
             cfg_trl = 1; cfg_cargo = 1;
+            /* 0.11 hatch_seal */
+            HPRESET(0); ACT(1, 1, h_seal); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("seal: hatch_seal -> both manned places sealed, empty one not", SEALED(0) && SEALED(1) && !SEALED(2),
+               "tower:-hatch_seal ;sealall:1;");
+            TK("seal: {sealable} bit back as it was on every place", SEALABLE(0) && !SEALABLE(1) && SEALABLE(2),
+               "tower:-hatch_seal ;sealall:1;");
+            HPRESET(0); *(uint32_t *)(hent[0] + o_pflags) = 4; *(uint32_t *)(hent[2] + o_pflags) = 0; ACT(1, 1, h_seal); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("seal: no {sealable} place at all -> manned places sealed", SEALED(0) && SEALED(1) && !SEALED(2) && !SEALABLE(0) && !SEALABLE(1) && !SEALABLE(2),
+               "tower:-hatch_seal ;sealall:1;");
+            ACT(1, 1, h_seal); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("seal: sealed already -> request off only", SEALED(0) && SEALED(1), "tower:-hatch_seal ;");
+            ACT(1, 1, h_close); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("seal: hatch_close without {sealable} -> request off only", SEALED(0) && SEALED(1), "tower:-hatch_close ;");
+            ACT(1, 1, h_open); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("seal: hatch_open opens them without {sealable}", !SEALED(0) && !SEALED(1) && !SEALABLE(0) && !SEALABLE(1),
+               "tower:-hatch_open ;sealall:0;");
+            ACT(1, 1, h_open); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("seal: open, nothing sealed -> request off only", !SEALED(0) && !SEALED(1), "tower:-hatch_open ;");
+            HPRESET(0); *(uint8_t **)(hent[0] + o_occ) = NULL; *(uint8_t **)(hent[1] + o_occ) = NULL; ACT(1, 1, h_seal); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("seal: nobody aboard yet -> request off only", !SEALED(0) && !SEALED(1) && !SEALABLE(1), "tower:-hatch_seal ;");
+            HPRESET(0); *(uint8_t **)(hent[1] + o_pman) = NULL; ACT(1, 1, h_seal); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("seal: place +0x240 empty -> that place not sealed", SEALED(0) && !SEALED(1) && !SEALABLE(1), "tower:-hatch_seal ;sealall:1;");
+            HPRESET(0); ACT(1, 2, h_cs); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("seal: close then seal in one action -> seal wins", SEALED(0) && SEALED(1), "tower:-hatch_close ;tower:-hatch_seal ;sealall:1;");
+            HPRESET(0); ACT(1, 2, h_sc); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("seal: seal then close in one action -> close wins", SEALED(0) && !SEALED(1), "tower:-hatch_close ;tower:-hatch_seal ;sealall:1;");
+            HPRESET(0); ACT(1, 2, h_snear); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("seal: near names -> nothing", !SEALED(0) && !SEALED(1), "");
+            HPRESET(0); ACT(0, 1, h_seal); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("seal: {tags remove} of a request -> nothing", !SEALED(0) && !SEALED(1), "");
+            HPRESET(0); *(uint32_t *)(hent[0] + o_pflags) = 4; *(uint32_t *)(hent[2] + o_pflags) = 0; *(void ***)hpl = other; ACT(1, 1, h_seal); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("seal: no ePlacer at the offset -> request off, not called", !SEALED(0) && !SEALED(1) && !SEALABLE(1), "tower:-hatch_seal ;");
             vt_placer = keepvt; f_sealall = keeps;
+            #undef SEALABLE
             #undef SEALED
             #undef HPRESET
         }

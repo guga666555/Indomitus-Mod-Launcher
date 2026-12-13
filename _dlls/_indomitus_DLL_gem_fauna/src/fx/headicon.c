@@ -79,9 +79,7 @@ static void *fx_marker_name(void *out, void *entity, uint8_t spectator)
 }
 static int install_head_icon(void)
 {
-    void *orig = NULL;
-    if (!install_jmp5(g_markerName, (void *)fx_marker_name, &orig, "head icon (marker name builder)")) return 0;
-    g_markerNameOrig = (MarkerNameFn)orig;
-    return 1;
+    /* 0.14.8: the trampoline is in g_markerNameOrig before the jump is written (it was stored after) */
+    return install_jmp5(g_markerName, (void *)fx_marker_name, (void **)&g_markerNameOrig, "head icon (marker name builder)");
 }
 #endif /* FX_TEST */

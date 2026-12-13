@@ -1947,10 +1947,23 @@ static int veh_shift(uint8_t *ctx, float *saved)
     const uint8_t *tgt = *(const uint8_t *const *)(ti + 0x18);
     if (!is_vehicle(tgt) || tgt == ent) return 0;
     if (vec_has(ammo + cfg_ammotags + TAGS_VEC, cfg_mtags, n_mtags) != 1) return 0;
-    float *pt = (float *)(ti + 0x28), np[3];
-    float h = core_hull_point(ent, tgt, np);
-    float dx = pt[0] - *(float *)(ent + 0x74), dy = pt[1] - *(float *)(ent + 0x78);
+    float *pt = (float *)(ti + 0x28), np[3], *up = (float *)(ent + 0x74);
+    /* gem_melee 0.1.34-g1 ([meleechase] aimer_reach, Gustavo: "the distance of the aimer range of the weapon towards the nearest
+     * volume of its target"): the same measure as chase's reach hooks - from the unit's melee aimer (core_melee_origin) to the
+     * outline of the target's nearest volume (core_hull_near: also sphere / cylinder volumes, which had no hull here). The match
+     * measures from the unit's own origin, so the point goes that distance from the origin, towards the nearest point, at the
+     * origin's height: the match then sees the distance the aimer has. */
+    int g1 = core_hull_near && core_melee_origin;
+    float h;
+    if (g1) { float o[3]; core_melee_origin(ent, o); h = core_hull_near(o, ent, tgt, np); }
+    else h = core_hull_point(ent, tgt, np);
+    float dx = pt[0] - up[0], dy = pt[1] - up[1];
     if (h < 0.0f || !(h < sqrtf(dx * dx + dy * dy) - 1.0f)) return 0;           /* the centre is the nearest point already */
+    if (g1) {
+        float nx = np[0] - up[0], ny = np[1] - up[1], nl = sqrtf(nx * nx + ny * ny);
+        if (!(nl > 1e-3f)) { nx = dx; ny = dy; nl = sqrtf(dx * dx + dy * dy); }   /* the nearest point is at the unit's own origin: towards the target's */
+        if (nl > 1e-3f) { np[0] = up[0] + nx * (h / nl); np[1] = up[1] + ny * (h / nl); np[2] = up[2]; }
+    }
     saved[0] = pt[0]; saved[1] = pt[1]; saved[2] = pt[2];
     pt[0] = np[0]; pt[1] = np[1]; pt[2] = np[2];
     st_vshift++;
@@ -2357,6 +2370,9 @@ static float cfg_jump_min = 440.0f, cfg_jump_max = 900.0f;         /* jump lengt
 static float cfg_jump_so_inf = 50.0f, cfg_jump_so_veh = 140.0f;    /* landing point this far short of the enemy */
 static float cfg_jump_lead = 2.9f;                                 /* s: jetpack.set pre_use_delay 0.5 + flight_time 2.4 */
 static float cfg_jump_fdist = 300.0f;
+static char  cfg_jump_ftag[1][TLEN] = { "tp_ai" };
+static float cfg_jump_fmax = 1200.0f, cfg_jump_flead = 3.5f;
+static void fauna_jump_note(uint8_t *ent, uint8_t *tgt, int wide);   /* gem_melee 0.1.33 */
 static uint32_t cfg_jump_per = 5, cfg_jump_win = 6000, cfg_jump_retry = 1000;
 #define JUMP_BUSY_MS    5000u               /* after an accepted jump: no new decision for the unit (order lock 3.7 s; the cooldown tag appears at teleport_begin) */
 #define JUMP_STALE_MS   1500u               /* a queued jump no later pick has given in this time is dropped (its landing point is old) */
@@ -2416,6 +2432,13 @@ static void jump_load_ini(const char *ini)
     GetPrivateProfileStringA("Jump", "StandOffVehicle", "140", b, sizeof b, ini);   cfg_jump_so_veh = (float)atof(b);
     GetPrivateProfileStringA("Jump", "LeadSeconds", "2.9", b, sizeof b, ini);       cfg_jump_lead = (float)atof(b);
     GetPrivateProfileStringA("Jump", "FollowDistance", "300", b, sizeof b, ini);    cfg_jump_fdist = (float)atof(b);
+    GetPrivateProfileStringA("Jump", "FaunaTag", "tp_ai", b, sizeof b, ini);        /* gem_melee 0.1.33 */
+    if (!split_list(b, cfg_jump_ftag, 1)) cfg_jump_ftag[0][0] = 0;
+    GetPrivateProfileStringA("Jump", "FaunaMaxDistance", "1200", b, sizeof b, ini); cfg_jump_fmax = (float)atof(b);
+    GetPrivateProfileStringA("Jump", "FaunaLeadSeconds", "3.5", b, sizeof b, ini);  cfg_jump_flead = (float)atof(b);
+    if (!(cfg_jump_fmax >= 0.0f)) cfg_jump_fmax = 0.0f;
+    if (!(cfg_jump_flead >= 0.0f)) cfg_jump_flead = 0.0f;
+    if (cfg_jump_flead > 10.0f) cfg_jump_flead = 10.0f;
     if (!(cfg_jump_min >= 0.0f)) cfg_jump_min = 0.0f;
     if (!(cfg_jump_max >= cfg_jump_min)) cfg_jump_max = cfg_jump_min;
     if (!(cfg_jump_so_inf >= 0.0f)) cfg_jump_so_inf = 0.0f;
@@ -2465,6 +2488,9 @@ static void jump_bg_step(void)
     tpjump_t go  = m ? (tpjump_t)(void *)GetProcAddress(m, "gem_teleport_jump") : NULL;
     if (can && go) {
         g_tp_can = can; g_tp_jump = go; InterlockedExchange(&g_jump_link, 1);
+        core_fauna_jump = fauna_jump_note;                                      /* gem_melee 0.1.33 */
+        logf_("jump: fauna (0.1.34): vehicle-class units tagged %s (any priority) teleport at an enemy %.0f..%.0f away, lead %.1f s (needs GEM Teleport 0.2.17)",
+              cfg_jump_ftag[0], cfg_jump_min, cfg_jump_fmax, cfg_jump_flead);
         logf_("jump: AI jump pack jumps ON (GEM Teleport's gem_teleport_can_jump / gem_teleport_jump found) | UnitTag=%s CooldownTag=%s PlayerUnits=%d "
               "Infantry=%d Vehicles=%d | jump length %.0f..%.0f, stand-off %.0f / %.0f, lead %.1f s | MaxPerTarget=%u per %u ms, UnitRetryMs=%u, "
               "Follow=%d within %.0f | vehicle def props %s | Log=%d",
@@ -2632,6 +2658,69 @@ static void jump_note(const uint8_t *ctx)
     }
     jump_push(r, ent, tgt, veh, xyz, de, len, lead, now);
 }
+/* gem_melee 0.1.33: [Jump] for fauna (Alex, Dec 6 2026: bots teleport melee Terminators like the assault marines). Called by
+ * chase's vehicle-brain tick (core_fauna_jump) with a melee-priority vehicle-class unit and its target entity: the rules of
+ * jump_note without the human parts (no sensor record, no seat / direct-control test, no follow-up order: the unit's own brain
+ * attacks after the landing). The unit must carry FaunaTag; the jump goes into the same queue and GEM Teleport 0.2.17 picks the
+ * action that applies to the unit. Queued jumps are also given from here (another unit's brain tick, inside the quant). */
+static void jump_flush(const uint8_t *scanning);
+static void fauna_jump_note(uint8_t *ent, uint8_t *tgt, int wide)
+{
+    if (!cfg_jump_on || g_jump_link != 1 || !g_tp_can || !g_tp_jump || !g_clock || !ent || !tgt || tgt == ent) return;
+    if ((ent[0x30] & 0x06) != 0x02 || !(tgt[0x30] & 0x02)) return;              /* a living vehicle-class unit, a living target */
+    if (g_jpend_n) jump_flush(ent);
+    if (!cfg_jump_ftag[0][0] || vec_has(ent + cfg_enttags, cfg_jump_ftag, 1) != 1) return;
+    if (!cfg_jump_player && player_owned(ent)) return;                          /* PlayerUnits=0: bots only */
+    if (!g_refvt || !g_tagctor || !g_refinit || !g_setent || !g_refdtor || !g_tagdtor) return;
+    uint32_t now = *g_clock;
+    jrec_t *r = jrec_of(ent, 1);
+    if (r->seen == tgt && r->seen_clk == now + 1) return;
+    r->seen = tgt; r->seen_clk = now + 1;
+    if (r->retry_ms) { if ((int32_t)(r->retry_ms - now) > 0) return; r->retry_ms = 0; }
+    if (jump_busy(ent)) return;
+    int veh = is_vehicle(tgt);
+    if (veh ? !cfg_jump_veh : !cfg_jump_inf) return;
+    if (!veh && linked_raw(tgt)) return;
+    if (tgt[0xDA8] == ent[0xDA8]) return;
+    if (cfg_down_on && vec_has(tgt + cfg_enttags, cfg_downtag, 1) == 1) return;
+    if (ignored_target(tgt) || (n_jump_ign && vec_has(tgt + cfg_enttags, cfg_jump_ign, n_jump_ign) == 1)) return;
+    float ex = *(const float *)(ent + 0x74), ey = *(const float *)(ent + 0x78);
+    float tx = *(const float *)(tgt + 0x74), ty = *(const float *)(tgt + 0x78), tz = *(const float *)(tgt + 0x7C);
+    float de = dist3(ent, tgt);
+    float lx = 0.0f, ly = 0.0f, lead = 0.0f;
+    if (cfg_jump_flead > 0.0f) {
+        vel_note(tgt, now);
+        const vel_t *v = vel_known(tgt, now);
+        if (v) {
+            float cap = 0.5f * sqrtf((tx - ex) * (tx - ex) + (ty - ey) * (ty - ey));
+            lx = v->vx * cfg_jump_flead; ly = v->vy * cfg_jump_flead; lead = sqrtf(lx * lx + ly * ly);
+            if (lead > cap && lead > 0.0f) { lx *= cap / lead; ly *= cap / lead; lead = cap; }
+        }
+    }
+    float px = tx + lx, py = ty + ly, ux = ex - px, uy = ey - py, ul = sqrtf(ux * ux + uy * uy);
+    float so = (veh || wide) ? cfg_jump_so_veh : cfg_jump_so_inf, len = ul - so;
+    if (ul < 1.0f || len < cfg_jump_min) { jump_why(r, ent, tgt, de, 6, "nearer than MinDistance"); return; }
+    if (len > cfg_jump_fmax) { jump_why(r, ent, tgt, de, 7, "beyond FaunaMaxDistance"); return; }
+    float xyz[3] = { px + ux / ul * so, py + uy / ul * so, tz };
+    if (xyz[0] * xyz[0] + xyz[1] * xyz[1] < 1.0f) return;
+    if (n_jump_cdtag && vec_has(ent + cfg_enttags, cfg_jump_cdtag, 1) == 1) {
+        r->retry_ms = now + cfg_jump_retry; if (!r->retry_ms) r->retry_ms = 1;
+        jump_why(r, ent, tgt, de, 1, "the unit carries CooldownTag"); return;
+    }
+    if (veh) {
+        if (n_jump_vskip && vec_has(tgt + cfg_enttags, cfg_jump_vskip, n_jump_vskip) == 1) { jump_why(r, ent, tgt, de, 2, "the vehicle carries a VehicleSkipTags tag"); return; }
+        if (core_def_has_prop) for (int i = 0; i < n_jump_vprop; i++)
+            if (core_def_has_prop(tgt, cfg_jump_vprop[i])) { jump_why(r, ent, tgt, de, 3, "the vehicle's def has a VehicleSkipProps prop"); return; }
+    }
+    if (core_not_ally && !core_not_ally((void *)ent, (void *)tgt)) return;
+    if (cfg_jump_per && jump_at_target(tgt, now) >= cfg_jump_per) { jump_why(r, ent, tgt, de, 8, "MaxPerTarget jumps already went at this enemy"); return; }
+    int c = g_tp_can(ent, xyz);
+    if (c != 1) {
+        r->retry_ms = now + cfg_jump_retry; if (!r->retry_ms) r->retry_ms = 1;
+        jump_why(r, ent, tgt, de, 40 - c, jump_code_txt(c)); return;
+    }
+    jump_push(r, ent, tgt, 1, xyz, de, len, lead, now);                         /* veh = 1: no follow-up order */
+}
 /* give the queued jumps: only called from a weapon pick of the enemy scan (inside the quant); `scanning` is the unit whose scan it is */
 static void jump_flush(const uint8_t *scanning)
 {
@@ -2645,7 +2734,7 @@ static void jump_flush(const uint8_t *scanning)
         const char *drop = NULL; int c = 0;
         if (u != p->unit || t != p->tgt) drop = "the unit or the enemy is gone";
         else if (stale) drop = "no weapon pick of another unit came by in time";
-        else if (linked_raw(u) || in_manual(u)) drop = "the unit was seated or taken over since";
+        else if ((u[0x30] & 0x04) && (linked_raw(u) || in_manual(u))) drop = "the unit was seated or taken over since";   /* 0.1.33: humans only */
         else if (cfg_down_on && (vec_has(u + cfg_enttags, cfg_downtag, 1) == 1 || vec_has(t + cfg_enttags, cfg_downtag, 1) == 1)) drop = "the unit or the enemy went down since";
         else if (n_jump_cdtag && vec_has(u + cfg_enttags, cfg_jump_cdtag, 1) == 1) drop = "the unit carries CooldownTag now";
         else if (u[0xDA8] == t[0xDA8] || (core_not_ally && !core_not_ally((void *)u, (void *)t))) drop = "no enemy any more";

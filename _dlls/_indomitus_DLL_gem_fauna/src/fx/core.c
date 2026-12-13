@@ -17,10 +17,10 @@ static wchar_t g_dir[MAX_PATH];
 
 static void logf_(const char *fmt, ...)
 {
-    char buf[1024];
+    char buf[1536];                                             /* 0.14.6: the contact trace lines can pass 1000 characters */
     va_list ap; va_start(ap, fmt); vsnprintf(buf, sizeof buf, fmt, ap); va_end(ap);
     SYSTEMTIME st; GetLocalTime(&st);
-    char line[1100];
+    char line[1616];
     snprintf(line, sizeof line, "%02d:%02d:%02d.%03d [" FX_NAME "] %s\n", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, buf);
     if (g_log) { fputs(line, g_log); fflush(g_log); }
     if (g_console) { fputs(line, stdout); fflush(stdout); }
@@ -73,6 +73,24 @@ static int get_sections(void)
 static int in_text(const void *a)  { return (uint8_t *)a >= g_text.p  && (uint8_t *)a < g_text.p  + g_text.n; }
 static int in_rdata(const void *a) { return (uint8_t *)a >= g_rdata.p && (uint8_t *)a < g_rdata.p + g_rdata.n; }
 static int in_data(const void *a)  { return (uint8_t *)a >= g_data.p  && (uint8_t *)a < g_data.p  + g_data.n; }
+/* 0.14.7: what a vtable slot may hold - code of the exe, or code of a module that replaced the slot (this dll's own
+   hooks are in by the time the later finders walk the eChassisFoot vtable: 0.14.6 took the first replaced slot for the
+   end of the table and never reached the one it looked for). Anything else ends the table. PAGE_EXECUTE,
+   _EXECUTE_READ, _EXECUTE_READWRITE, _EXECUTE_WRITECOPY = 0x10, 0x20, 0x40, 0x80. */
+#ifdef FX_TEST
+static const void *g_testHookLo, *g_testHookHi;                 /* the offline check plays replaced slots: [lo, hi) */
+#endif
+static int is_code(const void *a)
+{
+    if (in_text(a)) return 1;
+#ifdef FX_TEST
+    return g_testHookLo && a >= g_testHookLo && a < g_testHookHi;
+#else
+    MEMORY_BASIC_INFORMATION mi;
+    if ((uintptr_t)a < 0x10000 || ((uintptr_t)a >> 47) || !VirtualQuery(a, &mi, sizeof mi) || mi.State != MEM_COMMIT) return 0;
+    return (mi.Protect & 0xF0) != 0 && !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+#endif
+}
 
 /* exe's own unwind table (.pdata, sorted RUNTIME_FUNCTIONs): which function holds an address. Chained entries (function
    fragments) are followed to the primary function, so any address inside a function maps to its real start. */

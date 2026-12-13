@@ -182,14 +182,10 @@ static int install_dodge(void)
 {
     if (!g_tagCtorCStr) { logf_("dodge: no tag constructor"); return 0; }
     size_tags_init();
-    void *o = NULL;
-    if (!redirect_call(g_dodgeCmpSite, (void *)fx_dodge_cmp, &o, "dodge (threat tag test)")) return 0;
-    g_dodgeCmpOrig = (TagCmpFn)o;
-    if (!redirect_call(g_dodgeVelSite, (void *)fx_dodge_vel, &o, "dodge (threat moving test)")) return 0;
-    g_dodgeVelOrig = (VelocityFn)o;
-    if (!redirect_call(g_dodgeCondSite, (void *)fx_dodge_cond, &o, "dodge (crush condition)")) return 0;
-    g_dodgeCondOrig = (CrushCondFn)o;
-    return 1;
+    /* 0.14.8: each original is stored by redirect_call before the call is changed (it was stored after) */
+    if (!redirect_call(g_dodgeCmpSite, (void *)fx_dodge_cmp, (void **)&g_dodgeCmpOrig, "dodge (threat tag test)")) return 0;
+    if (!redirect_call(g_dodgeVelSite, (void *)fx_dodge_vel, (void **)&g_dodgeVelOrig, "dodge (threat moving test)")) return 0;
+    return redirect_call(g_dodgeCondSite, (void *)fx_dodge_cond, (void **)&g_dodgeCondOrig, "dodge (crush condition)");
 }
 
 /* the soldier scanner's slot 4. The engine's answer stands unless the unit is a fauna with a size prop below the limit. */

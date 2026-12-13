@@ -216,11 +216,8 @@ static void fx_foot_set_speed(void *chv, float speed, uint8_t force)
 }
 static int install_fauna_sprint(void)
 {
-    void *o1 = NULL, *o2 = NULL;
-    if (!vt_hook(g_vtFoot, g_footModeSlot, (void *)fx_foot_set_mode, &o1)) return 0;
-    g_footModeOrig = (FootModeFn)o1;
-    if (!vt_hook(g_vtFoot, g_footSpeedSlot, (void *)fx_foot_set_speed, &o2)) return 0;
-    g_footSpeedOrig = (FootSpeedFn)o2;
-    return 1;
+    /* 0.14.8: vt_hook stores the original before it writes the slot (it was stored after the slot was live) */
+    if (!vt_hook(g_vtFoot, g_footModeSlot, (void *)fx_foot_set_mode, (void **)&g_footModeOrig)) return 0;
+    return vt_hook(g_vtFoot, g_footSpeedSlot, (void *)fx_foot_set_speed, (void **)&g_footSpeedOrig);
 }
 #endif /* FX_TEST */

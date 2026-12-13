@@ -54,4 +54,30 @@ static void *entity_vitality(const uint8_t *e)
     if (g_vtVitality && *(void **)vit != (void *)g_vtVitality) return NULL;
     return vit;
 }
+
+/* 0.14.8: the extender carries a vitality {Stamina} block (engine.c, find_stamina_block): a movement limit, an inc
+   value other than 0, or a max other than the engine's default. A def without the block keeps the engine's 100 / 100
+   and an empty block - 0.14.7 showed that as a stamina bar for every fauna. A block that sets none of these changes
+   nothing in the game either and counts as none. Block layout not recognised: as 0.14.7 (max above 0). */
+static int vit_has_stamina(const uint8_t *vit)
+{
+    float max = *(const float *)(vit + g_stamMaxOff);
+    if (!(max > 0.0f)) return 0;
+    if (!g_stamBlockOk) return 1;
+    const uint8_t *const *lim = (const uint8_t *const *)(vit + g_stamLimitsOff);
+    if (lim[0] != lim[1]) return 1;
+    const float *inc = (const float *)(vit + g_stamIncOff);
+    for (int i = 0; i < STAM_INC_N; i++) if (inc[i] != 0.0f) return 1;
+    return g_stamDefaultKnown && max != g_stamDefaultMax;
+}
+/* what the stamina bar (vehicle panel) and the stamina row (direct-control HUD) show for a fauna: 1 with *cur / *max,
+   0 = no stamina for this one (no {Stamina} block, fauna_stamina_bar=0, stamina fields not found). e: a fauna. */
+static int fauna_stamina(const uint8_t *e, float *cur, float *max)
+{
+    if (!g_wantStaminaBar || !g_stamMaxOff || !e) return 0;
+    const uint8_t *vit = entity_vitality(e);
+    if (!vit || !vit_has_stamina(vit)) return 0;
+    *max = *(const float *)(vit + g_stamMaxOff); *cur = *(const float *)(vit + g_stamCurOff);
+    return 1;
+}
 #endif /* FX_TEST */

@@ -7,7 +7,8 @@
  *   row 1 = /interface/scene/vehicle_view/fuel  - text from the fuel chassis (empty for a fauna: a foot chassis has none)
  *   row 2 = /interface/scene/vehicle_view/speed - "<speed>\n(<ground>)"
  * For a fauna, after the engine's Update: row 1 shows health "cur / max" with the human view's health icon, row 2 shows
- * stamina "cur / max" with the stamina icon (hidden when the def has no Stamina block). Any other vehicle gets the
+ * stamina "cur / max" with the stamina icon (hidden when the def has no Stamina block: fauna_stamina, 0.14.8; before,
+ * the engine's 100 / 100 of a unit without one showed as stamina). Any other vehicle gets the
  * engine's icons back. UI only (game and editor).
  */
 
@@ -84,8 +85,8 @@ static void dc_fauna_rows(uint8_t *view)
         iconState = 0; last1[0] = 0;
         return;
     }
-    float max = g_getMaxHealth(vit), smax = g_stamMaxOff ? *(float *)((uint8_t *)vit + g_stamMaxOff) : 0.0f;
-    int want = smax > 0.0f ? 2 : 1;
+    float max = g_getMaxHealth(vit), scur = 0.0f, smax = 0.0f;
+    int want = fauna_stamina(e, &scur, &smax) ? 2 : 1;
     if (iconState != want) {
         dc_set_icon(p1, g_dcHpIcon);
         if (want == 2) { dc_set_icon(p2, g_dcStIcon); if (pn2) dlg_show(pn2, 1); }
@@ -95,7 +96,7 @@ static void dc_fauna_rows(uint8_t *view)
     }
     char txt[32];
     if (max > 0.0f) { hp_text(txt, sizeof txt, g_getHealth(vit), max); dc_set_text(t1, txt, last1); }
-    if (want == 2) { hp_text(txt, sizeof txt, *(float *)((uint8_t *)vit + g_stamCurOff), smax); dc_set_text(t2, txt, NULL); }   /* every Update: the engine just wrote the speed there */
+    if (want == 2) { hp_text(txt, sizeof txt, scur, smax); dc_set_text(t2, txt, NULL); }   /* every Update: the engine just wrote the speed there */
 }
 static void fx_vehview_event(void *view, int code, void *a, void *b)
 {

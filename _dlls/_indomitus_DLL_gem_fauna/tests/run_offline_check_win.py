@@ -7,9 +7,14 @@
   4. tests\\iconheight_test.c (0.13.0): the icon height rule and stub on fake objects, then finder + patch on every exe
      given (an exe whose name holds _server must answer "nothing to hook")
   5. tests\\autobandage_gate_test.c (0.13.1): who bandages by itself under fauna_auto_bandage_who = all /
-     no_direct_control / legacy, on fake units (the real bandage.c)
+     no_direct_control, on fake units (the real bandage.c)
   6. tests\\soldier_flee_test.c (0.14.0): which units a soldier still gets out of the way of under
      fauna_soldier_flee_min_size, on fake units (the real dodge.c and fauna.c)
+  7. tests\\crush_rule_test.c (0.14.1 - 0.14.8): the can_crush rule, the direct-control object rule under
+     fauna_dc_crush_objects 0 / 1, the crush log, the collision step and the hooks' originals, the contact trace and
+     the kept collider profile, on a fake engine (the real contact.c and fauna.c)
+  8. tests\\stamina_bar_test.c (0.14.8): which fauna get a stamina bar / direct-control stamina row (a vitality
+     {Stamina} block, fauna_stamina_bar), on a fake vitality extender (the real fauna.c)
 usage: python -B tests\\run_offline_check_win.py <zig.exe> <old source dir or -> <exe> [<exe> ...]
 Output goes to stdout; the caller keeps it (out\\test_output.txt).
 """
@@ -105,6 +110,24 @@ def main():
     print("soldier_flee_test build: exit", rc, t.strip() or "")
     ok &= rc == 0
     rc, t = run([sft])
+    print(t.rstrip())
+    ok &= rc == 0
+    print("=== 7. crush rule test")
+    crt = os.path.join(HERE, "out", "crush_rule_test.exe")
+    rc, t = run([zig, "cc", "-target", "x86_64-windows-gnu", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter",
+                 "-Wno-unused-function", "-Wno-unused-variable", "-I", "src", "-o", crt, r"tests\crush_rule_test.c"])
+    print("crush_rule_test build: exit", rc, t.strip() or "")
+    ok &= rc == 0
+    rc, t = run([crt])
+    print(t.rstrip())
+    ok &= rc == 0
+    print("=== 8. stamina bar test")
+    sbt = os.path.join(HERE, "out", "stamina_bar_test.exe")
+    rc, t = run([zig, "cc", "-target", "x86_64-windows-gnu", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter",
+                 "-Wno-unused-function", "-Wno-unused-variable", "-I", "src", "-o", sbt, r"tests\stamina_bar_test.c"])
+    print("stamina_bar_test build: exit", rc, t.strip() or "")
+    ok &= rc == 0
+    rc, t = run([sbt])
     print(t.rstrip())
     ok &= rc == 0
     for f in os.listdir(os.path.join(HERE, "out")):

@@ -425,11 +425,13 @@ static uint64_t fx_move_give(void *entity, void *order, void *ctx)
 
 static int install_squad_elect(void)
 {
-    void *orig = NULL;
-    if (install_jmp5(g_electEntry, (void *)fx_elect_leader, &orig, "squad leader (ElectLeader entry)")) {
-        g_electOrig = (ElectFn)orig;                                /* the trampoline: the engine's own election */
+    /* 0.14.8: the trampoline goes into g_electOrig before the jump is written. It used to be stored after: a thread
+       entering ElectLeader in between called g_electOrig = ElectLeader's own (hooked) entry, i.e. itself, again */
+    ElectFn engine = g_electOrig;                                   /* ElectLeader (find_squad_elect) */
+    if (install_jmp5(g_electEntry, (void *)fx_elect_leader, (void **)&g_electOrig, "squad leader (ElectLeader entry)")) {
         logf_("squad leader: ElectLeader hooked at its entry (covers all %d call sites)", g_electSiteN);
-    } else {                                                        /* fallback: every call site (g_electOrig stays ElectLeader) */
+    } else {                                                        /* fallback: every call site; g_electOrig is ElectLeader again */
+        g_electOrig = engine;
         for (int i = 0; i < g_electSiteN; i++)
             if (!redirect_call(g_electSites[i], (void *)fx_elect_leader, NULL, "squad leader (elect call site)")) return 0;
         logf_("squad leader: ElectLeader call sites redirected (%d)", g_electSiteN);

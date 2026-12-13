@@ -234,3 +234,64 @@ static int find_stamina_fields(void)
     logf_("stamina: vitality stamina max +0x%X, current +0x%X (SetStaminaMovementModeLimit exe+0x%llX)", g_stamMaxOff, g_stamCurOff, EXE_OFF(setLimit));
     return 1;
 }
+
+/* 0.14.8: does a unit's def have a vitality {Stamina} block? The engine gives every vitality extender stamina 100 / 100
+   and an empty block (constructor), and reads {Stamina} straight into the extender: the keyword's reader
+   (eActorVitality.cpp, the only function that references the string "movement_limits") is reached by a tail jump with
+   rcx = extender + MAX and writes max (+0), current (+4), the four load columns (+0x0C..+0x18), the inc table
+   (+0x1C..+0x6B: 5 movement modes x 4 load columns) and the movement_limits vector (+L) relative to that. A def without
+   {Stamina} leaves all of it as the constructor set it. Read in the three 1.069 exes: L = 0x70, MAX = 0xA0. */
+static uint32_t g_stamIncOff, g_stamLimitsOff; static int g_stamBlockOk;
+static float g_stamDefaultMax; static int g_stamDefaultKnown;
+static int g_wantStaminaBar = 1;                                     /* ini fauna_stamina_bar */
+#define STAM_INC_REL 0x1C
+#define STAM_INC_N   20
+static int find_stamina_block(void)
+{
+    g_stamBlockOk = g_stamDefaultKnown = 0; g_stamIncOff = g_stamLimitsOff = 0;
+    if (!g_stamMaxOff) return 0;
+    uint8_t *s = find_cstr("movement_limits"), *lea = s ? find_lea_to(s, 0) : NULL;
+    uint32_t f = lea ? func_of(lea) : 0;
+    if (!f || find_lea_to(s, 1)) { logf_("stamina block: the reader of {Stamina} was not found - the stamina bar shows for every fauna with stamina above 0"); return 0; }
+    uint8_t *fn = g_base + f, *end = lea + 0x480;
+    for (uint8_t *q = lea; q + 4 <= end; q++) if (q[0] == 0xCC && q[1] == 0xCC && q[2] == 0xCC && q[3] == 0xCC) { end = q; break; }
+    /* movss [rdi+d8],xmm (rdi = extender + MAX): +4 (current) and +0x0C..+0x68 in steps of 4, nothing else */
+    uint32_t seen = 0, want = 1u << 1; int bad = 0;
+    for (int k = 3; k <= 26; k++) want |= 1u << k;
+    for (uint8_t *q = fn; q + 5 <= end; q++)
+        if (q[0] == 0xF3 && q[1] == 0x0F && q[2] == 0x11 && (q[3] & 0xC7) == 0x47) {
+            if ((q[4] & 3) || q[4] >= 0x80) bad = 1; else seen |= 1u << (q[4] >> 2);
+        }
+    /* the limits vector, right after the name test: lea rsi,[rdi+L] (editor) or mov rax,[rdi+L] ; cmp rax,[rdi+L+8] */
+    uint32_t lim = 0;
+    for (uint8_t *q = lea + 7; q < lea + 0x30 && !lim; q++) {
+        if (q[0] == 0x48 && q[1] == 0x8D && q[2] == 0x77) lim = q[3];
+        else if (q[0] == 0x48 && q[1] == 0x8B && q[2] == 0x47 && q[4] == 0x48 && q[5] == 0x3B && q[6] == 0x47 && q[7] == (uint8_t)(q[3] + 8)) lim = q[3];
+    }
+    /* the jump into the reader: lea rcx,[reg+MAX] shortly before, MAX = the stamina max the update reads */
+    int entry = 0;
+    for (uint8_t *p = g_text.p + 0x20; p + 5 <= g_text.p + g_text.n; p++) {
+        if ((p[0] != 0xE9 && p[0] != 0xE8) || p + 5 + *(int32_t *)(p + 1) != fn) continue;
+        for (uint8_t *q = p - 0x20; q < p; q++)
+            if (q[0] == 0x48 && q[1] == 0x8D && (q[2] & 0xF8) == 0x88 && (q[2] & 7) != 4 && *(uint32_t *)(q + 3) == g_stamMaxOff) { entry++; break; }
+    }
+    if (bad || seen != want || lim < STAM_INC_REL + STAM_INC_N * 4 || lim > 0x100 || (lim & 7) || entry != 1) {
+        logf_("stamina block: the reader of {Stamina} (exe+0x%llX) is not the code expected (stores %08X, limits +0x%X, %d entries) - the stamina bar shows for every fauna with stamina above 0",
+              EXE_OFF(fn), seen, lim, entry);
+        return 0;
+    }
+    g_stamIncOff = g_stamMaxOff + STAM_INC_REL; g_stamLimitsOff = g_stamMaxOff + lim; g_stamBlockOk = 1;
+    /* the engine's default max: mov dword [reg+MAX],imm32 in the constructor (one of the functions storing the vtable) */
+    for (int k = 0; g_vtVitality && k < 8 && !g_stamDefaultKnown; k++) {
+        uint8_t *l = find_lea_to(g_vtVitality, k);
+        if (!l) break;
+        for (uint8_t *q = l; q < l + 0x80; q++)
+            if (q[0] == 0xC7 && (q[1] & 0xF8) == 0x80 && (q[1] & 7) != 4 && *(uint32_t *)(q + 2) == g_stamMaxOff) { memcpy(&g_stamDefaultMax, q + 6, 4); g_stamDefaultKnown = 1; break; }
+    }
+    if (g_stamDefaultKnown && !(g_stamDefaultMax > 0.0f && g_stamDefaultMax < 100000.0f)) g_stamDefaultKnown = 0;
+    if (g_stamDefaultKnown) logf_("stamina block: reader exe+0x%llX: inc table +0x%X (%d values), movement limits +0x%X; the engine's default max %g",
+                                  EXE_OFF(fn), g_stamIncOff, STAM_INC_N, g_stamLimitsOff, (double)g_stamDefaultMax);
+    else logf_("stamina block: reader exe+0x%llX: inc table +0x%X (%d values), movement limits +0x%X; the engine's default max not found (a block that only sets max is not told apart)",
+               EXE_OFF(fn), g_stamIncOff, STAM_INC_N, g_stamLimitsOff);
+    return 1;
+}

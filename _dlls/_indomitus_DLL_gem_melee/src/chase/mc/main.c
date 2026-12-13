@@ -55,6 +55,35 @@ int chase_attach(void)                                                  /* gem_m
     g_holdFactor = ini_float("hold_ranged_reach_factor", 1.0f, 0.2f, 5.0f);
     g_hullMelee = ini_int("hull_melee", 1);                                   /* gem_melee 0.1.21 */
     g_hmMinFace = ini_float("hull_melee_min_facing", -2.0f, -2.0f, 1.0f);
+    g_aimReach = ini_int("aimer_reach", 1);                                   /* gem_melee 0.1.34-g1: reach from the weapon's aimer to the nearest volume outline */
+    g_leadIcpt = ini_int("lead_intercept", 1);                                /* gem_melee 0.1.34-g1: the lead is the time to meet the target */
+    g_leadIcptSec = ini_float("lead_intercept_seconds", 3.0f, 0.0f, 10.0f);
+    g_leadKeep = ini_float("lead_keep", 0.5f, 0.0f, 5.0f);
+    g_leadFrac = ini_float("lead_max_fraction", 0.5f, 0.0f, 2.0f);
+    g_leadIcptMax = ini_float("lead_intercept_max_m", 15.0f, 0.0f, 100.0f) * WORLD_SCALE;
+    g_leadOwn = ini_float("lead_own_speed_mps", 4.0f, 0.5f, 50.0f) * WORLD_SCALE;
+    g_chaseMoving = ini_int("chase_moving", 1);                               /* gem_melee 0.1.34-g1: no stop beside a target that moves past */
+    g_movingSpeed = ini_float("moving_speed_mps", 1.0f, 0.1f, 20.0f) * WORLD_SCALE;
+    g_swingInf = ini_int("swing_infantry", 1);                                /* gem_melee 0.1.34-g1: the aim status is answered for an infantry target in reach and in front */
+    g_swingFace = ini_float("swing_infantry_min_facing", 0.8f, -2.0f, 1.0f);
+    g_frontDeg = ini_float("hull_melee_front_deg", 60.0f, 0.0f, 90.0f);       /* gem_melee 0.1.34-g2: the aim status is answered only for a part in front of the unit */
+    if (g_frontDeg > 0.0f && g_frontDeg < 10.0f) g_frontDeg = 10.0f;
+    {   /* the angle's cosine by its series, its sine from that: no C runtime math call (the dll imports none); under 3e-5 off up to 90 degrees */
+        float x = g_frontDeg * 0.017453293f, x2 = x * x;
+        g_frontCos = 1.0f - x2 / 2.0f + x2 * x2 / 24.0f - x2 * x2 * x2 / 720.0f + x2 * x2 * x2 * x2 / 40320.0f;
+        if (g_frontCos < 0.0f) g_frontCos = 0.0f;
+        g_frontSin = __builtin_sqrtf(1.0f - g_frontCos * g_frontCos);
+    }
+    g_turnDeg = ini_float("hull_melee_turn_first_deg", 20.0f, 0.0f, 90.0f);   /* gem_melee 0.1.34-g4: on the engine's status 7 the answer waits until the unit faces the target */
+    if (g_turnDeg > 0.0f && g_turnDeg < 5.0f) g_turnDeg = 5.0f;
+    {   /* the cosine by its series, as above */
+        float x = g_turnDeg * 0.017453293f, x2 = x * x;
+        g_turnCos = 1.0f - x2 / 2.0f + x2 * x2 / 24.0f - x2 * x2 * x2 / 720.0f + x2 * x2 * x2 * x2 / 40320.0f;
+        if (g_turnCos < 0.0f) g_turnCos = 0.0f;
+    }
+    g_clearLine = ini_int("hull_melee_clear_fire_line", 0);                    /* gem_melee 0.1.34-g2: 0 = a fire line the engine reports blocked stays blocked */
+    g_swingTrace = ini_int("swing_trace", 1);                                 /* gem_melee 0.1.34-g3: every melee swing of a vehicle-brain unit and what the unit did after it, in the log (nothing is changed) */
+    ini_str("swing_trace_anim_tag", "sc_tp_Request_tag_mp_melee_sync_anm_is_playing", g_swingTag, sizeof g_swingTag);
     if (g_chaseMode > 7) g_chaseMode = 2;
     g_recede = ini_float("retreat_speed_mps", 0.3f, 0.0f, 20.0f) * WORLD_SCALE;
     g_smooth = ini_int("smooth_repath", 1);
@@ -101,10 +130,33 @@ int chase_attach(void)                                                  /* gem_m
                                g_contact * 100, g_leadSec, g_leadMax / WORLD_SCALE, g_pursue ? "on" : "off");
         else if (g_okVehicle) logf_("melee close combat             OFF (weapon range getter not found)");
         if (g_okVehicle && g_okClose) logf_("melee chase always             %s", g_chaseAlways ? "ON (melee units chase until the target is inside 90% of their reach)" : "off (ini)");
+        if (g_okVehicle && g_okClose) {                                     /* gem_melee 0.1.34-g1 */
+            if (g_leadIcpt) logf_("melee lead: meeting point      ON (the time the unit needs to meet the target, at most %.1f s and %.1f x the time the target kept its heading, never under %.2f s; the lead is at most %.0f%% of the distance and %.1f m; own speed at least %.1f m/s)",
+                                  g_leadIcptSec, g_leadKeep, g_leadSec, g_leadFrac * 100, g_leadIcptMax / WORLD_SCALE, g_leadOwn / WORLD_SCALE);
+            else logf_("melee lead: meeting point      off (ini: lead_intercept=0): lead %.2f s / max %.1f m, as 0.1.34", g_leadSec, g_leadMax / WORLD_SCALE);
+            logf_("melee chase moving targets     %s", g_chaseMoving ? "ON (a target moving past in reach does not stop the approach; only one that stands or comes to the unit does)" : "off (ini: chase_moving=0)");
+        }
         if (g_okVehicle && g_okClose && g_wantHold) {
             g_okHold = find_hold() && install_hold();
             logf_("hold ranged fire in melee      %s", g_okHold ? "ON (non-melee weapons of a melee unit hold while the target is inside melee reach)" : "OFF (engine code not recognised)");
         } else if (g_okVehicle && !g_wantHold) logf_("hold ranged fire in melee      off (ini)");
+        if (g_okVehicle && g_okClose) {                                     /* gem_melee 0.1.34-g1: after install_contact (it finds the aim status function); until this ran, reach is measured from the unit's origin */
+            find_aim_pos();
+            core_hull_shapes = g_aimReach != 0;
+            if (g_aimReach) core_melee_origin = unit_melee_origin;
+            logf_("melee swing at infantry        %s", !g_swingInf ? "off (ini: swing_infantry=0)" : !(g_astOrig && g_hullMelee) ? "OFF (needs the hull melee aim status hook: hull_melee=1, hold_ranged_in_melee=1)"
+                  : "ON (an infantry target inside the weapon's range and in front of the unit: the aim status is answered, the weapon fires without waiting for the aim to settle)");
+            if (g_swingInf && g_astOrig && g_hullMelee) logf_("melee swing at infantry        facing: swing_infantry_min_facing %.2f%s", g_swingFace, g_swingFace > -1.5f ? "" : " (no test)");
+            if (g_astOrig && g_hullMelee) {                                 /* gem_melee 0.1.34-g2 */
+                if (g_frontDeg > 0.0f) logf_("hull melee fire: front only    ON (hull_melee_front_deg %.0f: the aim status is answered only when a part of the target lies in front of the unit and in reach; behind or beside it the unit has to turn first)", g_frontDeg);
+                else logf_("hull melee fire: front only    off (ini: hull_melee_front_deg=0): answered whatever the unit's heading, as 0.1.34");
+                if (g_turnDeg > 0.0f) logf_("hull melee fire: turn first    ON (hull_melee_turn_first_deg %.0f: while the engine's aim status is 7 - it is about to turn the unit to its target - the status is answered only when the unit faces the target's origin within that angle; a part of the target in front is not enough)", g_turnDeg);
+                else logf_("hull melee fire: turn first    off (ini: hull_melee_turn_first_deg=0): a part of the target in front is enough, as 0.1.34-g3");
+                logf_("hull melee fire: fire line     %s", g_clearLine ? "a blocked fire line is answered clear for a forced status (ini: hull_melee_clear_fire_line=1, as 0.1.34)"
+                                                                       : "the engine's own (a blocked fire line stays blocked)");
+            }
+            find_shots();                                                   /* gem_melee 0.1.34-g3: after find_aim_pos (the aim bone's heading) */
+        }
         if (g_okVehicle) {
             if (g_chaseMode < 0) logf_("chase run mode                 off (ini)");
             else if (o_modeSlot) logf_("chase run mode                 ON (movement mode %d while chasing)", g_chaseMode);

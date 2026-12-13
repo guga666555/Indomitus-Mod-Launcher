@@ -377,10 +377,11 @@ static void hook_panel_vehicle_update(void *panel)
     if (g_faunaHide[0]) panel_hide_for_fauna(panel, e && is_fauna(e));
     static PanelRow rowHp, rowSt;
     panel_row(panel, g_barName, g_txtName, g_pnlName, show, cur, max, &rowHp, 1);
-    /* stamina row (optional widgets): fauna with a vitality {Stamina} block (max > 0) */
-    float scur = 0.0f, smax = 0.0f; int sshow = 0;
-    if (show && g_stamMaxOff) { void *vit = entity_vitality(e); if (vit) { smax = *(float *)((uint8_t *)vit + g_stamMaxOff); scur = *(float *)((uint8_t *)vit + g_stamCurOff); sshow = smax > 0.0f; } }
-    if (g_stamMaxOff) panel_row(panel, g_stBarName, g_stTxtName, g_stPnlName, sshow, scur, smax, &rowSt, 0);
+    /* stamina row (optional widgets): only a fauna whose def has a vitality {Stamina} block (0.14.8, fauna_stamina - the
+       engine gives every unit 100 / 100 without one); hidden for everything else and with fauna_stamina_bar=0 */
+    float scur = 0.0f, smax = 0.0f;
+    int sshow = show && fauna_stamina(e, &scur, &smax);
+    panel_row(panel, g_stBarName, g_stTxtName, g_stPnlName, sshow, scur, smax, &rowSt, 0);
 }
 
 static void hook_panel_squad_update(void *panel)
@@ -661,7 +662,7 @@ static int build_create_item_entry(void)
     uint8_t *p = stub;
     memcpy(p, g_createItemFn, CI_PROLOGUE_LEN); p += CI_PROLOGUE_LEN;
     *p++ = 0x48; *p++ = 0xBA; memcpy(p, &g_strPanelHuman, 8); p += 8;              /* mov rdx, imm64 */
-    *p++ = 0xFF; *p++ = 0x25; memset(p, 0, 4); p += 4; memcpy(p, &g_createItemResume, 8); p += 8;   /* jmp [rip+0] ; abs64 */
+    *p++ = 0xFF; *p++ = 0x25; memset(p, 0, 4); p += 4; memcpy(p, &g_createItemResume, 8);             /* jmp [rip+0] ; abs64 */
     FlushInstructionCache(GetCurrentProcess(), stub, 0x100);
     g_psCreateItemHuman = (PanelCreateItemFn)stub;
     return 1;

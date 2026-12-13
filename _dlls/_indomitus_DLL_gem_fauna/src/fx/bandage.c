@@ -556,11 +556,9 @@ static int g_okAutoBandage, g_wantAutoBandage = 1, g_autoBelowPct = 50, g_autoCo
      AB_ALL        every fauna, whoever controls it, in direct control too (0.12.5; the default)
      AB_NO_DIRECT  every fauna except one in direct control = the chassis' manual flag, the engine's IsManual, which
                    contact.c / sprint.c read too (0.12.4)
-     AB_LEGACY     as 0.10.0-0.12.3: a unit whose brain flags bits 0-1 are 1 is skipped. That was meant as "in direct
-                   control", but those bits are the controller kind - the multiplayer player's bless writes 1 for
-                   every unit of a human player and 0 for a bot's - so a human player's fauna never bandaged itself
-                   in multiplayer and conquest. */
-enum { AB_LEGACY = 0, AB_NO_DIRECT = 1, AB_ALL = 2 };
+   (0.14.8: the third value, "legacy" - the 0.10.0-0.12.3 test that skipped every unit of a human player in
+   multiplayer and conquest - is gone; the ini value now means "all", and the log says so.) */
+enum { AB_NO_DIRECT = 1, AB_ALL = 2 };
 static int g_autoWho = AB_ALL;
 
 static int find_bandage_auto(void)
@@ -619,13 +617,6 @@ static int fauna_direct_control(const uint8_t *e)
 /* 1 = this fauna does not bandage by itself under the chosen rule (g_autoWho, see its comment above) */
 static int auto_bandage_skip(const uint8_t *e)
 {
-    if (g_autoWho == AB_LEGACY) {                                       /* the 0.10.0-0.12.3 test, unchanged */
-        if (g_brainOff && g_brainFlagsOff) {
-            const uint8_t *b = *(const uint8_t *const *)(e + g_brainOff);
-            if (b && (*(const uint32_t *)(b + g_brainFlagsOff) & 3) == 1) return 1;
-        }
-        return 0;
-    }
     return g_autoWho == AB_NO_DIRECT && fauna_direct_control(e);       /* AB_ALL: nobody is skipped */
 }
 static void auto_bandage(uint8_t *e)
@@ -668,8 +659,7 @@ static int install_bandage_auto(void)
 {
     int n = 0;
     for (int i = 0; i < g_vitTimerSiteN; i++) {
-        void *o = NULL;
-        if (redirect_call(g_vitTimerSites[i], (void *)fx_vit_timer, &o, "auto bandage (vitality timer)")) { g_vitTimerOrig = (VitTimerFn)o; n++; }
+        if (redirect_call(g_vitTimerSites[i], (void *)fx_vit_timer, (void **)&g_vitTimerOrig, "auto bandage (vitality timer)")) n++;   /* 0.14.8: the original before the call is changed */
     }
     return n > 0;
 }

@@ -64,6 +64,8 @@ static void init(HMODULE self)
     g_defBandMid  = ini_float("default_band_mid", 15.0f);
     g_defBandLong = ini_float("default_band_long", 28.0f);
     g_lift       = ini_int("lift", 1);
+    g_vehicles   = ini_int("vehicles", 1);                                    /* 0.2.16 */
+    logf_("vehicle-class units (fauna)      %s", g_vehicles ? "accepted by a click's {teleport} (SetPos only, no lift)" : "refused (ini vehicles=0)");
     g_aimEvents  = ini_int("aim_events", 1);
     g_watchOn    = ini_int("watch", 0);
     g_netEvents  = ini_int("net_events", 1);

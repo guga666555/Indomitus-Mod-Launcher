@@ -27,6 +27,7 @@ typedef struct TpInstr {
     float faceOffset;                        /* degrees, 0/90/180/270: turn toward the landing point (+ this); < 0 = don't turn */
     float bandMid, bandLong;                 /* metres: distance band events teleport_short / _mid / _long */
     float minRadius;                         /* metres: a click nearer than this is refused like one beyond max_radius (0 = none) */
+    float noAi;                              /* 0.2.16: not 0 = never the action an AI jump uses */
     float spreadNear;                        /* metres: spread for a click at min_radius; grows linearly to `spread` at max_radius (< 0 = same as spread) */
     uint32_t magic;
 } TpInstr;
@@ -106,7 +107,7 @@ static uint8_t *tp_jump_action(TpInstr **pi)
 {
     for (int k = 0; k < TP_MAXACT; k++) {
         uint8_t *a = g_jumpAct[k].action; TpInstr *i = g_jumpAct[k].instr;
-        if (a > TP_ACT_CLAIM && i && tp_find_instr(a) == i) { *pi = i; return a; }
+        if (a > TP_ACT_CLAIM && i && tp_find_instr(a) == i && i->noAi == 0.0f) { *pi = i; return a; }   /* 0.2.16: no_ai actions skipped */
     }
     return NULL;
 }
@@ -204,7 +205,7 @@ static void tp_place(uint8_t *entity, const float *pt, const float *rot, int dia
     g_setPos(entity, pt, 0);
     float zSet = p[2], rxSet[2] = { m[0], m[1] };
     int changed = 0;
-    if (g_lift && p[2] != pt[2]) { p[2] = pt[2]; changed = 1; }
+    if (g_lift && (entity[ENT_FLAGS] & 4) && p[2] != pt[2]) { p[2] = pt[2]; changed = 1; }   /* 0.2.16: humans only */
     if (rot && memcmp(m, rot, 9 * sizeof(float))) { memcpy(m, rot, 9 * sizeof(float)); changed = 1; }
     if (changed) ((void (*)(void *, int, int))(*(void ***)entity)[33])(entity, 3, 0);
     if (diag && g_verbose && g_liftLogged < 60) {
@@ -236,7 +237,9 @@ static void tp_order_wait(TpOrder *o, int32_t ms)
     *(int32_t *)(o->base + ORD_WAIT) = ms;
     *(uint32_t *)(o->base + ORD_FLAGS) |= ORD_WAITING;
 }
-static int tp_entity_ok(const uint8_t *e) { return e && (e[ENT_FLAGS] & 2) && (e[ENT_FLAGS] & 4); }
+/* 0.2.16: a living human, or (ini vehicles=1) a living vehicle-class unit: the mod's fauna (Terminators) */
+static int g_vehicles = 1;
+static int tp_entity_ok(const uint8_t *e) { return e && (e[ENT_FLAGS] & 2) && ((e[ENT_FLAGS] & 4) || (g_vehicles && (e[ENT_FLAGS] & 8))); }
 
 /* slot 19: Update(this, phase) -> 0 running, 1 done, 2 failed */
 static int tp_order_update(TpOrder *o, int phase)
@@ -335,6 +338,7 @@ static void tp_instr_parse(TpInstr *i, void *reader)
         else if (!_stricmp(s, "band_long")) dst = &i->bandLong;
         else if (!_stricmp(s, "min_radius")) dst = &i->minRadius;
         else if (!_stricmp(s, "spread_near")) dst = &i->spreadNear;
+        else if (!_stricmp(s, "no_ai")) dst = &i->noAi;
         else logf_("{teleport}: unknown parameter \"%s\" (max_radius, min_radius, pre_use_delay, post_use_delay, spread, spread_near, flight_time, arc_ratio, arc_max, face_offset, band_mid, band_long)", s);
         if (g_rdPeek(reader, 9, 0)) { float v = g_rdFloat(reader); if (dst) *dst = v; }
         else if (dst) logf_("{teleport}: \"%s\" needs a number", s);
@@ -426,7 +430,7 @@ static uint8_t tp_instr_execute(TpInstr *i, uint8_t *action, uint8_t *order, uin
 {
     (void)f0;
     tp_action_note(action, i, "run");                        /* 0.2.15 */
-    if (!order || !target || !tp_entity_ok(entity)) { logf_("{teleport}: not a living human - action failed"); return 0; }
+    if (!order || !target || !tp_entity_ok(entity)) { logf_("{teleport}: not a living human (or vehicle-class unit, ini vehicles) - action failed"); return 0; }
     if (*(int32_t *)(target + TGT_TYPE) != TGT_GROUND) { logf_("{teleport}: target is not a ground point (add {target ground} to the action) - action failed"); return 0; }
     if (g_cdTag[0] && tp_has_tag(entity, g_cdTag)) {         /* 0.2.10: on cooldown - tell the script, do nothing */
         if (g_verbose) logf_("{teleport}: unit %p has tag \"%s\" - on cooldown, action refused", entity, g_cdTag);
@@ -474,7 +478,7 @@ static void *tp_instr_ctor(void)
     memset(i, 0, sizeof *i);
     i->vt = g_instrVt; i->maxRadius = g_defRadius; i->preS = g_defPre; i->postS = g_defPost; i->spread = g_defSpread;
     i->flightS = g_defFlight; i->arcRatio = g_defArcRatio; i->arcMax = g_defArcMax; i->faceOffset = g_defFace;
-    i->bandMid = g_defBandMid; i->bandLong = g_defBandLong; i->spreadNear = -1.0f; i->magic = TP_MAGIC;
+    i->bandMid = g_defBandMid; i->bandLong = g_defBandLong; i->spreadNear = -1.0f; i->noAi = 0.0f; i->magic = TP_MAGIC;
     return i;
 }
 
@@ -539,11 +543,23 @@ static void tp_aim_scan(void)
         }
     }
 }
+static volatile ULONGLONG g_quantSeen; static int g_fallbackLogged;
 static void tp_quant(void)                                   /* once per simulation quant, engine thread */
 {
     g_engineTid = GetCurrentThreadId();
+    g_quantSeen = GetTickCount64();
     if (g_aimEvents) tp_aim_scan();
     watch_tick();
+}
+/* 0.2.18: the quant tick comes from GEM Melee's quant hook, which that dll only installs on its first enemy scan or
+   order event of a human; on a map with only fauna it never arrives and no aim event was fired (no range rings).
+   While no tick has come for 500 ms the scan runs from this dll's own engine-thread entries instead. */
+static void tp_aim_fallback(void)
+{
+    if (!g_aimEvents || !g_engineTid || GetCurrentThreadId() != g_engineTid) return;
+    if (GetTickCount64() - g_quantSeen <= 500) return;
+    if (!g_fallbackLogged) { g_fallbackLogged = 1; logf_("aim: no quant tick - aim events from this dll's own engine-thread calls (teleport_aim_end may lag until the next order)"); }
+    tp_aim_scan();
 }
 static void tp_quant_register(void)
 {
@@ -587,6 +603,7 @@ static void tp_aim(uint8_t *entity)
 static uint8_t hook_is_applicable(uint8_t *action, uint8_t *flag, uint8_t *entity, uint8_t *target)
 {
     uint8_t r = g_isApplicableOrig(action, flag, entity, target);
+    tp_aim_fallback();                                       /* 0.2.18 */
     if (!r) return 0;
     TpInstr *i = tp_find_instr(action);
     if (!i) return r;
@@ -623,7 +640,7 @@ static GiveOrderFn g_giveOrderOrig; static int g_rejectLogged;
 static uint64_t hook_give_order(uint8_t *entity, void **order, void *ctx)
 {
     g_engineTid = GetCurrentThreadId();
-    if (g_aimEvents && !g_quantReg) tp_aim_scan();           /* no per-quant tick: an order is the next chance to end an aim */
+    tp_aim_fallback();                                       /* no per-quant tick: an order is the next chance to end an aim */
     if (order)
         for (int i = 0; i < TP_MAXLISTEN; i++) { OrderListenFn cb = (OrderListenFn)g_listeners[i]; if (cb) cb(entity, order); }
     if (order && tp_is_locked(entity)) {
@@ -677,20 +694,29 @@ static int tp_jump_try(uint8_t *e, const float *xyz, int go)
     }
     TpInstr *i = NULL; uint8_t *action = tp_jump_action(&i);
     if (!action) return 0;
-    if (!tp_entity_ok(e)) return -1;
+    if (!tp_entity_ok(e)) return -1;                          /* 0.2.17: vehicle-class units too (ini vehicles) */
     if (tp_is_locked(e)) return -2;
     if (g_cdTag[0] && tp_has_tag(e, g_cdTag)) return -3;
     float d = tp_dist2d(e, xyz);
-    if (d < i->minRadius * *g_worldScale) return -4;
-    if (d > i->maxRadius * *g_worldScale) return -5;
     __attribute__((aligned(16))) uint8_t tgt[0x100];
     memset(tgt, 0, sizeof tgt);
     g_targetCtor(tgt);
     g_targetSetGround(tgt, xyz);
-    uint8_t flag = 0; int r = 1;
+    uint8_t flag = 0; int r = -6;
     IsApplicableFn app = g_isApplicableOrig ? g_isApplicableOrig : (IsApplicableFn)g_vtCustomAction[15];
-    if (!app(action, &flag, e, tgt)) r = -6;                  /* the engine's own test, without this DLL's cursor hook (no aim event) */
-    else if (go) {
+    /* 0.2.17: the first live action (no_ai ones skipped) that the engine says applies to this unit - its own test, without this
+       DLL's cursor hook (no aim event) - and whose range holds the point */
+    action = NULL;
+    for (int k = 0; k < TP_MAXACT; k++) {
+        uint8_t *a = g_jumpAct[k].action; TpInstr *ii = g_jumpAct[k].instr;
+        if (a <= TP_ACT_CLAIM || !ii || tp_find_instr(a) != ii || ii->noAi != 0.0f) continue;
+        flag = 0;
+        if (!app(a, &flag, e, tgt)) continue;
+        if (d < ii->minRadius * *g_worldScale) { r = -4; continue; }
+        if (d > ii->maxRadius * *g_worldScale) { r = -5; continue; }
+        action = a; i = ii; r = 1; break;
+    }
+    if (r == 1 && go) {
         uint32_t params[2] = { 1, *g_orderStamp };
         if (!(action[g_actQueueOff] & 1)) params[0] |= 4;     /* as a plain click: the unit's queue is dropped first */
         uint64_t o = ((CustomExecFn)(*(void ***)action)[17])(action, e, tgt, &flag, params);

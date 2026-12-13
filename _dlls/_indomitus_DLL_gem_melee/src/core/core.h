@@ -10,7 +10,7 @@
 #include <stdarg.h>
 
 #define GEM_MELEE_NAME     "GEM Melee"
-#define GEM_MELEE_VERSION  "0.1.32"
+#define GEM_MELEE_VERSION  "0.1.34-g4"
 #define GEM_MELEE_DLL      "gem_melee.dll"
 #define GEM_MELEE_MODULES  "stance 0.7.42, chase 0.5.4, pen 0.1.1"
 
@@ -181,6 +181,21 @@ extern uint8_t (*core_not_ally)(void *a, void *b);
 /* gem_melee 0.1.31: def {props} test by name (chase's finder: entity -> def -> props vector); NULL until chase found it.
    Stance's [Jump] VehicleSkipProps reads it. Entity memory only: engine thread, inside the hook that owns the entity. */
 extern int (*core_def_has_prop)(const uint8_t *e, const char *prop);
+/* gem_melee 0.1.33: [Jump] for fauna. Chase's vehicle-brain tick calls it with a melee-priority unit and the entity of its
+   first target record (inside the brain's tick: the call that owns the record); stance sets it once GEM Teleport is linked. */
+extern void (*core_fauna_jump)(uint8_t *ent, uint8_t *tgt, int wide);
+/* gem_melee 0.1.34-g1: melee reach to the nearest volume of the target (pen's hull_near.c). The flat (x, y) distance from the
+   world point `from` to the outline of the nearest volume of `target` (box, polyhedron, sphere, cylinder; 0 = over it), that
+   nearest point in pt; -1 = no volume it can measure. `unit` is the attacker, for the log only (may be NULL). NULL until the
+   pen module attached. Entity memory only, no engine call, no lock: chase (the reach hooks) and stance (veh_shift) call it. */
+extern float (*core_hull_near)(const float *from, const uint8_t *unit, const uint8_t *target, float *pt);
+/* gem_melee 0.1.34-g1: the point a vehicle-brain unit's melee reach is measured from = the aimer position of its longest
+   melee weapon (the engine's own Aimer position call), else the unit's origin. 1 = the aimer, 0 = the origin. Set by chase
+   when [meleechase] aimer_reach is on and its finders passed, else NULL. Engine thread only, inside a hook that owns the unit. */
+extern int (*core_melee_origin)(uint8_t *ent, float *o);
+/* gem_melee 0.1.34-g1: 1 while [meleechase] aimer_reach is on (set by chase): pen's nearest-parts cut of a vehicle-brain
+   melee pick counts sphere / cylinder parts too. */
+extern int core_hull_shapes;
 uint32_t pen_epoch_probe(uint32_t now);              /* tests: epoch_check(now) under g_lock, returns ST.flushes */
 int  link_attach(int chase_on, int stance_on, int pen_on);
 int  link_flip_count(void);

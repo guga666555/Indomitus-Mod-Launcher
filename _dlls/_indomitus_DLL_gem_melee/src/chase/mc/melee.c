@@ -612,7 +612,10 @@ typedef struct { void *order; uint8_t *ent, *brain; float cx, cy, r, reach; uint
 static Chase g_ch[MAX_CHASE];
 static int g_chHigh;                                                   /* slots [0, g_chHigh) may be used */
 static volatile LONG g_chLive;                                         /* number of used slots (fast path when 0) */
-static CRITICAL_SECTION g_cs;                                          /* g_ch and g_tr */
+static CRITICAL_SECTION g_cs;                                          /* g_ch and g_tr; 0.1.34-g3: the swing trace tables */
+static int g_swingTrace = 1;                                           /* gem_melee 0.1.34-g3: [meleechase] swing_trace (log only) */
+static void sw_follow(uint8_t *e);
+static void sw_reset(void);
 static volatile LONG g_regLogged, g_repLogged, g_stopLogged, g_pursueLogged;
 static _Thread_local void *t_apOrder;
 static _Thread_local float t_apX, t_apY, t_apR;
@@ -622,13 +625,16 @@ static _Thread_local int t_wide;                                     /* gem_mele
 static _Thread_local uint8_t *t_ent;                                 /* gem_melee 0.1.27: the unit of this brain tick */
 static _Thread_local void *t_tgt;                                    /* gem_melee 0.1.27: its target entity (compared only) */
 static _Thread_local float t_mel, t_vx, t_vy;
+static _Thread_local float t_ux, t_uy, t_own, t_kept;               /* gem_melee 0.1.34-g1: the unit's position, own speed and the seconds its target kept its heading (lead_point) */
 
 static int ch_find(void *o) { for (int i = 0; i < g_chHigh; i++) if (g_ch[i].used && g_ch[i].order == o) return i; return -1; }
 static void ch_remove(int i) { g_ch[i].used = 0; InterlockedDecrement(&g_chLive); while (g_chHigh && !g_ch[g_chHigh - 1].used) g_chHigh--; }
 
 /* ---- target velocity: per chasing unit, the last sample of its target record (game time) ---- */
 typedef struct { uint8_t *ent; void *tgt; float x, y, vx, vy; uint32_t t; float hd; uint32_t hd_ms; void *hd_tgt;
-                 float rg_r, rg_ux, rg_uy, rg_tx, rg_ty; uint32_t rg_ms; } Track;   /* gem_melee 0.1.22: hd = the hull distance vs_tick measured to hd_tgt at hd_ms (hull_note); 0.1.27: rg_* = the hull ring for tgt */
+                 float rg_r, rg_ux, rg_uy, rg_tx, rg_ty; uint32_t rg_ms;
+                 float ox, oy, os, kx, ky; uint32_t k_ms; } Track;   /* gem_melee 0.1.22: hd = the hull distance vs_tick measured to hd_tgt at hd_ms (hull_note); 0.1.27: rg_* = the hull ring for tgt;
+                                                                       0.1.34-g1: ox, oy = the unit's own position at the last sample, os = its speed; kx, ky = the heading the target has kept since k_ms */
 #define MAX_TRACK 1024
 #define TRACK_STALE_MS 3000            /* a sample older than this is restarted with velocity 0 (track) */
 static Track g_tr[MAX_TRACK];
@@ -658,6 +664,7 @@ static void mission_check(void)
             int live = (int)g_chLive;
             memset(g_ch, 0, sizeof g_ch); g_chHigh = 0; InterlockedExchange(&g_chLive, 0);
             memset(g_tr, 0, sizeof g_tr);
+            sw_reset();                                                 /* 0.1.34-g3 */
             g_epochLast = now ? now : 1;
             if (g_logChase && InterlockedIncrement(&g_epochLogged) <= 20)
                 logf_("simulation clock %u -> %u ms: new mission, chase table cleared (%d slot(s) were still in use)", last, now, live);
@@ -668,6 +675,8 @@ static void mission_check(void)
     g_epochLast = now ? now : 1;
 }
 
+static float dist2d(float ax, float ay, float bx, float by);
+static float g_movingSpeed = 1.0f * WORLD_SCALE;                     /* gem_melee 0.1.34-g1: [meleechase] moving_speed_mps: a target at this speed or more is moving (chase_moving, the heading kept for the lead) */
 /* caller holds g_cs. Velocity in world units per second, smoothed; 0 for a new target. Only floats are kept: the target
    pointer is compared, never dereferenced. */
 static void track(uint8_t *e, uint8_t *rec, float *vx, float *vy)
@@ -693,15 +702,25 @@ static void track(uint8_t *e, uint8_t *rec, float *vx, float *vy)
     }
     if (!t) t = spare;
     if (!t) { *vx = *vy = 0; return; }
-    if (t->ent != e || t->tgt != tgt) { t->ent = e; t->tgt = tgt; t->x = x; t->y = y; t->vx = t->vy = 0; t->t = now; t->hd_tgt = NULL; t->rg_r = 0; t->rg_ms = 0; }   /* 0.1.27: a new target starts a new ring */
+    float *own = (float *)(e + ENT_POS);                               /* gem_melee 0.1.34-g1: the unit's own speed and the target's kept heading, for the intercept lead */
+    if (t->ent != e || t->tgt != tgt) {
+        if (t->ent != e) t->os = 0;                                     /* a new target keeps what is known of the unit's own speed */
+        t->ent = e; t->tgt = tgt; t->x = x; t->y = y; t->vx = t->vy = 0; t->t = now; t->hd_tgt = NULL; t->rg_r = 0; t->rg_ms = 0;   /* 0.1.27: a new target starts a new ring */
+        t->ox = own[0]; t->oy = own[1]; t->kx = t->ky = 0; t->k_ms = now;
+    }
     else {
         uint32_t dt = now - t->t;
         if (dt >= 100) {
             if (dt <= TRACK_STALE_MS) {
                 float ix = (x - t->x) * 1000.0f / (float)dt, iy = (y - t->y) * 1000.0f / (float)dt;
                 t->vx = 0.5f * t->vx + 0.5f * ix; t->vy = 0.5f * t->vy + 0.5f * iy;
-            } else t->vx = t->vy = 0;
-            t->x = x; t->y = y; t->t = now;
+                float sp = dist2d(own[0], own[1], t->ox, t->oy) * 1000.0f / (float)dt;
+                t->os = sp > t->os ? sp : 0.8f * t->os + 0.2f * sp;     /* up at once, down slowly: what the unit can do, not a stumble */
+                float v = __builtin_sqrtf(t->vx * t->vx + t->vy * t->vy);
+                if (v < g_movingSpeed) { t->kx = t->ky = 0; t->k_ms = now; }
+                else if ((t->kx * t->vx + t->ky * t->vy) / v < 0.7f) { t->kx = t->vx / v; t->ky = t->vy / v; t->k_ms = now; }   /* turned more than 45 degrees: a new heading */
+            } else { t->vx = t->vy = 0; t->os = 0; t->kx = t->ky = 0; t->k_ms = now; }
+            t->x = x; t->y = y; t->t = now; t->ox = own[0]; t->oy = own[1];
         }
     }
     *vx = t->vx; *vy = t->vy;
@@ -732,7 +751,92 @@ static int tgt_air(uint8_t *rec)                                     /* caller: 
     uint8_t *t = (o_recEnt && rec) ? *(uint8_t **)(rec + o_recEnt) : NULL;
     return ent_plausible(t) && (t[ENT_FLAGS] & 2) && ent_air(t);
 }
-static float hull_pt(uint8_t *e, uint8_t *t, float *pt) { return ent_air(t) ? -1.0f : core_hull_point(e, t, pt); }
+/* ---- gem_melee 0.1.34-g1 (Gustavo, Dec 11 2026): melee reach from the weapon's aimer to the nearest volume of the target ----
+   "melee units do not engage a few units due to limited range ... units using melee weapons try to target their target pivot
+   node, so even if volumes they can target are in range they still don't"; "the volume distance i'm talking is the distance of
+   the aimer range of the weapon towards the nearest volume of its target".
+   The engine measures a weapon's range flat (x, y) from its AIMER to the target's origin (the shot range test, BulletShooter
+   vt[0x60]: aimer->vt[0x30]() = the world position of the aimer's bone). 0.1.10 put the nearest volume CENTRE in place of the
+   target's origin, measured from the unit's own origin, and knew box / polyhedron volumes only: his carnifex (cylinders) and
+   hormagaunt (spheres) had no hull at all. With [meleechase] aimer_reach=1 every reach test of this module measures from the
+   weapon's aimer position to the OUTLINE of the target's nearest volume (core_hull_near, pen's hull_near.c: box, polyhedron,
+   sphere, cylinder). The position is the engine's own function, called the way the shot range test calls it (the editor build
+   of it asserts on an aimer without a bone, so such an aimer is never asked). No usable aimer (or the finder failed): the
+   unit's origin, to the nearest outline all the same. A unit-level test (the brain's tick, the target evaluation) uses the
+   unit's longest melee weapon, the one unit_reach takes the reach from. Bone positions and volume matrices are simulation
+   state, read inside the unit's own tick / weapon update: the same on every machine. */
+#define AIM_WEAPON   0x10
+#define W_AIMER      0xA8
+#define AIM_POS_SLOT 6               /* aimer vt[6] (+0x30): position, a pointer to double x, y, z (find_aim_pos proves the function) */
+typedef const double *(*AimPosFn)(void *aimer);
+static AimPosFn g_aimPos;                                            /* NULL = not found / aimer_reach=0: the unit's origin */
+static uint32_t o_aimBone;                                           /* aimer -> its bone (never called with NULL there) */
+static int g_aimReach = 1;                                           /* [meleechase] aimer_reach */
+static float g_aimSpan = 30.0f * WORLD_SCALE;                        /* an aimer this far from its unit's own origin is not an aimer position */
+static float g_reachFar = 80.0f * WORLD_SCALE;                       /* no part of a target this far away is looked at (parts count within 30 m of the target, an aimer within 30 m of its unit) */
+static volatile LONG st_aimUsed, st_aimNone, g_aimLogged, g_aimNoneLogged;
+/* the point weapon w of unit e measures its reach from: 1 = its aimer's position, 0 = the unit's own origin */
+static int weapon_origin(uint8_t *e, uint8_t *w, float o[3])
+{
+    float *p = (float *)(e + ENT_POS);
+    o[0] = p[0]; o[1] = p[1]; o[2] = p[2];
+    if (!g_aimPos || !w) return 0;
+    uint8_t *a = *(uint8_t **)(w + W_AIMER);
+    if ((uintptr_t)a < 0x10000 || ((uintptr_t)a & 7) || *(uint8_t **)(a + AIM_WEAPON) != w || !*(void **)(a + o_aimBone) || !in_rdata(*(void **)a)
+        || (*(void ***)a)[AIM_POS_SLOT] != (void *)g_aimPos) return 0;
+    const double *d = g_aimPos(a);
+    if (!d) return 0;
+    float x = (float)d[0], y = (float)d[1], z = (float)d[2], dx = x - p[0], dy = y - p[1], dz = z - p[2];
+    if (!(dx * dx + dy * dy + dz * dz <= g_aimSpan * g_aimSpan)) return 0;     /* also NaN */
+    o[0] = x; o[1] = y; o[2] = z;
+    return 1;
+}
+/* the melee weapon unit_reach takes the unit's reach from (the longest range), NULL = none. Stance's veh_shift asks this for
+   the shooter of an ammo match, not only for a unit whose brain tick is running, so nothing is read through a value that
+   cannot be a pointer, and a weapon counts only when it names this unit as its owner. */
+static uint8_t *unit_melee_weapon(uint8_t *e)
+{
+    uint8_t *wy = o_weaponry ? *(uint8_t **)(e + o_weaponry) : NULL;
+    if ((uintptr_t)wy < 0x10000 || ((uintptr_t)wy & 7)) return NULL;
+    uint8_t **wb = *(uint8_t ***)(wy + o_wlistBeg), **we = *(uint8_t ***)(wy + o_wlistEnd);
+    if ((uintptr_t)wb < 0x10000 || ((uintptr_t)wb & 7) || we < wb || we - wb > 64) return NULL;
+    uint8_t *best = NULL; float br = 0;
+    for (; wb < we; wb++) {
+        uint8_t *w = *wb;
+        if ((uintptr_t)w < 0x10000 || ((uintptr_t)w & 7) || (o_weapOwner && *(uint8_t **)(w + o_weapOwner) != e) || !weapon_is_melee(w)) continue;
+        float r = g_weaponRange ? g_weaponRange(w) : -1.0f;
+        if (r > 5000.0f * WORLD_SCALE) r = 0;
+        if (!best || r > br) { best = w; br = r; }
+    }
+    return best;
+}
+/* the distance of weapon w of unit e (NULL = its longest melee weapon) to target t for melee reach, the nearest point in pt;
+   -1 = not known (an aircraft, no volume, the target far away): the caller keeps the engine's own answer */
+static float hull_pt_w(uint8_t *e, uint8_t *w, uint8_t *t, float *pt)
+{
+    if (ent_air(t)) return -1.0f;
+    if (!g_aimReach || !core_hull_near) return core_hull_point(e, t, pt);
+    float o[3], *p = (float *)(e + ENT_POS), *q = (float *)(t + ENT_POS);
+    if (!(dist2d(p[0], p[1], q[0], q[1]) <= g_reachFar)) return -1.0f;
+    if (!w) w = unit_melee_weapon(e);
+    int aim = weapon_origin(e, w, o);
+    float h = core_hull_near(o, e, t, pt);
+    if (aim) {
+        InterlockedIncrement(&st_aimUsed);
+        if (g_logChase && h >= 0.0f && g_aimLogged < 20 && InterlockedIncrement(&g_aimLogged) <= 20)
+            logf_("melee unit %p: reach of weapon %p measured from its aimer (%.1f m from the unit's own origin, %+.1f m above it) to the target's nearest volume: %.1f m (target origin %.1f m from the unit's)",
+                  (void *)e, (void *)w, dist2d(o[0], o[1], p[0], p[1]) / WORLD_SCALE, (o[2] - p[2]) / WORLD_SCALE, h / WORLD_SCALE, dist2d(p[0], p[1], q[0], q[1]) / WORLD_SCALE);
+    } else {
+        InterlockedIncrement(&st_aimNone);
+        if (g_logChase && h >= 0.0f && g_aimNoneLogged < 10 && InterlockedIncrement(&g_aimNoneLogged) <= 10)
+            logf_("melee unit %p: weapon %p has no usable aimer position (%s) - reach measured from the unit's own origin to the target's nearest volume: %.1f m",
+                  (void *)e, (void *)w, !g_aimPos ? "aimer position function not found" : !w ? "no melee weapon" : "no aimer bone, or it lies over 30 m from the unit", h / WORLD_SCALE);
+    }
+    return h;
+}
+static float hull_pt(uint8_t *e, uint8_t *t, float *pt) { return hull_pt_w(e, NULL, t, pt); }
+/* core_melee_origin (stance's veh_shift): the unit's melee measuring point */
+static int unit_melee_origin(uint8_t *e, float *o) { return weapon_origin(e, unit_melee_weapon(e), o); }
 /* Only for the brain's own tick and its target evaluation (vs_tick, the SetTarget / range hooks): there the engine reads the record's
    entity in the same call. The approach order's update (mt_update) uses hull_cached instead. */
 static float tgt_dist(uint8_t *e, uint8_t *rec, float tx, float ty)
@@ -783,12 +887,54 @@ static float hull_cached(uint8_t *e, uint8_t *rec, float centre)
     return c->hd;
 }
 
-/* where to aim: the target's position plus lead_seconds of its velocity (at most lead_max_m) */
-static void lead_point(float tx, float ty, float vx, float vy, float *px, float *py)
+/* gem_melee 0.1.34-g1 (Gustavo, Dec 11 2026: "vanilla units will try to aim ahead of moving targets, can this same logic be
+   applied ... units when chasing moving targets will try to path forward"): the lead was a fixed lead_seconds of the target's
+   velocity (0.6 s, at most 6 m), whatever the distance. With lead_intercept=1 the time is the one the unit needs to MEET the
+   target: the first t with |r + v t| = s t (r = unit -> target, v = the target's velocity, s = the unit's own speed as its
+   track slot measured it, at least lead_own_speed_mps). The stance part leads an infantry charge the same way ([Charge] Lead);
+   the caps are its caps: lead_intercept_seconds, lead_keep x the time the target has kept its heading (never under
+   lead_seconds), and the lead is at most lead_max_fraction of the distance and lead_intercept_max_m. A target the unit cannot
+   catch gets the capped time. Positions, the sim clock and the track slot only: the same on every machine. */
+static int g_leadIcpt = 1;                                           /* [meleechase] lead_intercept */
+static float g_leadIcptSec = 3.0f, g_leadKeep = 0.5f, g_leadFrac = 0.5f;   /* lead_intercept_seconds, lead_keep, lead_max_fraction */
+static float g_leadIcptMax = 15.0f * WORLD_SCALE, g_leadOwn = 4.0f * WORLD_SCALE;   /* lead_intercept_max_m, lead_own_speed_mps */
+static volatile LONG g_leadLogged;
+/* seconds until a unit at (ux, uy) with speed s meets a target at (tx, ty) moving at (vx, vy); -1 = never */
+static float meet_time(float ux, float uy, float s, float tx, float ty, float vx, float vy)
 {
-    float lx = vx * g_leadSec, ly = vy * g_leadSec, l = __builtin_sqrtf(lx * lx + ly * ly);
-    if (l > g_leadMax && l > 0) { lx *= g_leadMax / l; ly *= g_leadMax / l; }
+    float rx = tx - ux, ry = ty - uy, a = vx * vx + vy * vy - s * s, b = 2.0f * (rx * vx + ry * vy), c = rx * rx + ry * ry;
+    if (!(c > 0.0f)) return 0.0f;
+    if (a > -1.0f && a < 1.0f) return b < -1e-3f ? -c / b : -1.0f;      /* equal speeds: one root */
+    float disc = b * b - 4.0f * a * c;
+    if (disc < 0.0f) return -1.0f;
+    float q = __builtin_sqrtf(disc), t1 = (-b - q) / (2.0f * a), t2 = (-b + q) / (2.0f * a);
+    if (t1 > t2) { float x = t1; t1 = t2; t2 = x; }
+    return t1 > 0.0f ? t1 : t2 > 0.0f ? t2 : -1.0f;
+}
+/* where to go: the target's position plus its velocity over the lead time. (ux, uy) = the unit, own = its speed, kept =
+   seconds the target has kept its heading (track_own). lead_intercept=0: lead_seconds, at most lead_max_m, as before. */
+static void lead_point(float ux, float uy, float own, float kept, float tx, float ty, float vx, float vy, float *px, float *py)
+{
+    float T = g_leadSec, cap = g_leadMax;
+    if (g_leadIcpt) {
+        float d = dist2d(ux, uy, tx, ty), k = g_leadKeep * kept;
+        T = meet_time(ux, uy, own > g_leadOwn ? own : g_leadOwn, tx, ty, vx, vy);
+        if (!(T >= 0.0f) || T > g_leadIcptSec) T = g_leadIcptSec;
+        if (k < g_leadSec) k = g_leadSec;
+        if (T > k) T = k;
+        cap = d * g_leadFrac;
+        if (cap > g_leadIcptMax) cap = g_leadIcptMax;
+    }
+    float lx = vx * T, ly = vy * T, l = __builtin_sqrtf(lx * lx + ly * ly);
+    if (l > cap && l > 0) { lx *= cap / l; ly *= cap / l; }
     *px = tx + lx; *py = ty + ly;
+}
+/* the unit's own speed and how long its target has kept its heading (seconds), from its track slot; caller holds g_cs */
+static void track_own(uint8_t *e, float *own, float *kept)
+{
+    Track *c = track_find(e);
+    *own = c ? c->os : 0.0f;
+    *kept = c ? (float)(uint32_t)(*g_simTime - c->k_ms) / 1000.0f : 0.0f;
 }
 
 /* speed (world units/s) at which the target moves away from (x,y); negative = coming closer */
@@ -796,6 +942,20 @@ static float receding(float x, float y, float tx, float ty, float vx, float vy)
 {
     float dx = tx - x, dy = ty - y, d = __builtin_sqrtf(dx * dx + dy * dy);
     return d > 0 ? (dx * vx + dy * vy) / d : 0;
+}
+/* gem_melee 0.1.34-g1 (Gustavo: "try to melee immediately when in range"): the unit stopped its approach whenever the target
+   was in reach and not backing off faster than retreat_speed_mps. A target running past, or across, is not backing off: the unit
+   braked, the target left its reach, a new approach started (stop and go beside a moving target). With chase_moving=1 a target
+   moving at moving_speed_mps or more counts as getting away unless it comes towards the unit (within 60 degrees of straight at
+   it): the unit keeps its approach, to the led point, and stops only for a target that stands or comes to it. */
+static int g_chaseMoving = 1;                                        /* [meleechase] chase_moving */
+static int gets_away(float x, float y, float tx, float ty, float vx, float vy)
+{
+    float back = receding(x, y, tx, ty, vx, vy);
+    if (back > g_recede) return 1;
+    if (!g_chaseMoving) return 0;
+    float sp = __builtin_sqrtf(vx * vx + vy * vy);
+    return sp >= g_movingSpeed && back > -0.5f * sp;
 }
 
 /* melee reach (largest range among melee-tagged weapons) and ranged reach of a unit; -1 = has melee, range unknown */
@@ -850,9 +1010,11 @@ static int ring_at(uint8_t *e, void *t, float centre)
     return at;
 }
 /* a melee weapon's distance to target t for its reach: the nearest part (pt), or wr (in reach) when the unit stands on its hull ring of t */
-static float melee_reach_d(uint8_t *e, uint8_t *t, float *pt, float wr)
+static _Thread_local int t_ringGrant;                                /* gem_melee 0.1.34-g2: the last melee_reach_d answer came from the hull ring, no part was measured in reach */
+static float melee_reach_d(uint8_t *e, uint8_t *w, uint8_t *t, float *pt, float wr)   /* gem_melee 0.1.34-g1: w = the weapon asked about (its aimer is the measuring point) */
 {
-    float h = hull_pt(e, t, pt);
+    float h = hull_pt_w(e, w, t, pt);
+    t_ringGrant = 0;
     if ((h >= 0.0f && h <= wr) || !(wr > 0.0f) || (t[ENT_FLAGS] & 4) || !(t[ENT_FLAGS] & 2) || ent_air(t)) return h;
     float *p = (float *)(e + ENT_POS), *q = (float *)(t + ENT_POS);
     if (!ring_at(e, t, dist2d(p[0], p[1], q[0], q[1]))) return h;
@@ -860,6 +1022,7 @@ static float melee_reach_d(uint8_t *e, uint8_t *t, float *pt, float wr)
     if (g_logChase && InterlockedIncrement(&g_ringInLogged) <= 20)
         logf_("melee unit %p: on its hull ring of the target (centre %.1f m, nearest part %.1f m) - melee weapon in reach (range %.1f m)",
               (void *)e, dist2d(p[0], p[1], q[0], q[1]) / WORLD_SCALE, h / WORLD_SCALE, wr / WORLD_SCALE);
+    t_ringGrant = 1;
     return wr;
 }
 static void *ap_move(void *circle, uint64_t flags)
@@ -890,7 +1053,14 @@ static void *ap_move(void *circle, uint64_t flags)
                       (void *)t_ent, r / WORLD_SCALE, du / WORLD_SCALE, t_mel / WORLD_SCALE);
         }
         c[2] = r;                                                       /* drive into contact, not to the edge of reach */
-        if (t_haveV) lead_point(c[0], c[1], t_vx, t_vy, &c[0], &c[1]);  /* and to where the target is going */
+        if (t_haveV) {                                                  /* and to where the target is going */
+            float gx = c[0], gy = c[1];
+            lead_point(t_ux, t_uy, t_own, t_kept, c[0], c[1], t_vx, t_vy, &c[0], &c[1]);   /* gem_melee 0.1.34-g1: the meeting point (lead_intercept) */
+            if (g_logChase && g_leadIcpt && dist2d(gx, gy, c[0], c[1]) > 2.0f * WORLD_SCALE && g_leadLogged < 30 && InterlockedIncrement(&g_leadLogged) <= 30)
+                logf_("melee approach: goal led %.1f m ahead of the target (target %.1f m away at %.1f m/s, heading kept %.1f s; the unit's own speed %.1f m/s)",
+                      dist2d(gx, gy, c[0], c[1]) / WORLD_SCALE, dist2d(t_ux, t_uy, gx, gy) / WORLD_SCALE,
+                      __builtin_sqrtf(t_vx * t_vx + t_vy * t_vy) / WORLD_SCALE, t_kept, (t_own > g_leadOwn ? t_own : g_leadOwn) / WORLD_SCALE);
+        }
     }
     void *o = g_moveCircleOrig(circle, flags);
     t_apOrder = o; t_apX = c[0]; t_apY = c[1]; t_apR = c[2];
@@ -1036,6 +1206,7 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
     uint8_t *brain = *(uint8_t **)((uint8_t *)s + o_vStateBrain);
     uint8_t *e = brain ? *(uint8_t **)(brain + o_vBrainEntity) : NULL;
     if (e && !(e[ENT_FLAGS] & 4) && (e[ENT_FLAGS] & 2)) {
+        sw_follow(e);                                                   /* gem_melee 0.1.34-g3: swing trace (log only) */
         float rng, mel = unit_reach(e, &rng);
         uint8_t *rec = NULL;
         if (*(int32_t *)(brain + o_vMode) == 1) {
@@ -1045,6 +1216,10 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
         int air = rec && tgt_air(rec);                                  /* gem_melee 0.1.23: an aircraft is no melee target */
         int prio = (g_okPriority && !air) ? apply_priority(brain, e, rec, mel, rng) : 0;
         int hold = ent_melee_hold(e);                                   /* gem_melee 0.1.19 */
+        if (rec && !air && o_recEnt && core_fauna_jump) {               /* gem_melee 0.1.33: [Jump] for fauna (stance decides); 0.1.34: any priority, the tag decides */
+            uint8_t *tg = *(uint8_t **)(rec + o_recEnt);
+            if (tg && tg != e && ent_plausible(tg)) core_fauna_jump(e, tg, tgt_wide(rec));
+        }
         if (air) {
             float *cur = (float *)(brain + o_approach);
             t_air = 1;
@@ -1058,8 +1233,10 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
             t_chase = 1; t_mel = mel;
             if (rec && g_okClose) {
                 float vx, vy;
-                EnterCriticalSection(&g_cs); track(e, rec, &vx, &vy); LeaveCriticalSection(&g_cs);
+                float own, kept;
+                EnterCriticalSection(&g_cs); track(e, rec, &vx, &vy); track_own(e, &own, &kept); LeaveCriticalSection(&g_cs);
                 t_vx = vx; t_vy = vy; t_haveV = 1;
+                { float *up = (float *)(e + ENT_POS); t_ux = up[0]; t_uy = up[1]; t_own = own; t_kept = kept; }   /* gem_melee 0.1.34-g1 */
                 {   /* gem_melee 0.1.22: the hull distance for this unit's approach order (hull_cached) */
                     float hd = tgt_dist(e, rec, *(float *)(rec + o_recX), *(float *)(rec + o_recY));
                     EnterCriticalSection(&g_cs); hull_note(e, rec, hd); LeaveCriticalSection(&g_cs);
@@ -1077,7 +1254,8 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
                     LeaveCriticalSection(&g_cs);
                     if (ringR > 0.0f) { t_wide = 1; t_ent = e; t_tgt = tg; }
                 }
-                int atRing = t_wide && dist2d(p[0], p[1], tx, ty) <= ringR + g_ringSlack && receding(p[0], p[1], tx, ty, vx, vy) <= g_recede;
+                int away = gets_away(p[0], p[1], tx, ty, vx, vy);        /* gem_melee 0.1.34-g1: backing off, or (chase_moving) moving past */
+                int atRing = t_wide && dist2d(p[0], p[1], tx, ty) <= ringR + g_ringSlack && !away;
                 int meleeUnit = prio == 2 || (prio == 0 && !(rng > 0));
                 /* gem_melee 0.1.10 / 0.1.12: in reach of a wide target's hull (but not of its centre) and it is not getting away: no
                    approach, the unit fights where it stands instead of pushing into the hull. 0.1.12 (Alex on 0.1.11: the dreadnoughts
@@ -1092,7 +1270,7 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
                             logf_("melee unit %p: on its hull ring of the target (centre %.1f m, ring %.1f m, reach %.1f m) - holding",
                                   (void *)e, dc / WORLD_SCALE, ringR / WORLD_SCALE, mel / WORLD_SCALE);
                         *cur = -1.0f;
-                    } else if (!t_wide && dh <= mel && dh < dc && receding(p[0], p[1], tx, ty, vx, vy) <= g_recede) {
+                    } else if (!t_wide && dh <= mel && dh < dc && !away) {
                         if (g_logChase && InterlockedIncrement(&hullLogged) <= 20)
                             logf_("melee unit %p: in reach of the target's hull (nearest part %.1f m, centre %.1f m, reach %.1f m, approach range %.1f m) - holding",
                                   (void *)e, dh / WORLD_SCALE, dc / WORLD_SCALE, mel / WORLD_SCALE, *cur / WORLD_SCALE);
@@ -1109,10 +1287,10 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
                 }
                 if (prio != 1 && mel > 0 && *cur < 0) {
                     float d = t_wide ? dist2d(p[0], p[1], tx, ty) : tgt_dist(e, rec, tx, ty), back = receding(p[0], p[1], tx, ty, vx, vy);   /* gem_melee 0.1.10; 0.1.27: the centre with the hull ring */
-                    int atHull = t_wide ? atRing : (d <= mel && d < dist2d(p[0], p[1], tx, ty) && back <= g_recede);   /* gem_melee 0.1.21: in reach of a part of a wide target that is not getting away: the hold at the hull
+                    int atHull = t_wide ? atRing : (d <= mel && d < dist2d(p[0], p[1], tx, ty) && !away);   /* gem_melee 0.1.21: in reach of a part of a wide target that is not getting away: the hold at the hull
                                                                                                       stands (the 90 % rule gave a new approach every tick between 0.9 and 1.0 x reach and pushed the unit into the hull) */
                     int always = g_chaseAlways && meleeUnit && (t_wide || d > mel * 0.9f) && !atHull;   /* 0.1.27: off the ring = chase */
-                    int retreat = g_pursue && d > mel * g_contact && back > g_recede;
+                    int retreat = g_pursue && d > mel * g_contact && away;
                     if (always || retreat) {
                         *cur = mel;
                         if (g_logChase && InterlockedIncrement(&g_pursueLogged) <= 20)
@@ -1181,7 +1359,7 @@ static uint64_t mt_update(void *o, uint64_t phase, uint64_t a, uint64_t b)
             if (rb && rb < re && *rb) {
                 float vx, vy, *p = (float *)(g_ch[i].ent + ENT_POS);
                 track(g_ch[i].ent, *rb, &vx, &vy);
-                smooth = g_pursue && receding(p[0], p[1], *(float *)(*rb + o_recX), *(float *)(*rb + o_recY), vx, vy) > g_recede;
+                smooth = g_pursue && gets_away(p[0], p[1], *(float *)(*rb + o_recX), *(float *)(*rb + o_recY), vx, vy);   /* gem_melee 0.1.34-g1 */
             }
         }
         ch_remove(i);
@@ -1197,8 +1375,8 @@ static uint64_t mt_update(void *o, uint64_t phase, uint64_t a, uint64_t b)
         uint8_t **rb = *(uint8_t ***)(brain + o_vRecBeg), **re = *(uint8_t ***)(brain + o_vRecEnd);
         if (rb && rb < re) rec = *rb;
     }
-    float vx = 0, vy = 0;
-    if (rec && g_okClose) track(ch.ent, rec, &vx, &vy);
+    float vx = 0, vy = 0, own = 0, kept = 0;
+    if (rec && g_okClose) { track(ch.ent, rec, &vx, &vy); track_own(ch.ent, &own, &kept); }   /* gem_melee 0.1.34-g1 */
     float *pos = (float *)(ch.ent + ENT_POS);
     float tx = rec ? *(float *)(rec + o_recX) : 0, ty = rec ? *(float *)(rec + o_recY) : 0;
     float self = rec ? hull_cached(ch.ent, rec, dist2d(pos[0], pos[1], tx, ty)) : 0;   /* gem_melee 0.1.10: a wide target's hull, not its centre; 0.1.22: as the brain's tick measured it, the record's entity is not read here */
@@ -1206,10 +1384,10 @@ static uint64_t mt_update(void *o, uint64_t phase, uint64_t a, uint64_t b)
     LeaveCriticalSection(&g_cs);
     if (!rec) return g_mtUpdateOrig(o, phase, a, b);
 
-    float px, py; lead_point(tx, ty, vx, vy, &px, &py);
+    float px, py; lead_point(pos[0], pos[1], own, kept, tx, ty, vx, vy, &px, &py);
     float moved = dist2d(px, py, ch.cx, ch.cy), back = receding(pos[0], pos[1], tx, ty, vx, vy);
     /* in reach and the target is not getting away: stop and fight */
-    if ((ch.wide ? dist2d(pos[0], pos[1], tx, ty) <= ch.r + g_ringSlack : self <= ch.reach * 0.9f) && back <= g_recede) {   /* 0.1.27: a ring approach stops on the ring */
+    if ((ch.wide ? dist2d(pos[0], pos[1], tx, ty) <= ch.r + g_ringSlack : self <= ch.reach * 0.9f) && !gets_away(pos[0], pos[1], tx, ty, vx, vy)) {   /* 0.1.27: a ring approach stops on the ring; 0.1.34-g1: nor moving past */
         if (g_logChase && InterlockedIncrement(&g_stopLogged) <= 20)
             logf_("melee unit %p: target in reach (%.1f m) - stopping", (void *)ch.ent, self / WORLD_SCALE);
         return 1;
@@ -1347,7 +1525,7 @@ static uint64_t sel_wrap(void *firer, void *aim, void *out, uint64_t flag)
     if (!w || !weapon_is_melee(w)) return r;
     uint8_t *e = *(uint8_t **)(w + o_weapOwner), *t = *(uint8_t **)((uint8_t *)aim + 0x18);
     if (!e || !ent_plausible(t) || t == e || (e[ENT_FLAGS] & 4) || !(e[ENT_FLAGS] & 2) || (t[ENT_FLAGS] & 4) || !(t[ENT_FLAGS] & 2)) return r;   /* 0.1.22: ent_plausible */
-    float pt[3], rng = g_weaponRange(w), h = melee_reach_d(e, t, pt, rng);   /* 0.1.27: or on its hull ring */
+    float pt[3], rng = g_weaponRange(w), h = melee_reach_d(e, w, t, pt, rng);   /* 0.1.27: or on its hull ring */
     if (h < 0.0f || !(rng > 0.0f) || h > rng) return r;
     InterlockedIncrement(&st_selKeep);
     if (g_logChase && InterlockedIncrement(&g_selLogged) <= 20)
@@ -1397,7 +1575,7 @@ static float rwt_wrap(void *weapon, void *target)
     float *p = (float *)(e + ENT_POS), *q = (float *)(t + ENT_POS);
     float dx = p[0] - q[0], dy = p[1] - q[1], dz = p[2] - q[2], dc = __builtin_sqrtf(dx * dx + dy * dy + dz * dz);
     if (dc + WORLD_SCALE <= r) return r;                               /* the centre is in range anyway */
-    float pt[3], wr = g_weaponRange(w), h = melee_reach_d(e, t, pt, wr);     /* 0.1.27: or on its hull ring */
+    float pt[3], wr = g_weaponRange(w), h = melee_reach_d(e, w, t, pt, wr);     /* 0.1.27: or on its hull ring */
     if (h < 0.0f || !(wr > 0.0f) || h > wr) return r;
     InterlockedIncrement(&st_rwt);
     if (g_logChase && InterlockedIncrement(&g_rwtLogged) <= 20)
@@ -1452,18 +1630,507 @@ static volatile LONG st_sptForced;                                  /* gem_melee
 static int g_hullMelee = 1;                                         /* gem_melee 0.1.21: [meleechase] hull_melee, 0 = none of the 0.1.14-0.1.19 hooks is installed */
 static float g_hmMinFace = -2.0f;                                   /* gem_melee 0.1.21: [meleechase] hull_melee_min_facing: the aim status is not answered when the nearest part lies further off the unit's heading (cosine; -2 = no test) */
 static volatile LONG st_astBehind, st_astFaceKept, g_astFaceLogged;
+static volatile LONG st_astInf, st_astInfFace, g_astInfLogged, g_astInfFaceLogged;   /* gem_melee 0.1.34-g1: infantry targets (swing_infantry) */
+static volatile LONG st_astNotFront, st_astNoHeading, g_astFrontLogged;              /* gem_melee 0.1.34-g2: hull_melee_front_deg */
+static volatile LONG st_astTurnFirst, g_astTurnLogged;                               /* gem_melee 0.1.34-g4: hull_melee_turn_first_deg */
+/* ---- gem_melee 0.1.34-g3: swing trace (log only - nothing the engine or this module decides is changed) -------------------
+   Gustavo on g2, Dec 12 2026: "that melee bug is still here where fauna tries to melee with their backs facing their targets".
+   His log of g2 (two sessions): every aim status this module forced began with the target in front (90 logged, facing 0.38
+   to 1.00; 1838 not answered because it was not), the engine's own aim answered 4400 more - and no line says how a unit stood
+   when its weapon really fired, what it did while the swing went on (his fauna hit by an animation event the mod plays on the
+   weapon's fire: the hormagaunt's about 1.3 s after it, the carnifex's later still), nor how long a unit stood with a target
+   at its back. What he sees cannot be read from that log. This block records it and nothing else:
+   - a SWING is a shot of a melee weapon of a vehicle-brain unit, seen by the shot counter of its bullet shooter (find_shots;
+     the engine's post-fire function counts every shot there). The counter is read, nothing is hooked: the fire step itself
+     (eBulletShooter vt[11]) and the call after it belong to the weapon script dlls, whose finders read both. It is looked at
+     in the weapon's own status call and in the unit's brain tick, so a shot is seen a frame or a tick after it was made: the
+     unit's heading against its target, the weapon's aim bone, what had answered the aim status;
+   - the same unit 0.5 / 1.0 / 1.5 s later, read in its own brain tick: its heading against the place the target stood at and
+     against the target itself (while that stays this weapon's target), how far it turned and moved, whether it carries the
+     tag the mod sets while its melee animation plays (swing_trace_anim_tag);
+   - a WAIT: a target in reach that the front rule of g1 / g2 did not answer, from the first such status call to the swing
+     that ends it or to the last one of them.
+   Counters go to one summary line, single swings and waits to lines of their own, with a budget per mission. Everything is
+   read from simulation state inside the engine's own calls; the tables hold floats, and pointers that are only compared. */
+#define SWG_ENGINE  1                 /* what answered the aim status the shot went by: the engine itself (3 / 4) */
+#define SWG_INF     2                 /* this module, for an infantry target (swing_infantry) */
+#define SWG_HULL    3                 /* this module, for a part of a hull */
+#define SWG_NOTES   1024
+#define SWG_PROBE   4
+#define SWG_MAX     128
+#define SWG_STAGES  3
+#define SWW_MAX     64
+#define SWG_NOTE_MS 250               /* an aim status / a target sighting older than this (before the look that missed the shot) is not the shot's */
+#define SWG_SAME_MS 150               /* the target is still this weapon's while its status calls saw it this lately */
+#define SWG_LOST_MS 5000              /* a swing or a wait whose unit's brain did not tick for this long is closed as it stands */
+#define SWW_GAP_MS  300               /* a wait ends when the weapon was not asked about that target for this long */
+#define SWG_LOG_ANY 40                /* lines per mission: any swing */
+#define SWG_LOG_BAD 80                /* ... and swings that began or went on with the target not in front */
+#define SWW_LOG     60                /* ... and waits of a second or more */
+static const uint16_t SWG_AT[SWG_STAGES] = { 500, 1000, 1500 };
+/* what is known of one melee weapon (lossy: the least recently used of SWG_PROBE slots goes) */
+typedef struct {
+    uint8_t *w; void *tgt;
+    uint32_t use, ms, look, tms, cnt;                               /* sim ms: last use / last aimed status / last look at the counter / last sighting of the target; the counter then */
+    float tx, ty;                                                    /* the target's position at tms */
+    uint8_t src, st, haveCnt, human;
+} SwNote;
+typedef struct {
+    uint8_t *w, *e; void *tgt;
+    uint32_t t0, lms, late;                                          /* sim ms the swing was seen / of the target's last sighting; ms since the look before */
+    float ux, uy, hx, hy, tx, ty, lx, ly;                            /* at the swing: unit position and heading, target position; the target's last position */
+    float f0, a0, off, dist, range;                                  /* facing by the unit's heading / by the aim bone (9 = not readable), degrees between the two, distance, weapon range */
+    uint8_t used, src, st, human, stage, haveH;
+    float fs[SWG_STAGES], fn[SWG_STAGES], tu[SWG_STAGES], mv[SWG_STAGES];   /* per sample: facing the place / the target (9 = not its target any more), degrees turned (-1 = not readable), moved */
+    uint16_t dt[SWG_STAGES]; uint8_t tag[SWG_STAGES];
+} Swing;
+typedef struct { uint8_t *w, *e; void *tgt; uint32_t t0, tl; float f0, fl, hx, hy, ux, uy, hx1, hy1, ux1, uy1; uint8_t used, human, st; } SwWait;
+static SwNote g_swNote[SWG_NOTES];                                    /* all three tables: under g_cs */
+static Swing g_sw[SWG_MAX];
+static SwWait g_wt[SWW_MAX];
+static volatile LONG g_swLive;                                       /* used slots of g_sw (fast path when 0) */
+static volatile LONG g_swLogged, g_swBadLogged, g_wtLogged;          /* per mission (sw_reset) */
+static volatile LONG st_swAll, st_swEng, st_swInf, st_swHull, st_swUnk, st_swNoTgt, st_swManual, st_swDropped, st_swLate;
+static volatile LONG st_swFront, st_swSide, st_swBehind, st_swNoHead;
+static volatile LONG st_swFollowed, st_swAwayPlace, st_swAwayTgt, st_swStill, st_swTurned;
+static volatile LONG st_wtAll, st_wtSwing, st_wt1s, st_wt3s;
+static char g_swingTag[64] = "sc_tp_Request_tag_mp_melee_sync_anm_is_playing";   /* [meleechase] swing_trace_anim_tag (logged only; empty = not looked at) */
+static void **g_vtShooter;                                           /* Weapon::eBulletShooter's vftable: only such a shooter is read */
+static uint32_t o_wShooter, o_shotCount;                             /* weapon -> its shooter; shooter -> shots made (find_shots) */
+static int g_okShots;                                                /* the shot counter was found: the trace runs */
+
+/* degrees between two headings from their cosine. No C runtime math (the dll imports none): acos by Abramowitz-Stegun 4.4.45,
+   under 0.01 degrees off. */
+static float deg_of_cos(float c)
+{
+    if (!(c == c)) return 0.0f;
+    if (c > 1.0f) c = 1.0f; else if (c < -1.0f) c = -1.0f;
+    float x = c < 0.0f ? -c : c;
+    float a = __builtin_sqrtf(1.0f - x) * (1.5707288f + x * (-0.2121144f + x * (0.0742610f - 0.0187293f * x)));
+    if (c < 0.0f) a = 3.14159265f - a;
+    return a * 57.29578f;
+}
+/* the unit's flat heading: the entity's X row, the one hull_front and hull_melee_min_facing read; 0 = not readable */
+static int ent_heading(const uint8_t *e, float *hx, float *hy)
+{
+    const float *fw = (const float *)(e + ENT_POS - 0x24);
+    float l = __builtin_sqrtf(fw[0] * fw[0] + fw[1] * fw[1]);
+    if (!(l > 0.5f && l < 1.5f)) return 0;
+    *hx = fw[0] / l; *hy = fw[1] / l;
+    return 1;
+}
+/* cosine between a heading at (ux, uy) and the direction to (tx, ty); 9 = the point lies on the unit */
+static float facing_to(float hx, float hy, float ux, float uy, float tx, float ty)
+{
+    float dx = tx - ux, dy = ty - uy, l = __builtin_sqrtf(dx * dx + dy * dy);
+    return l > 1.0f ? (dx * hx + dy * hy) / l : 9.0f;
+}
+/* the flat heading of weapon w's aim bone: the X row of the bone's world matrix. The engine's position function (g_aimPos,
+   find_aim_pos) returns the matrix's fourth row, [bone+0x120]; the matrix starts 9 doubles before it ([bone+0xD8], the block
+   the bone's refresh fills, read in 1.069). A row that is not a unit vector means the layout is not that one: 0, not used. */
+static int aim_heading(uint8_t *w, float *ax, float *ay)
+{
+    if (!g_aimPos || !w) return 0;
+    uint8_t *a = *(uint8_t **)(w + W_AIMER);
+    if ((uintptr_t)a < 0x10000 || ((uintptr_t)a & 7) || *(uint8_t **)(a + AIM_WEAPON) != w || !*(void **)(a + o_aimBone) || !in_rdata(*(void **)a)
+        || (*(void ***)a)[AIM_POS_SLOT] != (void *)g_aimPos) return 0;
+    const double *d = g_aimPos(a);
+    if (!d) return 0;
+    float x = (float)d[-9], y = (float)d[-8], z = (float)d[-7], l3 = x * x + y * y + z * z, l = __builtin_sqrtf(x * x + y * y);
+    if (!(l3 > 0.81f && l3 < 1.21f) || !(l > 0.2f)) return 0;        /* also NaN; or the bone points straight up */
+    *ax = x / l; *ay = y / l;
+    return 1;
+}
+/* a new mission: caller holds g_cs (mission_check) */
+static void sw_reset(void)
+{
+    memset(g_swNote, 0, sizeof g_swNote); memset(g_sw, 0, sizeof g_sw); memset(g_wt, 0, sizeof g_wt);
+    InterlockedExchange(&g_swLive, 0);
+    InterlockedExchange(&g_swLogged, 0); InterlockedExchange(&g_swBadLogged, 0); InterlockedExchange(&g_wtLogged, 0);
+}
+/* the note of weapon w: its own slot, else the least recently used of the SWG_PROBE it may take, emptied for it. Caller holds g_cs. */
+static SwNote *sw_note(uint8_t *w, uint32_t now)
+{
+    uintptr_t v = (uintptr_t)w;
+    uint32_t h = (uint32_t)((v >> 4) ^ (v >> 14));
+    SwNote *old = NULL;
+    for (int i = 0; i < SWG_PROBE; i++) {
+        SwNote *n = &g_swNote[(h + (uint32_t)i) & (SWG_NOTES - 1)];
+        if (n->w == w) { n->use = now; return n; }
+        if (!old || !n->w || (old->w && (int32_t)(n->use - old->use) < 0)) old = n;
+    }
+    memset(old, 0, sizeof *old);
+    old->w = w; old->use = now;
+    return old;
+}
+/* ast_wrap: the aim status of melee weapon w is 3 / 4 for this call - the engine's own (SWG_ENGINE) or forced here */
+static void sw_aimed(uint8_t *w, int src, int st)
+{
+    if (!g_okShots) return;
+    uint32_t now = *g_simTime;
+    EnterCriticalSection(&g_cs);
+    SwNote *n = sw_note(w, now);
+    n->ms = now ? now : 1; n->src = (uint8_t)src; n->st = (uint8_t)st;
+    LeaveCriticalSection(&g_cs);
+}
+/* a wait is over: counted, and logged when it lasted a second or more. how: 1 = a swing ended it. Not under g_cs. */
+static void wait_end(const SwWait *s, int how)
+{
+    uint32_t ms = s->tl - s->t0;
+    InterlockedIncrement(&st_wtAll);
+    if (how) InterlockedIncrement(&st_wtSwing);
+    if (ms >= 1000) InterlockedIncrement(&st_wt1s);
+    if (ms >= 3000) InterlockedIncrement(&st_wt3s);
+    if (!g_logChase || ms < 1000 || g_wtLogged >= SWW_LOG || InterlockedIncrement(&g_wtLogged) > SWW_LOG) return;
+    logf_("melee wait: unit %p weapon %p stood %u ms with its %s target %p in reach but not in front (facing %.2f at first, %.2f at last; the unit turned %.0f deg and moved %.1f m meanwhile; engine aim status %d) - %s",
+          (void *)s->e, (void *)s->w, ms, s->human ? "infantry" : "hull", s->tgt, s->f0, s->fl,
+          deg_of_cos(s->hx * s->hx1 + s->hy * s->hy1), dist2d(s->ux, s->uy, s->ux1, s->uy1) / WORLD_SCALE, (int)s->st,
+          how ? "then it swung" : "no swing followed (the target left reach or changed, or the weapon was not ready)");
+}
+/* ast_wrap: target t is in reach of melee weapon w of unit e and the front rule left the engine's status st standing */
+static void sw_wait(uint8_t *e, uint8_t *w, uint8_t *t, int human, int st)
+{
+    float hx, hy, *p = (float *)(e + ENT_POS), *q = (float *)(t + ENT_POS);
+    if (!g_okShots || !ent_heading(e, &hx, &hy)) return;
+    float f = facing_to(hx, hy, p[0], p[1], q[0], q[1]);
+    uint32_t now = *g_simTime;
+    SwWait done[2]; int nd = 0;
+    EnterCriticalSection(&g_cs);
+    SwWait *s = NULL, *fr = NULL, *old = NULL;
+    for (int i = 0; i < SWW_MAX; i++) {
+        SwWait *x = &g_wt[i];
+        if (!x->used) { if (!fr) fr = x; continue; }
+        if (x->w == w) { s = x; break; }
+        if (!old && now - x->tl > SWG_LOST_MS) old = x;
+    }
+    if (s && (s->tgt != (void *)t || now - s->tl > SWW_GAP_MS)) { done[nd++] = *s; s->used = 0; fr = s; s = NULL; }   /* another target, or the old wait ran out */
+    if (!s && !fr && old) { done[nd++] = *old; old->used = 0; fr = old; }                                        /* table full: a wait whose unit ticks no more goes */
+    if (!s && fr) {
+        memset(fr, 0, sizeof *fr);
+        fr->used = 1; fr->w = w; fr->e = e; fr->tgt = t; fr->t0 = now; fr->f0 = f; fr->hx = hx; fr->hy = hy; fr->ux = p[0]; fr->uy = p[1];
+        fr->human = (uint8_t)(human != 0); fr->st = (uint8_t)st;
+        s = fr;
+    }
+    if (s) { s->tl = now; s->fl = f; s->hx1 = hx; s->hy1 = hy; s->ux1 = p[0]; s->uy1 = p[1]; }
+    LeaveCriticalSection(&g_cs);
+    for (int i = 0; i < nd; i++) wait_end(&done[i], 0);
+}
+/* a followed swing is closed (all samples taken, or its unit's brain ticked no more): counted by its sample a second after
+   the swing, logged within the mission's budget. Not under g_cs. */
+static void sw_done(const Swing *s)
+{
+    int bad = s->f0 < 0.5f;                                              /* 9 = not readable: not counted as bad */
+    if (s->stage > 1) {
+        InterlockedIncrement(&st_swFollowed);
+        if (s->fs[1] < 0.0f) { InterlockedIncrement(&st_swAwayPlace); bad = 1; }
+        if (s->fn[1] < 8.0f) { InterlockedIncrement(&st_swStill); if (s->fn[1] < 0.0f) { InterlockedIncrement(&st_swAwayTgt); bad = 1; } }
+        if (s->tu[1] >= 90.0f) InterlockedIncrement(&st_swTurned);
+    }
+    if (!g_logChase) return;
+    if (bad) { if (g_swBadLogged >= SWG_LOG_BAD || InterlockedIncrement(&g_swBadLogged) > SWG_LOG_BAD) return; }
+    else if (g_swLogged >= SWG_LOG_ANY || InterlockedIncrement(&g_swLogged) > SWG_LOG_ANY) return;
+    char b[1400]; int n = 0;
+    n += snprintf(b + n, sizeof b - (size_t)n, "melee swing: unit %p weapon %p (range %.1f m) at its %s target %p %.1f m away: ",
+                  (void *)s->e, (void *)s->w, s->range / WORLD_SCALE, s->human ? "infantry" : "hull", s->tgt, s->dist / WORLD_SCALE);
+    if (s->f0 < 8.0f) n += snprintf(b + n, sizeof b - (size_t)n, "facing %.2f", s->f0);
+    else n += snprintf(b + n, sizeof b - (size_t)n, "heading not readable");
+    if (s->a0 < 8.0f) n += snprintf(b + n, sizeof b - (size_t)n, ", aim bone %.2f (%.0f deg off the unit's heading)", s->a0, s->off);
+    else n += snprintf(b + n, sizeof b - (size_t)n, ", aim bone not readable");
+    if (s->late > 100) n += snprintf(b + n, sizeof b - (size_t)n, ", seen up to %u ms after the shot", s->late);
+    if (s->src == SWG_ENGINE) n += snprintf(b + n, sizeof b - (size_t)n, "; aim status %d, the engine's own", (int)s->st);
+    else if (s->src == SWG_INF) n += snprintf(b + n, sizeof b - (size_t)n, "; aim status forced for an infantry target (the engine said %d)", (int)s->st);
+    else if (s->src == SWG_HULL) n += snprintf(b + n, sizeof b - (size_t)n, "; aim status forced for a hull (the engine said %d)", (int)s->st);
+    else n += snprintf(b + n, sizeof b - (size_t)n, "; aim status not one this module saw just before");
+    for (int k = 0; k < s->stage && k < SWG_STAGES && n < (int)sizeof b - 220; k++) {
+        n += snprintf(b + n, sizeof b - (size_t)n, " | +%.1f s: ", s->dt[k] / 1000.0f);
+        if (s->fs[k] < 8.0f) n += snprintf(b + n, sizeof b - (size_t)n, "facing the place %.2f", s->fs[k]);
+        else n += snprintf(b + n, sizeof b - (size_t)n, "facing not readable");
+        if (s->fn[k] < 8.0f) n += snprintf(b + n, sizeof b - (size_t)n, ", the target %.2f", s->fn[k]);
+        else n += snprintf(b + n, sizeof b - (size_t)n, ", no longer its target");
+        if (s->tu[k] >= 0.0f) n += snprintf(b + n, sizeof b - (size_t)n, ", turned %.0f deg", s->tu[k]);
+        n += snprintf(b + n, sizeof b - (size_t)n, ", moved %.1f m", s->mv[k] / WORLD_SCALE);
+        if (g_swingTag[0]) n += snprintf(b + n, sizeof b - (size_t)n, ", animation tag %s", s->tag[k] ? "on" : "off");
+    }
+    if (s->stage < SWG_STAGES && n < (int)sizeof b - 80) snprintf(b + n, sizeof b - (size_t)n, " | the unit's brain did not tick again in time");
+    logf_("%s", b);
+}
+static void sw_summary(void)
+{
+    static LONG seen; static DWORD tick;
+    DWORD now = GetTickCount();
+    LONG sum = st_swAll + st_swNoTgt + st_swManual + st_swFollowed + st_wtAll;
+    if (!g_logChase || now - tick < 30000 || sum == seen) return;
+    tick = now; seen = sum;
+    logf_("melee swings: %ld by melee weapons of vehicle-brain units (aim status: the engine's own %ld, forced for infantry %ld, forced for a hull %ld, not seen %ld)"
+          " | target at the swing: in front %ld, to the side %ld, behind %ld, heading not readable %ld"
+          " | 1 s later, of %ld followed: the unit faced away from the place the target stood at %ld, from the target itself %ld of the %ld still its target, had turned 90 deg or more %ld"
+          " | waits (target in reach, not in front): %ld, ended by a swing %ld, a second or longer %ld, three seconds or longer %ld"
+          " | not counted above: aimed by hand %ld, no target seen just before %ld; seen over 100 ms late %ld, not followed (table full) %ld",
+          (long)st_swAll, (long)st_swEng, (long)st_swInf, (long)st_swHull, (long)st_swUnk,
+          (long)st_swFront, (long)st_swSide, (long)st_swBehind, (long)st_swNoHead,
+          (long)st_swFollowed, (long)st_swAwayPlace, (long)st_swAwayTgt, (long)st_swStill, (long)st_swTurned,
+          (long)st_wtAll, (long)st_wtSwing, (long)st_wt1s, (long)st_wt3s,
+          (long)st_swManual, (long)st_swNoTgt, (long)st_swLate, (long)st_swDropped);
+}
+/* melee weapon w of unit e made a shot since it was last looked at, `late` ms ago at most: the swing. The target is the one
+   its last status call saw (position kept then: nothing is read through the pointer now). Not under g_cs. */
+static void sw_swing(uint8_t *e, uint8_t *w, uint32_t late, const SwNote *nt)
+{
+    uint32_t now = *g_simTime;
+    if (o_wFireMode && *(int32_t *)(w + o_wFireMode - 4) == 1) { InterlockedIncrement(&st_swManual); return; }   /* aimed by hand (direct control): the player's own doing */
+    if (!nt->tgt || now - nt->tms > SWG_NOTE_MS + late) { InterlockedIncrement(&st_swNoTgt); return; }
+    float *p = (float *)(e + ENT_POS), hx = 0.0f, hy = 0.0f, ax = 0.0f, ay = 0.0f;
+    int haveH = ent_heading(e, &hx, &hy), haveA = aim_heading(w, &ax, &ay);
+    float f0 = haveH ? facing_to(hx, hy, p[0], p[1], nt->tx, nt->ty) : 9.0f;
+    float a0 = haveA ? facing_to(ax, ay, p[0], p[1], nt->tx, nt->ty) : 9.0f;
+    float range = g_weaponRange ? g_weaponRange(w) : 0.0f;
+    int src = (nt->ms && now - nt->ms <= SWG_NOTE_MS + late) ? nt->src : 0;
+    SwWait wdone; int haveW = 0, how = 0;
+    InterlockedIncrement(&st_swAll);
+    InterlockedIncrement(f0 > 8.0f ? &st_swNoHead : f0 >= 0.5f ? &st_swFront : f0 >= 0.0f ? &st_swSide : &st_swBehind);
+    InterlockedIncrement(src == SWG_ENGINE ? &st_swEng : src == SWG_INF ? &st_swInf : src == SWG_HULL ? &st_swHull : &st_swUnk);
+    if (late > 100) InterlockedIncrement(&st_swLate);
+    EnterCriticalSection(&g_cs);
+    for (int i = 0; i < SWW_MAX; i++)
+        if (g_wt[i].used && g_wt[i].w == w) { wdone = g_wt[i]; haveW = 1; how = g_wt[i].tgt == nt->tgt && now - g_wt[i].tl <= SWW_GAP_MS + late; g_wt[i].used = 0; break; }
+    Swing *s = NULL;
+    for (int i = 0; i < SWG_MAX; i++) if (!g_sw[i].used) { s = &g_sw[i]; break; }
+    if (s) {
+        memset(s, 0, sizeof *s);
+        s->used = 1; s->w = w; s->e = e; s->tgt = nt->tgt; s->t0 = now; s->lms = nt->tms; s->late = late;
+        s->ux = p[0]; s->uy = p[1]; s->hx = hx; s->hy = hy; s->haveH = (uint8_t)haveH; s->tx = s->lx = nt->tx; s->ty = s->ly = nt->ty;
+        s->f0 = f0; s->a0 = a0; s->off = (haveH && haveA) ? deg_of_cos(hx * ax + hy * ay) : 0.0f;
+        s->dist = dist2d(p[0], p[1], nt->tx, nt->ty); s->range = range;
+        s->src = (uint8_t)src; s->st = nt->st; s->human = nt->human;
+        InterlockedIncrement(&g_swLive);
+    }
+    LeaveCriticalSection(&g_cs);
+    if (!s) InterlockedIncrement(&st_swDropped);
+    if (haveW) wait_end(&wdone, how);
+}
+/* the shot counter of melee weapon w of unit e against the value of the last look: 1 to 16 more = it fired */
+static void sw_poll(uint8_t *e, uint8_t *w)
+{
+    uint8_t *sh = *(uint8_t **)(w + o_wShooter);
+    if ((uintptr_t)sh < 0x10000 || ((uintptr_t)sh & 7) || *(void ***)sh != g_vtShooter) return;   /* a bullet-type weapon's shooter and no other */
+    uint32_t cnt = *(uint32_t *)(sh + o_shotCount), now = *g_simTime, late = 0;
+    SwNote nt; int fired = 0;
+    EnterCriticalSection(&g_cs);
+    SwNote *n = sw_note(w, now);
+    if (n->haveCnt) {
+        uint32_t d = cnt - n->cnt;
+        if (d >= 1 && d <= 16) { fired = 1; late = now - n->look; nt = *n; }
+    }
+    n->haveCnt = 1; n->cnt = cnt; n->look = now;
+    LeaveCriticalSection(&g_cs);
+    if (fired) sw_swing(e, w, late, &nt);
+}
+/* ast_wrap, every status call: a melee weapon of a vehicle-brain unit - its shots since the last look, then the target it has
+   now, kept for the next look and for the swings that are followed */
+static void sw_status(void *aimer)
+{
+    uint8_t *w = *(uint8_t **)((uint8_t *)aimer + AIM_WEAPON);
+    if (!w || *(void **)(w + W_AIMER) != aimer) return;
+    uint8_t *e = *(uint8_t **)(w + o_weapOwner);
+    if (!e || (e[ENT_FLAGS] & 4) || !(e[ENT_FLAGS] & 2) || !weapon_is_melee(w)) return;   /* humans leave here, as in hull_melee_aimer */
+    sw_poll(e, w);
+    uint8_t *d = w + o_wAimDesc;
+    if (*(int32_t *)(d + DESC_TYPE) != 1) return;
+    uint8_t *t = *(uint8_t **)(d + DESC_ENTITY);
+    if (!ent_plausible(t) || t == e || !(t[ENT_FLAGS] & 2)) return;
+    float *q = (float *)(t + ENT_POS);
+    uint32_t now = *g_simTime;
+    EnterCriticalSection(&g_cs);
+    SwNote *n = sw_note(w, now);
+    n->tgt = t; n->tx = q[0]; n->ty = q[1]; n->tms = now; n->human = (t[ENT_FLAGS] & 4) != 0;
+    if (g_swLive)
+        for (int i = 0; i < SWG_MAX; i++)
+            if (g_sw[i].used && g_sw[i].w == w && g_sw[i].tgt == (void *)t) { g_sw[i].lx = q[0]; g_sw[i].ly = q[1]; g_sw[i].lms = now; }
+    LeaveCriticalSection(&g_cs);
+}
+/* vs_tick: the brain tick of vehicle-brain unit e - the shots of its melee weapons, the samples of its swings, its waits that
+   ran out */
+static void sw_follow(uint8_t *e)
+{
+    if (!g_okShots) return;
+    {   /* its melee weapons (the list unit_melee_weapon walks) */
+        uint8_t *wy = o_weaponry ? *(uint8_t **)(e + o_weaponry) : NULL;
+        if ((uintptr_t)wy >= 0x10000 && !((uintptr_t)wy & 7)) {
+            uint8_t **wb = *(uint8_t ***)(wy + o_wlistBeg), **we = *(uint8_t ***)(wy + o_wlistEnd);
+            if ((uintptr_t)wb >= 0x10000 && !((uintptr_t)wb & 7) && we >= wb && we - wb <= 64)
+                for (; wb < we; wb++) {
+                    uint8_t *w = *wb;
+                    if ((uintptr_t)w < 0x10000 || ((uintptr_t)w & 7) || *(uint8_t **)(w + o_weapOwner) != e || !weapon_is_melee(w)) continue;
+                    sw_poll(e, w);
+                }
+        }
+    }
+    float hx = 0.0f, hy = 0.0f, *p = (float *)(e + ENT_POS);
+    int haveH = ent_heading(e, &hx, &hy), tag = -1;
+    uint32_t now = *g_simTime;
+    Swing done[4]; SwWait wdone[4]; int nd = 0, nw = 0;
+    EnterCriticalSection(&g_cs);
+    if (g_swLive)
+        for (int i = 0; i < SWG_MAX; i++) {
+            Swing *s = &g_sw[i];
+            if (!s->used) continue;
+            if (s->e != e) {                                            /* someone else's: closed here only when its own unit ticks no more */
+                if (now - s->t0 > SWG_LOST_MS && nd < 4) { done[nd++] = *s; s->used = 0; InterlockedDecrement(&g_swLive); }
+                continue;
+            }
+            while (s->stage < SWG_STAGES && now - s->t0 >= SWG_AT[s->stage]) {
+                int k = s->stage++;
+                uint32_t dt = now - s->t0;
+                if (tag < 0) tag = g_swingTag[0] && ent_has_tag(e, g_swingTag);
+                s->dt[k] = (uint16_t)(dt > 60000 ? 60000 : dt);
+                s->fs[k] = haveH ? facing_to(hx, hy, p[0], p[1], s->tx, s->ty) : 9.0f;
+                s->fn[k] = (haveH && now - s->lms <= SWG_SAME_MS) ? facing_to(hx, hy, p[0], p[1], s->lx, s->ly) : 9.0f;
+                s->tu[k] = (haveH && s->haveH) ? deg_of_cos(hx * s->hx + hy * s->hy) : -1.0f;
+                s->mv[k] = dist2d(p[0], p[1], s->ux, s->uy);
+                s->tag[k] = (uint8_t)tag;
+            }
+            if (s->stage >= SWG_STAGES && nd < 4) { done[nd++] = *s; s->used = 0; InterlockedDecrement(&g_swLive); }
+        }
+    for (int i = 0; i < SWW_MAX && nw < 4; i++)
+        if (g_wt[i].used && g_wt[i].e == e && now - g_wt[i].tl > SWW_GAP_MS) { wdone[nw++] = g_wt[i]; g_wt[i].used = 0; }
+    LeaveCriticalSection(&g_cs);
+    for (int i = 0; i < nd; i++) sw_done(&done[i]);
+    for (int i = 0; i < nw; i++) wait_end(&wdone[i], 0);
+    sw_summary();
+}
+/* the shot counter (all three exes; read only, nothing is written to the exe):
+   - weapon -> shooter: the readiness gate install_ast found (g_astGate) loads it right after the weapon:
+     mov rcx,[rcx+10h] ; mov rax,[rcx+owner] ; mov rcx,[rcx+shooter] ; ... call [rax+48h]
+   - shooter -> shots made: Weapon::eBulletShooter's update (vt[1]) runs the fire step and then its post-fire function
+     (mov rax,[rdi] ; mov rcx,rdi ; call [rax+58h] ; mov rcx,rdi ; call post), which ends with inc dword [r+10h] ; inc dword
+     [r+1Ch]. The first is never written again but by the shooter's constructor and its attach to a weapon (zero).
+   A call that no longer goes into the exe (another dll redirected it) or a pattern met twice: not found, the trace stays off. */
+static void find_shots(void)
+{
+    static const uint8_t wq[] = { 0x48, 0x8B, 0x49, 0x10 };                                /* mov rcx,[rcx+10h] */
+    static const uint8_t cs[] = { 0x48, 0x8B, 0x07, 0x48, 0x8B, 0xCF, 0xFF, 0x50, 0x58, 0x48, 0x8B, 0xCF, 0xE8 };
+    if (!g_swingTrace) { logf_("melee swing trace              off (ini: swing_trace=0)"); return; }
+    uint8_t *gate = (uint8_t *)g_astGate, *pf = NULL, *site = NULL;
+    uint32_t sh = 0, cnt = 0; int nq = 0, ns = 0, ni = 0;
+    if (g_astOrig && gate && in_text(gate) && in_text(gate + 0x60)) {
+        for (uint8_t *p = gate; p < gate + 0x40; p++) {
+            if (memcmp(p, wq, sizeof wq)) continue;
+            nq++;
+            for (uint8_t *q = p + 4; q < p + 4 + 0x18; q++)
+                if (q[0] == 0x48 && q[1] == 0x8B && q[2] == 0x89 && !sh) { sh = *(uint32_t *)(q + 3); break; }
+        }
+    }
+    void **vt = find_vtable_rtti(".?AVeBulletShooter@Weapon@Actor@@");
+    uint8_t *upd = vt ? (uint8_t *)vt[1] : NULL;
+    if (upd && in_text(upd) && in_text(upd + 0x420)) {
+        for (uint8_t *p = upd; p < upd + 0x400; p++) if (!memcmp(p, cs, sizeof cs)) { site = p; ns++; }
+        if (ns == 1) pf = rel32_target(site + 12, 5);
+    }
+    if (pf && in_text(pf) && in_text(pf + 0x808))
+        for (uint8_t *p = pf; p < pf + 0x800; p++)
+            if (p[0] == 0xFF && p[3] == 0xFF && p[1] == p[4] && (p[1] == 0x43 || p[1] == 0x46 || p[1] == 0x47) && p[5] == 0x1C && p[2] < 0x1C) { cnt = p[2]; ni++; }
+    int okW = nq == 1 && sh >= 0x40 && sh <= 0x400 && !(sh & 7), okC = ns == 1 && ni == 1 && cnt >= 0x10 && !(cnt & 3);
+    if (okW && okC && o_wAimDesc && o_weapOwner && o_weaponry && g_weaponRange) { g_vtShooter = vt; o_wShooter = sh; o_shotCount = cnt; g_okShots = 1; }
+    if (g_okShots)
+        logf_("melee swing trace              ON (log only, nothing is changed: a shot is read from the shooter's own counter - weapon -> shooter +0x%X, shooter -> shots made +0x%X, counted by the post-fire function exe+0x%llX; each swing with the unit 0.5 / 1.0 / 1.5 s after it, and waits with the target in reach but not in front; animation tag \"%s\")",
+              o_wShooter, o_shotCount, EXE_OFF(pf), g_swingTag);
+    else
+        logf_("melee swing trace              OFF (%s)", !g_astOrig ? "needs the hull melee aim status hook: hull_melee=1"
+              : !okW ? "weapon -> shooter not recognised in the readiness gate" : !okC ? "the shooter's shot counter not recognised" : "needs the weapon finders");
+}
+
 static LONG g_astSumSeen; static DWORD g_astSumTick;
 static void ast_summary(void)
 {
     DWORD now = GetTickCount();
-    LONG sum = st_astForced + st_astNotReady + st_astAimed + st_blkCleared + st_sptForced + st_astFaceKept;
+    LONG sum = st_astForced + st_astNotReady + st_astAimed + st_blkCleared + st_sptForced + st_astFaceKept + st_astNotFront + st_astNoHeading + st_astTurnFirst;
     if (!g_logChase || now - g_astSumTick < 5000 || sum == g_astSumSeen) return;
     g_astSumTick = now; g_astSumSeen = sum;
     logf_("hull melee fire: aim status answered 3 %ld times (the engine said aimed %ld, weapon not ready %ld), blocked fire line cleared %ld, shot range test answered %ld"
-          " | answered with the part behind the unit %ld, not answered for its facing %ld",
-          (long)st_astForced, (long)st_astAimed, (long)st_astNotReady, (long)st_blkCleared, (long)st_sptForced, (long)st_astBehind, (long)st_astFaceKept);
+          " | answered with the part behind the unit %ld, not answered for its facing %ld"
+          " | reach measured from the aimer %ld times, from the unit's origin %ld (0.1.34-g1)"
+          " | not answered: no part in front %ld, heading not readable %ld (0.1.34-g2)"
+          " | not answered: the engine turns the unit to its target first %ld (0.1.34-g4)",
+          (long)st_astForced, (long)st_astAimed, (long)st_astNotReady, (long)st_blkCleared, (long)st_sptForced, (long)st_astBehind, (long)st_astFaceKept,
+          (long)st_aimUsed, (long)st_aimNone, (long)st_astNotFront, (long)st_astNoHeading, (long)st_astTurnFirst);
 }
-static int hull_melee_aimer(void *aimer, uint8_t **pe, uint8_t **pw, float *ph, float *pwr, float *pface)
+/* gem_melee 0.1.34-g1: the infantry counters (swing_infantry), one line per 30 s at most while they move */
+static void inf_summary(void)
+{
+    static LONG seen; static DWORD tick;
+    DWORD now = GetTickCount();
+    LONG sum = st_astInf + st_astInfFace;
+    if (!g_logChase || now - tick < 30000 || sum == seen) return;
+    tick = now; seen = sum;
+    logf_("melee swing at infantry: aim status answered 3 %ld times, not answered because the target was not in front %ld",
+          (long)st_astInf, (long)st_astInfFace);
+}
+/* gem_melee 0.1.34-g1 (Gustavo: melee units "will try to path forward and try to melee immediately when in range"): every hook
+   of this block left at once for an infantry target, so against infantry a vehicle-brain unit swung only when the engine's own
+   aimer reported the aim settled - which a unit that is still turning beside a running target rarely gets. With
+   swing_infantry=1 the aim status is answered 3 for an infantry target too, when it is inside the weapon's range as the engine
+   measures it for infantry (flat, aimer to the target's origin), the engine's readiness gate says the weapon is ready and the
+   target lies in front of the unit (swing_infantry_min_facing, cosine against the unit's heading; unknown heading = no answer).
+   Nothing else is answered for infantry: the fire line and the shot's range test stay the engine's. */
+/* gem_melee 0.1.34-g2 (Gustavo on g1, Dec 11 2026: "the units are checking range to engage melee weapons, but do not check if
+   they are facing it or have sight towards targets, resulting in units attacking melee with their backs facing the target").
+   His log of g1: 3894 forced aim answers, 452 of them with the part behind the unit, nearly all on the engine's status 7. The
+   forced answer of 0.1.17 never looked at the unit's heading (hull_melee_min_facing shipped at -2 = no test); with sphere and
+   cylinder volumes counting since g1 it now reaches every fauna target, so a unit with a target at its back swung where it stood
+   and the engine never turned it.
+   hull_melee_front_deg (60; 0 = no test, as 0.1.34): the aim status is answered only when a part of the target lies in FRONT of
+   the unit and in reach: the target's outline must touch a disc that starts at the weapon's aimer, runs out to the weapon's
+   range along the unit's heading and is as wide as that angle allows (60 degrees: reach x 0.54 ahead, radius reach x 0.46).
+   Straight ahead that is the full reach, to the side it shrinks, behind there is none. A reach that comes from the hull ring
+   (no part measured) needs the target's origin inside that angle instead. The heading is the entity's X row, the one
+   hull_melee_min_facing reads; a unit whose heading cannot be read gets no forced answer. Without the answer the engine's own
+   status stands, and the range hooks still tell it the target is in range.
+   Why the status has to stay 7 (read in the three 1.069 exes): the weaponry quant stores what the status call returns in
+   aimer+0x18, and the vehicle brain's root tick (Actor::eVS_Root slot 3, game exe+0x9AF190 / editor exe+0x82FB3A / server
+   exe+0x7C1510; Actor::eABS_Root the same) walks the unit's weapons and, for one whose stored status is 7, orders an
+   Order::eRotate at that weapon's target. A forced 3 is stored like any other, so the brain never ordered the turn.
+   hull_melee_clear_fire_line (0): 0 = a fire line the engine reports blocked stays blocked (0.1.17 answered it clear for a forced
+   status; in his logs that never happened once in 6600 forced answers, so nothing is lost and sight is the engine's again). */
+static float g_frontDeg = 60.0f, g_frontSin = 0.8660254f, g_frontCos = 0.5f;   /* [meleechase] hull_melee_front_deg */
+/* gem_melee 0.1.34-g4 (Gustavo, Dec 13 2026, on the g3 trace: "sometimes fauna melee doesn't directly face their target ...
+   it's facing their volumes that happen to be within the aim range"). His log of g3 (editor, fauna against fauna): 48 swing
+   lines. The 23 the engine's own aim status let go began 0 to 11 degrees off the target's origin. The 25 this module answered
+   began up to 100 degrees off it (median 37; 18 over 20, 5 over 45), every one of them on the engine's status 7 - the status
+   the vehicle brain answers with an Order::eRotate at the weapon's target (see g2 above). A part of a big target standing
+   beside the unit lies inside the front disc of g2, the status is answered 3, the weapon fires where the unit stands and
+   the brain never orders the turn: one unit swung eight times in a row 37 degrees off and never turned. Units the front
+   rule did leave to the engine were turned at once (17 waits in that log, none of a second).
+   hull_melee_turn_first_deg (20; 0 = off, as g3): while the engine's status is 7 the answer is given only when the unit
+   already faces the TARGET - its origin within this angle of the unit's heading, the heading the front rule reads. Else
+   the 7 stands and the engine turns the unit; when it has, the engine's own status lets the weapon fire or this one
+   answers. Other statuses (5 / 6: no turn is coming) are answered as before, so is a unit whose heading cannot be read
+   with the front rule off. Nothing is stored between calls. A unit the engine cannot turn swings at such a target only
+   inside this angle (inside the front disc before); the trace's 'melee wait:' lines show a unit that is left standing. */
+static float g_turnDeg = 20.0f, g_turnCos = 0.9396926f;                         /* [meleechase] hull_melee_turn_first_deg */
+static int g_clearLine = 0;                                          /* [meleechase] hull_melee_clear_fire_line */
+/* 1 = a part of target t lies in front of unit e inside the reach wr of weapon w; 0 = not; -1 = the unit's heading cannot be
+   read. ring = that reach came from the hull ring. *pd = the outline's distance from the disc's centre (-1 = not measured). */
+static int hull_front(uint8_t *e, uint8_t *w, uint8_t *t, float wr, int ring, float *pd)
+{
+    float *fw = (float *)(e + ENT_POS - 0x24), fl = __builtin_sqrtf(fw[0] * fw[0] + fw[1] * fw[1]), o[3];
+    *pd = -1.0f;
+    if (!(fl > 0.5f && fl < 1.5f)) return -1;
+    float hx = fw[0] / fl, hy = fw[1] / fl;
+    weapon_origin(e, w, o);
+    if (!ring && g_aimReach && core_hull_near && !ent_air(t)) {
+        float c = wr / (1.0f + g_frontSin), q[3], p[3] = { o[0] + hx * c, o[1] + hy * c, o[2] };
+        float d = core_hull_near(p, e, t, q);
+        *pd = d;
+        return d >= 0.0f && d <= wr - c;
+    }
+    float *tp = (float *)(t + ENT_POS), dx = tp[0] - o[0], dy = tp[1] - o[1], dl = __builtin_sqrtf(dx * dx + dy * dy);
+    if (!(dl > 1.0f)) return 1;
+    return (dx * hx + dy * hy) / dl >= g_frontCos;
+}
+static int g_swingInf = 1;                                           /* [meleechase] swing_infantry */
+static float g_swingFace = 0.8f;                                     /* [meleechase] swing_infantry_min_facing (-2 = no test) */
+static _Thread_local uint8_t *t_hmTarget; static _Thread_local int t_hmRing;   /* gem_melee 0.1.34-g2: the target and the ring flag of the last hull_melee_aimer answer (hull_front) */
+static int hull_melee_aimer(void *aimer, uint8_t **pe, uint8_t **pw, float *ph, float *pwr, float *pface, int *phuman)
 {
     uint8_t *w = *(uint8_t **)((uint8_t *)aimer + AIM_WEAPON);
     if (!w || *(void **)(w + W_AIMER) != aimer) return 0;
@@ -1473,8 +2140,17 @@ static int hull_melee_aimer(void *aimer, uint8_t **pe, uint8_t **pw, float *ph, 
     uint8_t *d = w + o_wAimDesc;
     if (*(int32_t *)(d + DESC_TYPE) != 1) return 0;
     uint8_t *t = *(uint8_t **)(d + DESC_ENTITY);
-    if (!ent_plausible(t) || t == e || (t[ENT_FLAGS] & 4) || !(t[ENT_FLAGS] & 2)) return 0;   /* 0.1.22: ent_plausible */
-    float pt[3] = { 0, 0, 0 }, wr = g_weaponRange(w), h = melee_reach_d(e, t, pt, wr);   /* 0.1.27: or on its hull ring */
+    if (!ent_plausible(t) || t == e || !(t[ENT_FLAGS] & 2)) return 0;   /* 0.1.22: ent_plausible */
+    int human = (t[ENT_FLAGS] & 4) != 0;
+    if (human && !g_swingInf) return 0;                                   /* 0.1.34-g1: an infantry target only with swing_infantry */
+    float pt[3] = { 0, 0, 0 }, wr = g_weaponRange(w), h;
+    if (human) {                                                          /* its origin, from the aimer: the engine's own measure for infantry */
+        float o[3], *q = (float *)(t + ENT_POS);
+        weapon_origin(e, w, o);
+        h = dist2d(o[0], o[1], q[0], q[1]); pt[0] = q[0]; pt[1] = q[1]; pt[2] = q[2];
+        t_ringGrant = 0;
+    } else h = melee_reach_d(e, w, t, pt, wr);                           /* 0.1.27: or on its hull ring */
+    *phuman = human; t_hmTarget = t; t_hmRing = t_ringGrant;
     if (h < 0.0f || !(wr > 0.0f) || h > wr) return 0;
     float *p = (float *)(e + ENT_POS), *fw = (float *)(e + ENT_POS - 0x24);          /* log only: the entity's X row, if the matrix sits before the position */
     float dx = pt[0] - p[0], dy = pt[1] - p[1], dl = __builtin_sqrtf(dx * dx + dy * dy), fl = __builtin_sqrtf(fw[0] * fw[0] + fw[1] * fw[1]);
@@ -1485,34 +2161,83 @@ static int hull_melee_aimer(void *aimer, uint8_t **pe, uint8_t **pw, float *ph, 
 static int ast_wrap(void *aimer)
 {
     int st = g_astOrig(aimer);
-    uint8_t *e = NULL, *w = NULL; float h = 0.0f, wr = 0.0f, face = 0.0f;
-    if (!aimer || !core_hull_point || !hull_melee_aimer(aimer, &e, &w, &h, &wr, &face)) { if (g_hmAimer == aimer) g_hmAimer = NULL; return st; }
+    if (g_okShots && aimer) sw_status(aimer);                             /* gem_melee 0.1.34-g3: swing trace (log only) */
+    uint8_t *e = NULL, *w = NULL; float h = 0.0f, wr = 0.0f, face = 0.0f; int human = 0;
+    if (!aimer || !core_hull_point || !hull_melee_aimer(aimer, &e, &w, &h, &wr, &face, &human)) { if (g_hmAimer == aimer) g_hmAimer = NULL; return st; }
     g_hmAimer = NULL;                                                     /* gem_melee 0.1.21: the fire line is answered only for a status this call forces (it was answered for every melee aimer in reach, also when the engine itself said aimed or not ready) */
-    if (st == 3 || st == 4) { InterlockedIncrement(&st_astAimed); ast_summary(); return st; }
+    if (st == 3 || st == 4) { InterlockedIncrement(&st_astAimed); sw_aimed(w, SWG_ENGINE, st); ast_summary(); return st; }
     int gate = g_astGate(aimer, 0);                                       /* the engine's readiness gate, asked without its side effects */
     int mode = o_wFireMode ? *(int32_t *)(w + o_wFireMode) : -1;
     if (gate != 3) {
         InterlockedIncrement(&st_astNotReady);
-        if (g_logChase && InterlockedIncrement(&g_astNrLogged) <= 20)
+        if (g_logChase && !human && InterlockedIncrement(&g_astNrLogged) <= 20)      /* 0.1.34-g1: the line speaks of a hull; an infantry target is only counted */
             logf_("melee unit %p: weapon %p in reach of the hull (nearest part %.1f m, range %.1f m): aim status %d kept, the weapon is not ready (engine gate %d, fire mode %d)",
                   (void *)e, (void *)w, h / WORLD_SCALE, wr / WORLD_SCALE, st, gate, mode);
         ast_summary();
         return st;
+    }
+    if (human) {                                                          /* gem_melee 0.1.34-g1: an infantry target in reach (swing_infantry) */
+        if (g_swingFace > -1.5f && !(face < 8.0f && face >= g_swingFace)) {
+            InterlockedIncrement(&st_astInfFace);
+            if (g_logChase && g_astInfFaceLogged < 20 && InterlockedIncrement(&g_astInfFaceLogged) <= 20)
+                logf_("melee unit %p: weapon %p in reach of its infantry target (%.1f m, range %.1f m): aim status %d kept, the target is not in front of the unit (facing %.2f, swing_infantry_min_facing %.2f)",
+                      (void *)e, (void *)w, h / WORLD_SCALE, wr / WORLD_SCALE, st, face, g_swingFace);
+            sw_wait(e, w, t_hmTarget, 1, st);                             /* 0.1.34-g3 */
+            inf_summary();
+            return st;
+        }
+        InterlockedIncrement(&st_astInf);
+        if (g_logChase && g_astInfLogged < 30 && InterlockedIncrement(&g_astInfLogged) <= 30)
+            logf_("melee unit %p: weapon %p in reach of its infantry target (%.1f m from the aimer, range %.1f m), in front (facing %.2f): aim status %d -> 3 (fire mode %d)",
+                  (void *)e, (void *)w, h / WORLD_SCALE, wr / WORLD_SCALE, face, st, mode);
+        sw_aimed(w, SWG_INF, st);                                          /* 0.1.34-g3 */
+        inf_summary();
+        return 3;                                                         /* the fire line stays the engine's (g_hmAimer not set) */
     }
     if (face < 8.0f && face < g_hmMinFace) {                              /* gem_melee 0.1.21 */
         InterlockedIncrement(&st_astFaceKept);
         if (g_logChase && InterlockedIncrement(&g_astFaceLogged) <= 20)
             logf_("melee unit %p: weapon %p in reach of the hull (nearest part %.1f m, range %.1f m): aim status %d kept, the part is not in front of the unit (facing %.2f, hull_melee_min_facing %.2f)",
                   (void *)e, (void *)w, h / WORLD_SCALE, wr / WORLD_SCALE, st, face, g_hmMinFace);
+        sw_wait(e, w, t_hmTarget, 0, st);                                 /* 0.1.34-g3 */
         ast_summary();
         return st;
     }
+    if (g_frontDeg > 0.0f) {                                              /* gem_melee 0.1.34-g2: only for a part in front of the unit */
+        float fd = -1.0f;
+        int fr = hull_front(e, w, t_hmTarget, wr, t_hmRing, &fd);
+        if (fr != 1) {
+            InterlockedIncrement(fr < 0 ? &st_astNoHeading : &st_astNotFront);
+            if (g_logChase && g_astFrontLogged < 30 && InterlockedIncrement(&g_astFrontLogged) <= 30)
+                logf_("melee unit %p: weapon %p in reach of the hull (nearest part %.1f m, range %.1f m) but %s - aim status %d kept, the unit has to turn (facing %.2f%s)",
+                      (void *)e, (void *)w, h / WORLD_SCALE, wr / WORLD_SCALE,
+                      fr < 0 ? "its heading cannot be read" : t_hmRing ? "the target's origin is not in front of it (hull ring)" : "no part of the target lies in front of it",
+                      st, face, t_hmRing ? ", on its hull ring" : "");
+            sw_wait(e, w, t_hmTarget, 0, st);                             /* 0.1.34-g3 */
+            ast_summary();
+            return st;
+        }
+    }
+    if (g_turnDeg > 0.0f && st == 7) {                                    /* gem_melee 0.1.34-g4: the engine is about to turn the unit to its target - no answer until it faces it */
+        float hx, hy, *up = (float *)(e + ENT_POS), *tq = (float *)(t_hmTarget + ENT_POS);
+        float tf = ent_heading(e, &hx, &hy) ? facing_to(hx, hy, up[0], up[1], tq[0], tq[1]) : 9.0f;
+        if (tf < g_turnCos) {                                             /* 9 = the target's origin lies on the unit, or no heading: answered as before */
+            InterlockedIncrement(&st_astTurnFirst);
+            if (g_logChase && g_astTurnLogged < 30 && InterlockedIncrement(&g_astTurnLogged) <= 30)
+                logf_("melee unit %p: weapon %p in reach of the hull (nearest part %.1f m, range %.1f m) and a part of it in front, but the unit does not face the target itself (facing its origin %.2f; hull_melee_turn_first_deg %.0f) - aim status 7 kept, the engine turns the unit first",
+                      (void *)e, (void *)w, h / WORLD_SCALE, wr / WORLD_SCALE, tf, g_turnDeg);
+            sw_wait(e, w, t_hmTarget, 0, st);
+            ast_summary();
+            return st;
+        }
+    }
     if (face < 0.0f) InterlockedIncrement(&st_astBehind);
-    g_hmAimer = aimer; g_hmE = e; g_hmW = w;
+    if (g_clearLine) { g_hmAimer = aimer; g_hmE = e; g_hmW = w; }         /* 0.1.34-g2: the fire line is answered only with hull_melee_clear_fire_line=1 */
     InterlockedIncrement(&st_astForced);
     if (g_logChase && InterlockedIncrement(&g_astLogged) <= 30)
         logf_("melee unit %p: weapon %p in reach of the hull (nearest part %.1f m, range %.1f m): aim status %d -> 3 (fire mode %d, facing %.2f)",
               (void *)e, (void *)w, h / WORLD_SCALE, wr / WORLD_SCALE, st, mode, face);
+    sw_aimed(w, SWG_HULL, st);                                             /* 0.1.34-g3 */
     ast_summary();
     return 3;
 }
@@ -1587,8 +2312,8 @@ static uint8_t spt_wrap(void *shooter, float *pt)
     uint8_t *w = *(uint8_t **)((uint8_t *)shooter + SHOOTER_WEAPON);
     if (!w) return r;
     void *aimer = *(void **)(w + W_AIMER);
-    uint8_t *e = NULL, *w2 = NULL; float h = 0.0f, wr = 0.0f, face = 0.0f;
-    if (!aimer || !hull_melee_aimer(aimer, &e, &w2, &h, &wr, &face) || w2 != w) return r;
+    uint8_t *e = NULL, *w2 = NULL; float h = 0.0f, wr = 0.0f, face = 0.0f; int human = 0;
+    if (!aimer || !hull_melee_aimer(aimer, &e, &w2, &h, &wr, &face, &human) || w2 != w || human) return r;   /* 0.1.34-g1: the shot's range test against infantry stays the engine's */
     uint8_t *t = *(uint8_t **)(w + o_wAimDesc + DESC_ENTITY);
     float *c = (float *)(t + ENT_POS), *p = (float *)(e + ENT_POS);
     if (pt[0] != c[0] || pt[1] != c[1]) return r;                         /* a direct-control aim point stays the engine's */
@@ -1619,6 +2344,50 @@ static void install_spt(void)
     }
     logf_("hull melee fire                shot range %s (shooter point test exe+0x%llX, %d of %d shooter vtables): a melee weapon with a part of its target in reach is not held back by the distance to the target's centre",
           ok && ok == slots ? "ON" : ok ? "PARTLY ON" : "OFF", EXE_OFF(g_sptFn), ok, slots);
+}
+
+/* gem_melee 0.1.34-g1: the engine's Aimer position function (aimer vt[6]) for weapon_origin. The aimer vtables are the ones
+   whose slot 9 is the aim status function (install_ast's pattern); every one of them must hold the same function in slot 6, and
+   that function must be the one read in 1.069: push rbx ; sub rsp,20h ... the bone at [aimer+0x20] ... test byte [rbx+10h],1
+   (refresh when dirty) ... lea rax,[rbx+120h]. Anything else: not used, reach is measured from the unit's own origin. */
+static void find_aim_pos(void)
+{
+    static const uint8_t pat[] = { 0xB2, 0x01, 0x48, 0x8B, 0xCF, 0xE8 };
+    static const uint8_t pre[] = { 0x40, 0x53, 0x48, 0x83, 0xEC, 0x20 };                 /* push rbx ; sub rsp,20h */
+    static const uint8_t dirty[] = { 0xF6, 0x43, 0x10, 0x01 };                            /* test byte [rbx+10h],1 */
+    static const uint8_t lea[] = { 0x48, 0x8D, 0x83, 0x20, 0x01, 0x00, 0x00 };            /* lea rax,[rbx+120h] */
+    static const uint8_t b1[] = { 0x48, 0x8B, 0x59, 0x20 }, b2[] = { 0x48, 0x8B, 0x5B, 0x20 };   /* mov rbx,[rcx+20h] / mov rbx,[rbx+20h] */
+    uint8_t *ast = g_astFn, *gp = NULL; int m = 0, slots = 0, same = 1;
+    if (!g_aimReach) { logf_("melee reach from the aimer     off (ini: aimer_reach=0): the unit's origin to the nearest volume centre, as 0.1.34"); return; }
+    if (!ast) {                                                         /* hull_melee=0: install_ast did not run */
+        uint8_t *site = NULL;
+        for (uint8_t *p = g_text.p; p + 0x60 < g_text.p + g_text.n; p++)
+            if (!memcmp(p, pat, sizeof pat) && p[10] == 0x83 && p[11] == 0xF8 && p[12] == 0x03 && p[13] == 0x0F && p[14] == 0x85) { site = p; m++; }
+        uint32_t rva = m == 1 ? func_of(site) : 0;
+        if (rva && site - (g_base + rva) < 0x80) ast = g_base + rva;
+    }
+    if (ast)
+        for (size_t j = 9 * 8; j + 8 <= g_rdata.n; j += 8) {
+            void **slot = (void **)(g_rdata.p + j);
+            if (*slot != (void *)ast && *slot != (void *)ast_wrap) continue;
+            uint8_t *f = (uint8_t *)(slot - 9)[AIM_POS_SLOT];
+            slots++;
+            if (!gp) gp = f; else if (gp != f) same = 0;
+        }
+    int ok = gp && slots && same && in_text(gp) && !memcmp(gp, pre, sizeof pre);
+    if (ok) {
+        int hd = 0, hl = 0, hb = 0;
+        for (uint8_t *q = gp; q < gp + 0x60; q++) {
+            if (!memcmp(q, dirty, sizeof dirty)) hd = 1;
+            if (!memcmp(q, lea, sizeof lea)) hl = 1;
+            if (!memcmp(q, b1, sizeof b1) || !memcmp(q, b2, sizeof b2)) hb = 1;
+        }
+        ok = hd && hl && hb;
+    }
+    if (ok) { g_aimPos = (AimPosFn)gp; o_aimBone = 0x20; }
+    logf_("melee reach from the aimer     %s (aimer position exe+0x%llX, the same in %d aimer vtable(s)%s; aimer bone +0x%X): %s",
+          ok ? "ON" : "OFF", EXE_OFF(gp), slots, same ? "" : " - NOT the same in all", o_aimBone,
+          ok ? "a melee weapon's reach is measured from its aimer's position" : "engine code not recognised - reach is measured from the unit's own origin");
 }
 
 static void install_contact(void)

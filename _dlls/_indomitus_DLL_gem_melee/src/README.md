@@ -1,4 +1,4 @@
-# GEM Melee 0.1.32
+# GEM Melee 0.1.34-g4
 
 `gem_melee.dll` is GEM MeleeStance 0.7.42, GEM MeleeChase 0.5.4 and GEM PenFilter 0.1.1 in one engine hook DLL for Call to
 Arms: Gates of Hell 1.069 (the Indomitus launcher payload; game, editor and dedicated server, one file for all three exes).
@@ -709,3 +709,201 @@ the old texts with a module prefix):
 fauna unit (vehicle-class, def prop `[FaunaMelee] Prop` = fauna_main) counts as enemy infantry for the stance module's
 auto-draw, probe, order picks and charge; its orders stay the vehicle ones. `[FaunaMelee] Enabled=0` = 0.1.31. Everything
 else is 0.1.31.
+
+0.1.33 / 0.1.34 (Dec 6 2026, Alex: bots teleport Terminators "like the assault marines"): `[Jump]` for fauna. Chase's
+vehicle-brain tick (`vs_tick`, `chase\mc\melee.c`) calls the new core pointer `core_fauna_jump` (core.h / core.c) with a
+vehicle-class unit and the entity of its first target record; stance's `fauna_jump_note` applies the `[Jump]` rules (bot
+owned, distance window, cooldown tag) and puts the jump into the same queue as the jump pack jumps. The unit must carry
+the ENTITY tag `[Jump] FaunaTag` (default `tp_ai`; the key is read but not written in the shipped ini, so the ini is
+byte-identical to 0.1.32). 0.1.33 called it for melee-priority units only; 0.1.34 calls it at any priority, the tag alone
+decides. Needs GEM Teleport 0.2.17+ (vehicle-class AI jumps). Start log line `jump: fauna (0.1.34): ...`.
+Open item seen on Dec 7 2026: the quant hook is installed from the enemy-scan hook or from `order_event`, and
+`order_event` returns for non-humans before `frame_hook_try`, so on a map with only fauna the hook (and every
+`gem_quant_listen` callback) never runs. GEM Teleport 0.2.18 no longer depends on it; not changed here.
+
+0.1.34-g1 (Dec 11 2026, Gustavo's side, on top of Alex's 0.1.34; "g1" so it cannot be taken for a 0.1.35 of Alex's). Chase
+module (vehicle-brain units: fauna, walkers, vehicles with a melee weapon) only; four changes, each with its own
+`[meleechase]` switch, each `=0` giving 0.1.34 back for that part. Written from the 1.069 exes and Gustavo's editor log of
+0.1.32; **compiled for Windows without warnings, not linked, not run in game**.
+
+1. `aimer_reach=1` - reach from the weapon's aimer to the nearest volume. Gustavo: melee units "do not engage a few units
+   due to limited range ... because units using melee weapons try to target their target pivot node, so even if volumes they
+   can target are in range they still don't"; "the volume distance i'm talking is the distance of the aimer range of the
+   weapon towards the nearest volume of its target". The engine measures a weapon's range flat from its aimer (the bone's
+   world position, aimer vt[6]) to the target's origin. 0.1.10 replaced the origin by the nearest volume CENTRE, measured
+   from the unit's own origin, for `TraceVolume::eBox` / `ePolyhedron` only; his tyranids are cylinders (carnifex) and
+   spheres (hormagaunt), so they had no hull at all. Now every reach test of the chase module (`tgt_dist`, the selection,
+   evaluation, `range(weapon, target)`, aim status and shot range hooks) asks `core_hull_near` (new, `pen\hull_near.c`,
+   included by `pen.c`): the flat distance from a given point to the outline of the target's nearest box / polyhedron /
+   sphere / cylinder volume, 0 over it. The point is the weapon's aimer position, read with the engine's own function
+   (`find_aim_pos` proves it: the same function in slot 6 of all five aimer vtables, with the bytes read in 1.069; an aimer
+   without a bone is never asked, the editor build asserts there). No aimer: the unit's origin. Left out: `no_target`
+   parts, parts over 8 m above / below, parts over 30 m from the target, and the `[PenFilter] SkipVolumes` parts
+   (`ram`, `select`). Shape fields (same in the game, editor and server exe): box half sizes at trace volume +0x58 / +0x5C
+   / +0x60, sphere radius +0x58, cylinder half length +0x58 (local z) and radius +0x5C, polyhedron corners = vector of
+   12-byte points at +0x78 / +0x80. Stance's `veh_shift` (a vehicle brain's melee ammo match) uses the same measure through
+   `core_melee_origin` + `core_hull_near`; pen's nearest-parts cut of a vehicle-brain melee pick counts sphere / cylinder
+   parts too (`core_hull_shapes`). Log: `melee reach from the aimer ON (...)`, `hull reach: unit ... nearest part ...`,
+   `melee unit ...: reach of weapon ... measured from its aimer ...`.
+2. `lead_intercept=1` - the approach goal is where the unit MEETS the target (the stance module's `[Charge] Lead` solver:
+   first t with |r + v t| = s t), not target + 0.6 s of its velocity. s = the unit's own speed from its track slot, at least
+   `lead_own_speed_mps`; caps `lead_intercept_seconds`, `lead_keep` x the time the target kept its heading,
+   `lead_max_fraction` of the distance, `lead_intercept_max_m`. Log: `melee lead: meeting point ON`, `melee approach: goal
+   led ... m ahead`.
+3. `chase_moving=1` - a target moving at `moving_speed_mps` or more counts as getting away unless it comes towards the
+   unit; the approach is not stopped "in reach" beside a target that runs past (`gets_away` in `vs_tick` / `mt_update`).
+4. `swing_infantry=1` - the aim status hook answers 3 for an INFANTRY target too when it is inside the weapon's range
+   (aimer to the target's origin), the readiness gate says ready and the target is in front
+   (`swing_infantry_min_facing`, default 0.8). Fire line and shot range test against infantry stay the engine's.
+   Log: `melee swing at infantry ON`, `... in reach of its infantry target ...: aim status N -> 3`, and two counters at the
+   end of the `hull melee fire:` line.
+
+Files: `chase\mc\melee.c`, `chase\mc\main.c`, `pen\pen.c` (+ new `pen\hull_near.c`), `stance\stance.c` (`veh_shift`),
+`core\core.c`, `core\core.h` (three new shared names, version string), `gem_melee.ini` (eleven keys, written by hand: not in
+`tools\make_ini.py`), this file, new `test\test_hull_near.c` (host test of `hull_near.c`: `cc -O1 -o t
+src/test/test_hull_near.c -lm && ./t`, 54 checks). `build.bat` is unchanged (the new .c is #included, the test is not
+part of the dll). `tools\port_check.py` was already failing on 0.1.34 as it arrived (LF line endings, hunks of 0.1.30+
+without rules), so the port rules were not extended for these edits.
+Not done: no run in game or editor, no multiplayer run; the swing against infantry (4) and the keep-moving rule (3) change
+how every fauna fight plays and want Gustavo's test before a release. Every peer needs the same build and ini.
+
+0.1.34-g2 (Dec 11 2026, Gustavo after his first editor session on g1: "the units are checking range to engage melee weapons,
+but do not check if they are facing it or have sight towards targets, resulting in units attacking melee with their backs
+facing the target"). His g1 log: 3894 forced aim answers in five minutes, 452 with the part behind the unit, nearly all on
+the engine's status 7; `hull_melee_min_facing` ships at -2, so the forced answer of 0.1.17 never looked at the heading. Before
+g1 it only reached targets with box / polyhedron volumes (his 0.1.32 log: 626 of 2716 behind); with spheres and cylinders
+counting it reached every fauna target. Two new `[meleechase]` keys, chase module only (`chase\mc\melee.c`, `main.c`):
+
+- `hull_melee_front_deg=60` - the aim status is answered only when a part of the target lies in front of the unit and in
+  reach (`hull_front`): the target's outline has to touch a disc that starts at the weapon's aimer, ends at the weapon's range
+  along the unit's heading and is as wide as the angle allows (60 degrees: centre reach x 0.54 ahead, radius reach x 0.46;
+  90 degrees = reach x cos of the angle off the heading). A reach that comes from the hull ring needs the target's origin
+  inside the angle. Heading = the entity's X row (what `hull_melee_min_facing` reads); not readable = no forced answer.
+  Without the answer the engine's own status stands, and the range hooks still tell it the target is in range. `0` = g1.
+- `hull_melee_clear_fire_line=0` - a fire line the engine reports blocked is no longer answered clear (in his logs it never
+  was, in 6600 forced answers). `1` = 0.1.17-0.1.34.
+
+Log: `hull melee fire: front only ON (hull_melee_front_deg 60: ...)`, `... but no part of the target lies in front of it - aim
+status N kept, the unit has to turn`, and `not answered: no part in front N, heading not readable N` at the end of the
+`hull melee fire:` line (the `answered with the part behind the unit` count should stay near 0 now).
+Checked like g1: Windows-target compile without warnings; the chase functions cut out of the real source, 80 host checks
+(25 for `hull_front`, 20,000 random points against the disc), six deliberate breakages each caught. Not run in game.
+Why it turns now (read in the game, editor and server exes of 1.069): the weaponry quant stores the value the status call
+returns in `aimer+0x18`; the vehicle brain's root tick (`Actor::eVS_Root` slot 3: game exe+0x9AF190, editor exe+0x82FB3A, server
+exe+0x7C1510; `Actor::eABS_Root` the same) walks the unit's weapons and orders an `Order::eRotate` at the target of a weapon
+whose stored status is 7. The forced 3 was stored too, so the brain never ordered the turn. The brain asks three more things
+before that loop (a brain flag, an entity flag, a chassis test) that were not followed further: a unit type that stands with
+its target behind it and never turns would be the sign (`hull_melee_front_deg=0` is g1 again).
+
+0.1.34-g3 (Dec 12 2026, Gustavo on g2: "that melee bug is still here where fauna tries to melee with their backs facing their
+targets"). LOG ONLY: nothing the engine or this module decides is changed. His g2 log of two editor sessions could not show
+what he saw. Every aim status the module forced began with the target in front (90 logged, facing 0.38 to 1.00; 1838 calls
+not answered because it was not) and the engine's own aim answered 4400 more - but no line says how a unit stood when its
+weapon really fired, what it did while the swing went on, nor how long it stood with a target at its back. His fauna hit by
+an animation event the mod plays on the weapon's fire (`{on fire "Melee"}` -> `SC_FSM_MELEE_Call_Play_Animations` ->
+`ani_play "meleeN"` -> `sc_spawn_melee_ctc` at a bone in front of the model): the hormagaunt's about 1.3 s after the shot
+(frame 23 at speed 0.6), the carnifex's later, and their foot chassis turns 360 degrees a second. Two new `[meleechase]`
+keys, chase module only (`chase\mc\melee.c`, `main.c`):
+
+- `swing_trace=1` - the trace below. `0` = g2.
+- `swing_trace_anim_tag=sc_tp_Request_tag_mp_melee_sync_anm_is_playing` - an entity tag reported on / off at each sample
+  (the tag his fauna scripts add when the melee animation starts).
+
+What it writes (chase lines of `gem_melee.log`):
+
+- `melee swing: unit U weapon W (range R m) at its infantry|hull target T D m away: facing F, aim bone A (N deg off the unit's
+  heading); aim status ... | +0.5 s: facing the place F1, the target F2, turned N deg, moved M m, animation tag on|off | +1.0 s:
+  ... | +1.5 s: ...` - one per shot of a melee weapon of a vehicle-brain unit. `facing` is the cosine between the unit's
+  heading (the entity's X row, the one the front rule reads) and the target: 1 dead ahead, 0 beside, -1 behind. `aim status`
+  says what had let the weapon fire: `the engine's own`, `forced for an infantry target` (swing_infantry), `forced for a hull`
+  (the hull rule), or none this module saw in the 250 ms before (then it was not forced: every forced answer is noted).
+  `the place` is where the target stood at the shot, `the
+  target` where it is at the sample while it still is this weapon's target (else `no longer its target`). 40 lines per
+  mission for swings that began and stayed in front, 80 more for swings that began with the target not in front (facing under
+  0.5) or whose unit faced away one second later.
+- `melee wait: unit U weapon W stood N ms with its infantry|hull target T in reach but not in front (facing F at first, F at
+  last; the unit turned N deg and moved M m meanwhile; engine aim status S) - then it swung | no swing followed (...)` - a
+  target in reach that the front rule of g1 / g2 left to the engine, from the first such status call to the swing that ends
+  it or to the last one of them; written when it lasted a second or more (60 per mission).
+- `melee swings: N by melee weapons of vehicle-brain units (aim status: ...) | target at the swing: in front N, to the side N,
+  behind N ... | 1 s later, of N followed: the unit faced away from the place the target stood at N, from the target itself N
+  of the N still its target, had turned 90 deg or more N | waits ...: N, ended by a swing N, a second or longer N, three
+  seconds or longer N | ...` - the counts, every 30 s while they move.
+- at start: `melee swing trace ON (...)`, or `OFF (reason)` when a finder did not recognise the exe.
+
+How a shot is seen: read, not hooked. Weapon::eBulletShooter's update (vt[1]) runs the fire step (vt[11]) and then its
+post-fire function, which ends with `inc dword [shooter+10h]`; that counter is written nowhere else but zeroed by the
+shooter's constructor and its attach to a weapon (read in the editor exe; the pattern is found in all three exes). The trace
+compares it with the value of the last look - in the weapon's own status call (the aim status hook, before anything else) and
+in the unit's brain tick - so a shot is seen a frame or a tick after it was made (`seen up to N ms after the shot` in the
+line when the look before was over 100 ms ago). The fire step itself and the call after it are left alone on purpose: the
+weapon script dlls (`gem_weaponscript`, `gem_overcharge`, `gem_converge`, `gem_bombbay`) take `eBulletShooter::Launch` from
+vtable slot 11 and reach `GetAimPoint` through the call after it (`common\gem_common.h`: `find_launch`, `find_aim_point`); a
+pointer or a call that no longer leads into the exe would switch their features off. `weapon -> shooter` (+0xB8) is taken
+from the readiness gate the aim status hook already uses. Only a shooter whose vftable is eBulletShooter's is read (the
+carnifex's `pattern mgun` claws and the hormagaunt's `sword pattern` = `pattern bullet` claws both are).
+The aim bone's heading is the X row of the bone's world matrix, 9 doubles before the position the engine's own position
+function returns (`find_aim_pos`); a row that is not a unit vector is reported as `aim bone not readable`.
+
+Checked (Dec 12 2026): Windows-target compile of every unit without warnings, the chase object imports nothing new. The real
+`find_shots`, cut out of the source, on the game, editor and server exes of 1.069: found in all three (weapon -> shooter
++0xB8, shots +0x10) and refused in five spoiled cases (no status hook, key off, the post-fire call redirected, a second match
+in the gate, the increment gone). The trace functions cut out of the real source: 97 host checks (gcc with ASan + UBSan, and
+clang), 40 deliberate breakages each caught. g2 against g3: 400,000 pseudo-random calls through the real aim status hook and
+fire line hook of both trees with scripted engine answers, the trace running in g3 (47,055 swings, 34,127 waits): every
+return value, every counter and every line of the hook itself identical. No engine function is called and no line written
+while the module's lock is held (counted in the tests).
+Not done: not built with zig, not linked, not run in game or editor, no multiplayer run. The trace only reads; a build with
+it and one without it must still not be mixed in multiplayer (every peer needs the same payload).
+
+0.1.34-g4 (Dec 13 2026, Gustavo on the g3 trace: "i think i understand why sometimes fauna melee doesn't directly face their
+target is because it's facing their volumes that happen to be within the aim range"). He is right, and his log of g3 says by
+how much (editor, fauna against fauna, weapons of 5 m range; 61 swings counted, 48 written as lines):
+
+- the 23 swings the ENGINE's own aim status let go began 0 to 11 degrees off the target's origin (median 0);
+- the 25 swings THIS MODULE answered ("forced for a hull") began 0 to 100 degrees off it: median 37, 18 over 20 degrees, 13
+  over 30, 5 over 45, one at 100. Every one of them on the engine's status 7.
+
+Status 7 is the engine saying the target is outside what the weapon's aim bone can reach and the place may rotate; the vehicle
+brain answers it with an `Order::eRotate` at the weapon's target (see g2). The front rule of g2 asks for a PART of the target
+inside a wide area ahead of the unit (60 degrees). A big target standing beside the unit has a part in there, the status is
+answered 3, the weapon fires where the unit stands and the brain never orders the turn: one unit swung eight times in a row
+37 degrees off its target and did not turn once. Where the front rule did leave a unit to the engine it was turned at once:
+17 waits in that log, none of a second (one hormagaunt with its target behind it turned some 70 degrees in 0.7 s).
+
+One new `[meleechase]` key, chase module only (`chase\mc\melee.c`: `ast_wrap`, `ast_summary`; `main.c`):
+
+- `hull_melee_turn_first_deg=20` - while the engine's status is 7 the status is answered for a hull target only when the unit
+  already faces the target itself: the target's origin within this angle of the unit's heading (the heading the front rule
+  reads, the facing the swing lines print). Else the 7 stands and the engine turns the unit. `0` = off, as g3.
+  Not touched: statuses 5 / 6 (no turn is coming, answered as before), infantry targets (`swing_infantry_min_facing`), a
+  target whose origin lies on the unit, a unit whose heading cannot be read while the front rule is off. Nothing is stored
+  between calls; the rule reads the two positions and the heading of that call.
+
+Log: `hull melee fire: turn first ON (hull_melee_turn_first_deg 20: ...)` at start; `melee unit U: weapon W in reach of the
+hull ... and a part of it in front, but the unit does not face the target itself (facing its origin F; ...) - aim status 7
+kept, the engine turns the unit first` (first 30); the hook's summary line ends with `| not answered: the engine turns the unit
+to its target first N (0.1.34-g4)`. Each such call is also a wait of the swing trace, so a unit the engine does NOT turn
+shows up as a `melee wait: ... stood N ms` line of a second or more.
+
+What it does not do, and what the same log shows besides: in 7 of the 47 swing lines with a later sample the unit turned 52 to
+166 degrees or walked 5.5 m while the mod's melee animation tag was still on - mostly one carnifex under AI taking a new target in
+mid-swing. The hit comes from the animation event in front of the model, so such a swing lands somewhere else. That is the
+unit's chassis being free during the animation, not the aim status; nothing here changes it.
+
+Limits. The angle is measured to the target's ORIGIN, the point the engine's own turn ended at in his log (its own swings: 0
+to 11 degrees off). Against a target much longer than the weapon's reach the unit therefore turns to the middle of the target
+before it swings. A unit the engine cannot turn (a place without `{Rotate}` never gets status 7 and is not concerned; a
+chassis that cannot be operated is) swings at such a target only inside this angle, where g2 let it swing inside the front
+area. A simulation change: every multiplayer peer needs the same payload.
+
+Checked (Dec 13 2026): Windows-target compile of every unit without warnings, the chase object imports nothing new; of the 82
+functions of `melee.c` only `ast_wrap` and `ast_summary` differ from g3. g3 against g4 through the REAL aim status and fire
+line hooks of both trees, 400,000 pseudo-random calls with scripted engine answers and the trace running (gcc with ASan +
+UBSan, and clang -O2): with the key at 0 every return value, fire line answer, counter and line of the hook is g3's; at 5,
+20, 45 and 90 degrees g4 differs from g3 exactly where the rule says - the 7 handed back and the fire line left alone in
+each call where g3 had answered a 7 with a 3 for a hull target with the origin outside the angle (24,799 calls at 20
+degrees), the same answer everywhere else (15,543 such calls inside the angle, 53,271 other forced answers) - and the
+counters add up. 18 deliberate breakages of the rule, each caught. The trace's own tests (97 checks) and the `find_shots`
+finder on the three exes are unchanged and pass; their functions are byte-identical to g3's.
+Not done: not built with zig, not linked, not run in game or editor, no multiplayer run.

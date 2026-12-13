@@ -263,6 +263,7 @@ typedef struct {
     uint8_t *wstop; uint32_t ws1, ws2;
     uint8_t *clk;
     uint8_t *box_vt, *poly_vt;
+    uint8_t *sph_vt, *cyl_vt;                                    /* gem_melee 0.1.34-g1: TraceVolume::eSphere / eCylinder (hull_near.c) */
     uint8_t *ismanual;
     const char *err_ma, *err_bld, *err_ai, *err_arm, *err_b, *err_clk, *err_box, *err_p, *err_x, *err_gv, *err_stop, *err_man;
 } sites_t;
@@ -677,6 +678,8 @@ static void find_all(uint8_t *base, sites_t *s)
     s->box_vt = rtti_vtable(base, ".?AVeBox@TraceVolume@@");
     s->poly_vt = rtti_vtable(base, ".?AVePolyhedron@TraceVolume@@");
     if (!s->box_vt || !s->poly_vt) s->err_box = "TraceVolume::eBox / ePolyhedron vtable not found";
+    s->sph_vt = rtti_vtable(base, ".?AVeSphere@TraceVolume@@");      /* gem_melee 0.1.34-g1: not found = those volumes stay out of the hull reach, as before */
+    s->cyl_vt = rtti_vtable(base, ".?AVeCylinder@TraceVolume@@");
 #undef IN_TEXT
 }
 
@@ -1027,6 +1030,7 @@ static float pf_hull_point(const uint8_t *from, const uint8_t *target, float *pt
     if (bv && g_hpLogged < 40) hp_log(from, target, bv, best, bc);   /* gem_melee 0.1.27: log only */
     return best;
 }
+#include "hull_near.c"                                              /* gem_melee 0.1.34-g1: pf_hull_near, reach from a weapon's aimer to the nearest volume outline (box, polyhedron, sphere, cylinder) */
 /* unit direction from a volume to the eye: in the volume's own frame for box / polyhedron volumes (1; so the target or the
  * part turning counts as a change), else in world axes from the target's origin (2); 0 = degenerate */
 static int vol_dir(const uint8_t *vol, const uint8_t *target, const float *eye, float u[3])
@@ -1533,7 +1537,7 @@ __attribute__((used)) int pf_pick(uint8_t *aim, uint8_t *weapon, uint8_t *target
             for (int i = 0; i < n; i++) {
                 float ax[3], ay[3], az[3], c[3];
                 mk[i] = 0; dd[i] = 3.0e38f;
-                if (!b[i] || !vol_frame(b[i], ax, ay, az, c)) continue;
+                if (!b[i] || !(vol_frame(b[i], ax, ay, az, c) || (core_hull_shapes && hn_centre(b[i], c)))) continue;   /* gem_melee 0.1.34-g1: sphere / cylinder parts too */
                 float dx = c[0] - sp[0], dy = c[1] - sp[1], dz = c[2] - (sp[2] + 40.0f);
                 dd[i] = sqrtf(dx * dx + dy * dy + dz * dz);
             }
@@ -1554,7 +1558,7 @@ __attribute__((used)) int pf_pick(uint8_t *aim, uint8_t *weapon, uint8_t *target
                     float nd = 3.0e38f; uint8_t *nv = NULL; char vd[96] = "?";
                     for (int i = 0; i < kept; i++) {
                         float ax[3], ay[3], az[3], c[3];
-                        if (!b[i] || !vol_frame(b[i], ax, ay, az, c)) continue;
+                        if (!b[i] || !(vol_frame(b[i], ax, ay, az, c) || (core_hull_shapes && hn_centre(b[i], c)))) continue;   /* gem_melee 0.1.34-g1 */
                         float dx = c[0] - sp[0], dy = c[1] - sp[1], dz = c[2] - (sp[2] + 40.0f), q = sqrtf(dx * dx + dy * dy + dz * dz);
                         if (q < nd) { nd = q; nv = b[i]; }
                     }
@@ -2027,6 +2031,7 @@ static void log_sites(void)
           OFF(S.bsite), OFF(S.solver), S.err_b ? " ERROR " : "", S.err_b ? S.err_b : "", OFF(S.clk), S.err_clk ? " ERROR " : "", S.err_clk ? S.err_clk : "",
           OFF(S.box_vt), S.err_box ? " " : "", S.err_box ? S.err_box : "");
     logf_("  ePolyhedron vtable exe+0x%llX", OFF(S.poly_vt));
+    logf_("  eSphere vtable exe+0x%llX, eCylinder vtable exe+0x%llX (gem_melee 0.1.34-g1, hull reach)", OFF(S.sph_vt), OFF(S.cyl_vt));
     logf_("  picker try-loop head exe+0x%llX (candidates exe+0x%llX..+8)%s%s | exhausted clear call exe+0x%llX -> clear exe+0x%llX%s%s | aim volume exe+0x%llX%s%s",
           OFF(S.psite), OFF(S.vbeg), S.err_p ? " ERROR " : "", S.err_p ? S.err_p : "", OFF(S.xsite), OFF(S.clr),
           S.err_x ? " ERROR " : "", S.err_x ? S.err_x : "", OFF(S.getvol), S.err_gv ? " ERROR " : "", S.err_gv ? S.err_gv : "");
@@ -2244,8 +2249,12 @@ static void pen_bg_step(void)   /* gem_melee: stats_thread's loop body, run by t
 int pen_attach(void)   /* gem_melee: DllMain's work, called by core_attach_all (paths, log and exe base from the core) */
 {
     core_hull_point = pf_hull_point;                             /* gem_melee 0.1.10: answers -1 until the finders have the trace-volume vtables */
+    core_hull_near = pf_hull_near;                               /* gem_melee 0.1.34-g1: the same, to the nearest volume outline from a given point */
     load_ini(core_ini_path());
     install_at(core_exe_base());
+    if (cfg_log) logf_("hull reach (gem_melee 0.1.34-g1): nearest volume outline for melee reach %s (shapes: %s%s%s; left out: no_target and [PenFilter] SkipVolumes parts)",
+                       S.box_vt ? "ready" : "OFF (trace volume vtables not found)", S.box_vt ? "box, polyhedron" : "none",
+                       S.box_vt && S.sph_vt ? ", sphere" : "", S.box_vt && S.cyl_vt ? ", cylinder" : "");
     if (cfg_log && (hookA_on || hookB_on || hookP_on)) core_bg_register(CORE_MOD_PEN, pen_bg_step);
     return hookA_on || hookB_on || hookP_on;
 }

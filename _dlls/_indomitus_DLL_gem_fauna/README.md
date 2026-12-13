@@ -1,6 +1,6 @@
-# GEM Fauna 0.14.0
+# GEM Fauna 0.14.8
 
-Engine extension DLL for Call to Arms: Gates of Hell (GEM, 1.067) that makes **fauna** - vehicle-class units whose def
+Engine extension DLL for Call to Arms: Gates of Hell (GEM; checked on 1.069) that makes **fauna** - vehicle-class units whose def
 carries `{props "fauna_main"}` - behave like infantry in the HUD and in squads. Split out of GEM ScriptExt 0.7.0 (the fauna
 features were removed from ScriptExt in 0.8.0); the two DLLs patch different engine sites and load together.
 
@@ -27,13 +27,14 @@ fails only turns its feature off (see `gem_fauna.log`).
 | direct-control HUD: health and stamina rows (human view icons) instead of fuel and speed for fauna | `fauna_dc_hud`, `dc_health_icon`, `dc_stamina_icon`, `dc_vehicle_icon_1/2` | local (game, editor) |
 | over-head marker (the shield) picked by a def prop: `{props "icon_<name>"}` -> `interface/scene/squad/icon_<name>_00/_01/_02` (no faction part); any non-human unit, fauna or vehicle (0.12.2; fauna only before) | `fauna_head_icon` | local (game, editor) |
 | height of that marker from a def prop: `{props "iconheight_<N>"}` = N units above the unit's origin instead of the engine's 80 (any non-human unit; e.g. a tall walker); was the separate GEM IconHeight 0.1.0 | `icon_height`, `icon_height_prop=iconheight_`, `icon_height_default=80` | local, display only (game, editor) |
-| stamina bar in the vehicle panel (`bar_stamina` / `txt_stamina` / `pnl_stamina`) for fauna with a vitality `{Stamina}` block | `fauna_stamina_bar`, `stamina_bar_name`, `stamina_text_name`, `stamina_panel_name` | local |
-| direct control (foot chassis): a fauna walks into soldiers (ram / run over) and objects (crush) instead of stopping at their edge like a soldier; obstacles are tested with the fauna's own pather class (its obstacleID), not the soldier's | `fauna_dc_contact`, `fauna_dc_crush_objects`, `fauna_dc_pather` | **simulation** |
+| stamina bar in the vehicle panel (`bar_stamina` / `txt_stamina` / `pnl_stamina`) and the direct-control stamina row, only for fauna whose def has a vitality `{Stamina}` block (0.14.8: no more 100 / 100 bar for fauna without one) | `fauna_stamina_bar`, `stamina_bar_name`, `stamina_text_name`, `stamina_panel_name` | local |
+| direct control (foot chassis): a fauna walks into soldiers (ram / run over) and into the objects its pather class can crush (the engine's `can_crush` rule, 0.14.1) instead of stopping at their edge like a soldier; every other object pushes it back; obstacles are tested with the fauna's own pather class (its PatherID), not the soldier's; the fauna stays simulated, so `{on contact}` fires on it and on what it touches as under AI (0.14.2) | `fauna_dc_contact`, `fauna_dc_crush_objects`, `fauna_dc_pather`, `fauna_dc_simulate` | **simulation** |
+| a fauna keeps its own collider profile (`{collider "fauna"}`, `"tank.medium"`, ...) when it is taken into direct control and when it is let go: the engine's foot chassis would make it `human_tpc` / `human`, which cannot start a contact with soldiers, constructions, trees or other fauna - this is what the mod's ramming by size (`{on contact}`: `effector "fauna_size<N>"`, `ram_stuff`) needs (0.14.6) | `fauna_keep_collider` | **simulation** |
 | AI-controlled fauna do not contact (ram / crush / push) allied units - enemies and neutrals only | `fauna_ai_ally_contact`, `fauna_ai_ally_contact_vehicles` | **simulation** |
 | AI fauna get out of the way of bigger moving units (`{props "fauna_size<N>"}`), like soldiers dodge vehicles | `fauna_dodge*`, `fauna_size_prop` | **simulation** |
 | soldiers do not get out of the way of small fauna: `fauna_size1` and `fauna_size2` no longer make a soldier run aside like a vehicle does (0.14.0) | `fauna_soldier_flee_min_size=3` | **simulation** |
 | `{extender "vitality"}` (Health) on a wheel/track/human_carrier chassis no longer kills the game (any unit, not only fauna) | `vitality_any_chassis` | **simulation** |
-| diagnostics | `crash_log`, `ui_debug`, `fauna_sprint_debug` | - |
+| diagnostics | `crash_log`, `ui_debug`, `fauna_sprint_debug`, `fauna_dc_trace` (off) | - |
 
 Mod side: the vehicle panel layout (`GameVehiclePanelView.xml`) needs a progress bar `bar_health` (copy it from the
 human panel), optionally a text `txt_health` and a container `pnl_health`. Fauna defs carry `{props "fauna_main" ...}`;
@@ -71,6 +72,12 @@ src/fx/crashlog.c   vectored exception log, ExitProcess/TerminateProcess IAT tra
 src/fx/headicon.c   find_head_icon / install_head_icon: the over-head marker name builder (entry hook), icon_<name> prop
 src/fx/iconheight.c find_icon_height / install_icon_height: the marker's height add in the eButtonActor update
                     (`addss xmm0,[80.0]` -> call stub), iconheight_<N> prop
+src/fx/contact.c    find_contact / install_contact: the direct-control collision step (volume test, pather class);
+                    find_crush_info: the engine's can_crush rule (obstacle types, pather profiles) for the object rule
+                    and the crush log (0.14.1); find_keep_collider / install_keep_collider: the foot chassis'
+                    control-mode handler, a fauna keeps its collider profile (0.14.6); find_ally_filter /
+                    install_ally_filter: the physics contact pair; find_contact_cands, find_dc_trace /
+                    install_dc_trace: the contact trace (diagnostics, off by default)
 src/fx/dodge.c      find_dodge / install_dodge: the vehicle brain's crush condition by size (AI fauna dodge bigger
                     units); find_soldier_flee / install_soldier_flee: the soldier crush scanner's threat test (0.14.0)
 src/fx/main.c       init order: tag ctor + prop cond -> squads (sim: elect, formation) -> pace + sprint -> vitality -> bandages -> UI
@@ -199,6 +206,14 @@ breed's `{extender "vitality" ...}`, e.g. (all four load columns equal: the load
 Copy `bar_stamina` (and optionally `txt_stamina`, a container `pnl_stamina`) from the human panel into the vehicle panel
 layout to see it; GEM Fauna fills them for fauna with a stamina block and hides them otherwise.
 
+How a block is told apart (0.14.8): the engine's constructor gives every vitality extender stamina 100 / 100 and an
+empty block, and `{Stamina}` is read straight into the extender (`find_stamina_block`: the reader is the only function
+that references `movement_limits`; it writes max, current, the load columns, the inc table and the movement_limits vector
+relative to the stamina max). A fauna shows stamina when its extender has a movement limit, an inc value other than 0, or
+a max other than the engine's default (100). A def without `{Stamina}` matches none of them; so does a block that sets
+nothing but max 100 - it changes nothing in the game either. 0.14.7 showed every fauna with a max above 0, which is every
+fauna. `fauna_stamina_bar=0` hides the stamina row in the panel and in the direct-control HUD for every fauna.
+
 ## Double-click sprint - how it works
 
 The move action picks the walk/run mode from `MODE_TABLE[run/walk + chassis kind + 2 * (unit in running mode)]`; in walk
@@ -235,7 +250,8 @@ In direct control a vehicle-class unit gets `GameControl::eVehicleView` (`vehicl
 code: two rows {panel, picture, text, loc key} at view+0x190 and view+0x1E0 - fuel (from a fuel chassis; a foot chassis
 has none, so the text stayed empty) and speed ("14 km/h (Ground)"). vt slot 2 (event 1 = the view's timer) runs Update;
 GEM Fauna runs after it: for a fauna, row 1 gets the health icon (`/interface/scene/human_view/health`) and "cur / max",
-row 2 the stamina icon and "cur / max" (row hidden when the def has no Stamina block). Any other vehicle gets the fuel and
+row 2 the stamina icon and "cur / max" (row hidden when the def has no Stamina block - 0.14.8, as the panel's stamina bar
+above). Any other vehicle gets the fuel and
 speed icons back. No layout change is needed (the view has no XML).
 
 ## Over-head icon (0.8.0, any non-human since 0.12.2) - how it works
@@ -309,6 +325,287 @@ call after the `human_tpc` load) is redirected to the fauna's own pather class: 
 own query builder reads (`movzx edx,byte [rdx+X]` before the query init). `fauna_dc_pather=human` keeps the engine's
 class, `off` skips the step (the fauna then moves exactly like under AI: terrain grid only, nothing pushes it back).
 The log names what a controlled fauna touches and what pushes it back (first 8 of each).
+
+### Which objects break, and the object rule (0.14.1)
+
+Nothing in the DLL breaks an object. An object goes down when its own script says so on the engine's `contact` event,
+and for most constructions that script is `{on contact {if can_crush {call "break"}}}` (fences, posts, sheds, sandbags,
+construction parts, towers, the mod's `40k_construction/building.inc`). `can_crush` is
+`Interaction::eCondition_Can_Crush`:
+
+- the effector is an actor and the object does not carry the entity flags `0x18000`;
+- the object's obstacle type (def `obstacleID`, `set/registry/obstacles.reg`) has a cost below 100000 for the
+  effector's pather class (def `PatherID`, `set/pather.set`; a `-1` in the file is stored as 100000), or the
+  effector's profile is a `BattleCrusher` and the type has `flag_crush_in_battle`.
+
+So "which fauna rams what" is the obstacles.reg table, per pather class - the same numbers the AI path uses. Scripts
+that do not ask `can_crush` do not follow it: a tree (`flora.inc`, the mod's `40k_flora/flora_specifics.inc`) only
+falls for `{if effector "tank"}`, `"airborne"` or `"fauna_CH_bloodcrusher"`, whatever the class - any other fauna
+only shakes it.
+
+Before 0.14.1 the wrapper let a controlled fauna into every object once the step found its target blocked - and since
+0.11.0 the target is only blocked for things the fauna's class cannot pass. The fauna therefore walked through walls,
+wrecks and rocks, and nothing broke. Now the wrapper asks the `can_crush` rule for each object the step meets
+(`crush_answer` in `contact.c`, the same reads as the engine's condition): an object the class can crush is walked into
+and the contact breaks it, any other one is left to the engine's volume test and pushes the fauna back.
+`fauna_dc_crush_objects=2` keeps "every object", `0` none. If the rule cannot be read the old behaviour stays and the
+start-up line says so.
+
+`find_crush_info` reads everything from the engine's code: the condition by RTTI, in its slot 1 the object's obstacle
+type byte (+0xA3A), the refusing flags (+0x1C0), the type getter (types vector, 0x40 bytes a type: name, flags +0x20,
+cost vector +0x28) and the profile flags (+0xF0); the profiles vector and its stride (0xF8) from the function the
+collision step calls with `"human_tpc"`. `find_pair_volumes` finds the pair function's two volume tests
+(`[pair+0x90]`, `[pair+0x98]`: bit 0x20 of +0x28 clear and bit 5 of +0xC set, else no contact event).
+
+**Crush log.** For every object a fauna touches (physics contact pair; direct control or AI) or meets in the collision
+step, once per object, class and stage (40 lines for direct control, 20 for AI). The format (numbers are examples):
+
+```
+crush: fauna <ptr> in direct control touches object <ptr> (props: construction fence): obstacle type 12 "construction":
+       cost 30 for pather class 39 "creature_med" -> can_crush YES; contact events: sent to both
+crush: fauna <ptr> in direct control is stopped by object <ptr> (props: ...): obstacle type 5 "unbreakable":
+       blocked (-1) for pather class 39 "creature_med" -> can_crush NO (obstacles.reg gives this class no way through this type)
+```
+
+`touches` + `can_crush YES` + `contact events: sent` on an object that still stands means its script wants something
+else than `can_crush` (look up its props in `set/interaction_entity`). `NO contact event` means the model's volume has
+no `contact` flag. No `touches` line at all for an object the fauna stands in means the engine made no contact pair:
+`set/colliders.set` (`CollideWith` of the fauna's `collider` and of the object's).
+
+`tests/crush_rule_test.c` runs the rule, the collision-step wrapper, the log and the 0.14.2 simulation switch on a
+fake engine (96 checks).
+
+### No contact events in direct control (0.14.2)
+
+Observed with 0.14.0: a controlled fauna walked through trees and fences and neither its own `{on contact}` nor theirs
+ran; the log showed the engine's contact pair function for it only in rare bursts of a few calls.
+
+The scene keeps a list of "simulated" entities and, each step, calls slot 22 of every one of them
+(`eGameEntity`, editor exe+0x5A28A0): it walks the entity's contact candidates, builds the contact pairs
+(collider profiles, exe+0x5AD8E0), tests the volumes and sends the contact events. An entity is on that list while
+bit 14 of its state flags (entity+0x38) is set. The bit is written by one update function U (editor exe+0x5823E0):
+unless bit 9 is set it asks the virtual `NeedSimulation()` (vtable +0xF8, slot 31), stores the answer, and queues the
+entity (Q, the only writer of bit 15). An entity that leaves the list is flagged as resting (bit 2 of entity+0x1C0),
+and a resting entity starts no pair of its own - a pair is then only made when the *other* side is simulated and its
+collider's `CollideWith` names it (a rolling barrel does; a tree or a fence never does).
+
+`eActor::NeedSimulation` (editor exe+0x67EDA0): for a vehicle-class actor with a brain an actor flag, else busy
+animation, the chassis' own answer (wheel / track: "is moving"; the foot chassis answers for a stamina state only),
+a running order, a few physics states. A soldier is always simulated. A fauna is vehicle-class on a foot chassis: with
+an order it is simulated; in direct control - by this reading of the code, not yet seen in game - it is not. The log
+settles it: the `dc simulate:` line below is written when a controlled fauna is found not simulated.
+
+GEM Fauna hooks slot 31 of the `eActor` vtable: after the engine's own answer, a fauna whose chassis is in manual
+control (chassis+0x18) is simulated. The collision step (which only runs while the player moves the fauna) calls U
+once when it finds the fauna not simulated, so the switch does not wait for the engine's next re-evaluation. Nothing
+else changes: candidates, pairs, volume tests, events and the push-apart resolve are the engine's. A unit in manual
+control counts as movable there, so a controlled fauna is now pushed back by what does not give way (as a vehicle in
+direct control is) - a tree that does not fall for it included; `NoContactWith` in `set/colliders.set` exempts a
+collider from that push without stopping the events (the vanilla `cannon` profile does it for `tree`).
+`fauna_dc_simulate=0` switches the hook and the call off. The finder: Q by its bytes (`bts ecx,0Fh ; mov [rdx+38h],
+ecx`, unique), U as Q's only caller, the slot from U's `call [rax+0F8h]`, `eActor` by RTTI.
+
+**Probe.** Every 2 s a fauna is moved in direct control:
+
+```
+dc probe: fauna <ptr> (pather class 39) moved in direct control for 2000 ms: simulated; contact pairs run by the
+          engine: 14 with objects (14 sent contact events), 0 with units; collision step: let into 0 object volume(s), stopped by 2
+```
+
+and once per fauna `dc simulate: fauna <ptr> in direct control was not simulated by the engine (...) - simulation
+switched on`. `NOT simulated` or `0 with objects` while it stands in an object means the cause is elsewhere.
+
+### Direct-control ram (0.14.3)
+
+0.14.2 ran in game on Dec 11-12 2026 and its probe disproved the section above. Three fauna (pather classes 23 and
+39), about 40 probe lines: `simulated` on every one, never switched on by the dll, and
+`contact pairs run by the engine: 0 with objects (0 sent contact events), 0 with units` on every one. The scene walks
+one queue of simulated entities twice per quant - the contact step (slot 22) and the update (slot 23: brain, chassis,
+that is the movement) - so a unit that moves has its contact step run. What it does not get is contact pairs. The
+pair filter (editor exe+0x5AD8E0), the relative-movement test and the volume tests (exe+0x5AE110) all pass on paper
+for a moving fauna and a fence; where the engine drops them (most likely the candidates of the broadphase) was not
+found. 0.14.3 does not depend on it:
+
+- The collision step (exe+0x6DD380) only looked at the volumes in front of the unit where its pre-test said the spot
+  is blocked for the pather class (`cost >= 100000`). For a fauna in direct control the pre-test is now answered
+  "blocked" (`fx_step_cost`), so the step always looks. At a spot that is not really blocked the wrapper pushes back
+  nothing - movement is as in 0.14.2 - it only notes the objects (`fx_vol_hit`, `ram_add`).
+- After the chassis step that moved the fauna (`fx_foot_step`, eChassisFoot vtable slot 32) every noted object is
+  handed to the engine's contact candidate handler (the function the contact step calls per candidate) as a candidate
+  of kind 0. The engine does the rest: collider filter, contact pair, volume tests, `{on contact}` on both sides,
+  push-apart. Objects only; units are not handed over (their own contact step makes those pairs).
+- The hand-over happens in the update phase, not in the contact phase. A list is only used in the step that noted it.
+- `fauna_dc_simulate` defaults to 0 now.
+
+Log (first 12 objects, then the counts every 2 s of movement):
+
+```
+ram: fauna <ptr> in direct control - object <ptr> handed to the engine's contact handler: contact pair run (volumes touch) (...)
+dc probe: fauna <ptr> (pather class 39) moved in direct control for 2000 ms: simulated; the engine's own contact step:
+          0 candidate(s), 0 of them objects; ram: 31 object(s) handed to the engine's contact handler, 12 of them got
+          a contact pair; contact pairs run by the engine: 12 with objects (12 sent contact events), 0 with units; ...
+```
+
+Reading it: `ram: 0 object(s)` while walking into things = the collision step saw no object volume. Objects handed
+but `0 of them got a contact pair` = the engine's filter or volume test refused (the `ram:` line names the resting
+flags). Pairs with `0 sent contact events` = contact is off on a volume (the `crush:` lines say which). The
+`0 candidate(s)` figure is the engine's own side: if it stays 0 the engine never offered the fauna anything.
+
+Not run in game. Not known: how the engine's push-apart treats a driven fauna against an object that does not break.
+
+### Contact trace (0.14.4)
+
+0.14.3 ran in game on Dec 12 2026 (a carnifex, pather class 39, 70 s of driving). What its log showed:
+
+- The hand-over works as a mechanism: objects handed to the engine's candidate handler got contact pairs and events
+  (`ram 46 (pair 25)`, `100 with objects (100 sent contact events)`).
+- But the only objects the collision step ever met were the mod's melee checker dummies (props `contactor ...`,
+  obstacle type 255). In every interval without a melee attack: `let into 0 object volume(s), stopped by 0`.
+- The engine's own contact step had candidates for the driven fauna on every frame (`488 candidate(s), 234 of them
+  objects` per 2 s) and built no contact from them.
+
+So two things are unknown: which objects the engine offers the fauna, and at which of its tests they are dropped.
+0.14.4 adds a trace that answers both, and nothing else in the simulation:
+
+- `trace_cand` (inside the candidate hook `fx_cand`): for a candidate of a fauna - a driven fauna's objects and
+  units, an AI fauna's objects - it asks the engine's collider filter both ways (exe+0x5AD730, read-only), lets the
+  engine's handler run, and sees through `fx_vol_step` (redirect of the pair constructor's call of the volume step
+  exe+0x5AE110) whether a pair was built and whether the pair function ran.
+- One line per pair of entities and outcome:
+
+```
+dc trace: fauna <p> - object <p> (props: construction fence wood): obstacle type 6 "construction": cost 30 for pather
+          class 39 "creature_med" -> can_crush YES; candidate kind 0; fauna not resting, other resting, not simulated;
+          collider filter fauna->other yes, other->fauna no; pair built: relative speed (0.000 -1.250 0.000), manual
+          1/0, movement bits 0/0; volumes that can make contact: fauna 6 of 8, other 1 of 1; pair function not reached
+          (no relative movement, or no two volumes touch); origins 2.4 m apart
+```
+
+  Outcomes: `left to the other entity's own contact step` / `NO contact pair built (...)` / `pair built: ... pair
+  function not reached` / `pair function RAN n time(s)`. `ai trace:` is the same for an AI fauna's objects.
+- Objects without an obstacle type are no longer noted or handed over by the ram, and never traced.
+
+### Contact trace, both sides (0.14.5)
+
+What is wanted (Dec 12 2026): a fauna on a foot chassis rams obstacles and soldiers by its size. The mod's scripts do
+the ramming in `{on contact}` (`40k_human.inc`: `effector "fauna_size<N>"` -> blood, damage, knock-out;
+`40k_fauna.inc`: `ram_stuff` for trees, posts, fences, sandbags, foxholes), so the feature needs the engine's contact
+events between the fauna and those. No log up to 0.14.3 shows one contact pair of a fauna with a soldier or a map
+object - driven or under AI - only with melee checker dummies and with other fauna.
+
+Read from the engine for this version (editor 1.069; game and server have the same code):
+
+- The broadphase (exe+0x600080) keeps, per entity, a list of the entities whose bounds overlap its own (added on
+  "enter", removed on "leave"; proxy at entity+0x5A0, list at +0xA0, entries `{kind, pad, other proxy}`). An entity is
+  told about another when its mask (+0x34) meets the other's group (+0x30): actors have group 3 / mask 1, plain game
+  entities group 1 / mask 0. A pair of two actors is listed on both sides: `kind 0` on one, `kind 1` on the other.
+- The contact step (exe+0x5A28A0) walks that list every quant and calls the handler exe+0x5AD8E0 per entry. `kind 1`
+  entries are left alone while the other entity is simulated (it holds the `kind 0` entry and handles the pair in its
+  own step). So a soldier - fauna pair may be handled in the soldier's contact step, with the soldier as the pair's A.
+- The handler asks the collider filter exe+0x5AD730 for (A, B) unless A rests, then for (B, A) unless B rests; then
+  the link test, the pair constructor exe+0x5ADF30 and the volume step exe+0x5AE110: skipped when the two do not move
+  against each other (speed components <= 1e-5) and neither is in manual control with movement bits (`chassis+0x48 &
+  3`; the foot chassis' manual simulation sets 0x10 / 0x20 there, not those two); else every volume of A against every volume of B
+  that is not switched off and has contact or touch, overlap test exe+0x620D50, pair function exe+0x5AEB20.
+- Apart from those manual flags, nothing in that chain looks at the chassis type or at direct control, and the mod's
+  collider profiles pass the filter (`fauna`, `tank.*`: `CollideWith ... human construction tree ...`). Where it stops for a fauna and a soldier
+  or an object is not known from reading; the trace has to show it.
+
+0.14.4's trace only followed entries in the fauna's own contact step. 0.14.5:
+
+- follows an entry with a fauna on either side (`trace_want`: `fromOther` = the fauna is the candidate, the contact
+  step is the other entity's); the line names the fauna first either way, reports the filter, manual flags and volumes
+  by role, and ends with `in the fauna's own contact step` or `in the other entity's contact step (fauna simulated)`;
+- follows soldiers under AI too (`ai trace: fauna <p> - soldier <p>`), 16 lines; in direct control 30 soldier lines
+  and 12 lines for other fauna / vehicles, objects as before; 90 + 40 lines in all;
+- `pair function RAN n time(s): contact events sent in k[, j dropped by this dll's ally filter
+  (fauna_ai_ally_contact=0)]` - `k` = calls where both volumes have contact and are switched on (the engine sends the
+  events only then), `j` = calls this DLL's own AI-ally filter kept from the engine (same player or allied: in the
+  editor every unit of one player is an ally);
+- the `dc probe:` line also counts soldiers among the driven fauna's candidates, pairs with soldiers, and what the
+  collision step's scene trace returned (`tested n volume(s), m of them soldiers'`).
+
+Still read-only. Not run in game.
+
+### The cause: the foot chassis replaces the collider profile (0.14.6)
+
+0.14.5 ran in game on Dec 12 2026: a carnifex (`fauna_size5`, def collider `tank.medium`) driven among hormagaunts,
+then left to the AI next to soldiers. Every trace line of the carnifex:
+
+```
+dc trace: fauna <carnifex> - unit <hormagaunt>: ... collider filter fauna->other no, other->fauna yes; NO contact pair built
+ai trace: fauna <carnifex> - soldier <p>: ...   collider filter fauna->other no, other->fauna no;  NO contact pair built
+```
+
+`tank.medium` has `CollideWith ... "fauna" ... "human" ...` in `set/colliders.set`, so the filter (exe+0x5AD730:
+`A.CollideWith` must hold `B.ColliderId`) should say yes. It says no because the carnifex no longer has that profile:
+
+- `eChassisFoot` vtable slot 64 (game exe+0x85FA00, editor exe+0x6DAFF0, server exe+0x671AC0) is the chassis'
+  control-mode handler. `SetManual` (editor exe+0x6CFFD0) calls it whenever the manual-control mode changes:
+  `if (chassis.entity && chassis.manual != mode) { chassis.manual = mode; vt[64](); }`.
+- The base part (exe+0x6D0C70) clears the movement keys. The foot chassis then picks a collider profile **by name** -
+  `"human_tpc"` in manual control, `"human"` otherwise - looks it up (exe+0x5AAEF0) and writes it to `entity+0x588`.
+  It also switches the ram volume and selects the obstacle `"impassable"` in manual control.
+- No other place looks a unit's collider up by name at run time: the other four lookups are the def loader
+  (`{collider}`), the third-person camera (`tpc_camera`), locally spawned entities (`local`) and a `nothing` default.
+- `human` / `human_tpc`: `{CollideWith "bush" "mine.ap" "mine.ap.grenade"} {NoContactsAtAll}`. A unit with it starts a
+  contact pair with nothing else; only a unit whose own `CollideWith` holds `"human"` (vehicles, small fauna) still
+  gets a pair with it - which is why the never-driven hormagaunts passed the filter towards the carnifex and the
+  carnifex passed it towards nobody.
+
+So: a fauna on a foot chassis works as its def says until the player takes it into direct control once; from then on
+it is a soldier for the collider filter - in direct control and afterwards under AI. No contact pair, no
+`{on contact}`, no ramming.
+
+Fix (`fauna_keep_collider=1`, `find_keep_collider` / `fx_foot_control` in `src/fx/contact.c`): the handler is hooked
+in the eChassisFoot vtable; for a fauna (`foot_fauna`: fauna props, cached per def) the profile it had before the call
+is written back after it. Soldiers keep the engine's behaviour, and so does everything else the handler does. Finder:
+the vtable slot whose function loads `"human_tpc"` and `"human"` (`lea` + `cmovne`) and stores `rax` to
+`[entity + collider]`; the offset must be the collider filter's.
+
+Consequences:
+
+- The engine's own contact step now builds the pairs of a driven fauna, so the 0.14.3 hand-over is off by default
+  (`fauna_dc_ram=0`); the candidate hook of the probe and the trace is installed by itself (`install_cand_probe`).
+- In direct control this DLL's ally filter does not apply (it never did): a driven fauna contacts its own side too,
+  like a driven tank. The scripts' damage is still refused for allies by the engine (`health_damage_*`: no damage from
+  the victim's own side); what else the handler does (blood, knock-out) runs.
+- Not hooked: other chassis classes that reuse the foot chassis (the vtable of `eChassisFoot` only).
+- The trace lines now name both collider profiles: `colliders "tank.medium" / "human"`.
+
+0.14.6 in game (Dec 12 2026, 16:37, editor): the fix did not switch on. `gem_fauna.log` said `keep collider: the foot
+chassis' control-mode handler was not found (0 candidates, collider +0x0)` and `fauna keeps its collider OFF (engine
+code not recognised)`; the one trace line of that run shows the carnifex with its own profile, never driven
+(`colliders "tank.medium" / "human"; collider filter fauna->other yes`). The finder walked the eChassisFoot vtable
+(76 slots in 1.069) until the first slot that does not point into the exe, meant as the end of the table - and in game
+this DLL's own sprint hooks sit in slots 44 and 45 by the time it runs, so it stopped there and never looked at slot
+64. The offline check found the handler because it has no hooks in.
+
+0.14.7: a slot that holds code of another module is passed over and only a value that is not code ends the table
+(`is_code` in `src/fx/core.c`: the exe's `.text`, or committed executable memory); the same in the walk for the step
+function in `find_dc_ram` (it found slot 32 only because 32 comes before 44). The offline check
+(`src/fx/test_main.c`) now runs both walks a second time with slots 44, 45 and 32 replaced the way they are in game,
+a third time with the handler's own slot replaced (must be refused), and again on the plain table; run against the
+0.14.6 walk it fails. The log line of the hook takes "enters / leaves direct control" from the foot chassis' own
+field. Nothing else is changed.
+
+Not run in game: the hook itself (`fx_foot_control`) has never run in a game or editor process.
+
+### What stayed (0.14.8)
+
+With the collider profile kept (0.14.6 / 0.14.7) the engine's own contact step builds the pairs: Gustavo's run of
+0.14.7 (Dec 13 2026) showed a driven carnifex keeping `tank.medium`, getting contact pairs and contact events with
+hormagaunts, being pushed back by the fauna that did not give way, and a tree getting its contact events. 0.14.8 took out
+what was built on the wrong guesses before that:
+
+- the 0.14.2 simulation switch (`fauna_dc_simulate`, `eActor::NeedSimulation` hook) - the engine simulates a moving
+  unit itself;
+- the 0.14.3 hand-over (`fauna_dc_ram`: the step's pre-test answered "blocked", the objects handed to the engine's
+  contact handler a second time after the chassis step) - it would give an object two contact pairs per step;
+- the probe (`fauna_dc_probe`, `dc probe:` lines).
+
+The contact trace stays in the code, off by default (`fauna_dc_trace=0`); it now hooks the engine's candidate loop
+itself while on. `fauna_dc_crush_objects=2` (every object) is gone - it is what let a driven fauna walk through walls.
 
 ## AI fauna and allies (0.11.0)
 
@@ -388,6 +685,64 @@ unit is no threat. What does not change:
 `tests/soldier_flee_test.c` checks the rule on fake units with the real `dodge.c` and `fauna.c`.
 
 ## History
+- 0.14.8 - Dec 13 2026: clean-up after 0.14.7 worked in game, and the stamina bar.
+  - **Stamina bar / direct-control stamina row only for fauna whose def has a vitality `{Stamina}` block**
+    (`fauna_stamina`, `find_stamina_block`). The engine gives every unit 100 / 100 without one, so 0.14.7 showed a
+    stamina bar for every fauna. `fauna_stamina_bar=0` works again (0.14.x read the key and did nothing with it).
+  - Hook originals: `install_contact`, `install_ally_filter`, the dodge, sprint, head icon, squad leader and auto
+    bandage installers kept the engine's original in a local and stored it after the hook was live, so a thread that
+    reached the hook in between would have called NULL - or, for the ElectLeader entry hook, ElectLeader's own hooked
+    entry, i.e. itself. Each installer now gives `redirect_call` / `vt_hook` / `install_jmp5` the hook's own original,
+    filled before the code is changed. Only matters if game threads already run while the DLL starts.
+  - Direct-control collision step: the can_crush rule is read before the step is hooked (before, the first steps
+    could let a fauna into every object).
+  - Taken out: the 0.14.2 simulation switch, the 0.14.3 hand-over and the probe (`fauna_dc_simulate`, `fauna_dc_ram`,
+    `fauna_dc_probe` are no longer read; see "What stayed"), `fauna_dc_crush_objects=2`, `fauna_auto_bandage_who=legacy`
+    (both now mean the default), the "new since 0.12.3" log block, the `gem_iconheight.dll` check. `fauna_dc_trace`
+    now defaults to 0. `src/fx/sqview.c` is still not built (since 0.12.2) and can be deleted.
+  - Tests: `tests/stamina_bar_test.c` (new); `tests/crush_rule_test.c` lost the sections of the removed code and got
+    one for the collision step and the hooks' originals; its fake collider profile was 16 bytes for a 0x88-byte
+    profile (ASan found it once the layout moved).
+- 0.14.7 - Dec 12 2026: 0.14.6's fix did not switch on in game - `fauna keeps its collider OFF (engine code not
+  recognised)`. Its finder took the first vtable slot this DLL had already replaced (the sprint hooks, 44 and 45) for
+  the end of the eChassisFoot vtable and never reached the control-mode handler in slot 64. Replaced slots are passed
+  over now (`is_code`), also in the walk for the step function; the offline check replays the in-game order of hooks.
+- 0.14.6 - Dec 12 2026: **a fauna keeps its own collider profile** (`fauna_keep_collider=1`). The engine's foot
+  chassis replaces a unit's collider by `human_tpc` / `human` (by name) on every change of the control mode, so a
+  fauna that was driven once could start no contact with soldiers, objects or other fauna any more - found with the
+  0.14.5 trace (`collider filter fauna->other no` on every line of a driven carnifex). `fauna_dc_ram` now defaults to
+  0 (the engine's contact step does it); trace lines name both collider profiles; log lines up to 1535 characters.
+- 0.14.5 - Dec 12 2026: the contact trace follows a pair with a fauna on either side (0.14.4 only looked inside the
+  fauna's own contact step; the engine may handle a soldier - fauna pair in the soldier's), soldiers under AI too, and
+  says how often the pair function sent contact events and how often this DLL's ally filter dropped the pair. Probe
+  line: soldiers among the candidates, pairs with soldiers, volumes the collision step tested. Diagnostics only: the
+  cause of the missing fauna - soldier / fauna - object contacts is still not known.
+- 0.14.4 - Dec 12 2026: contact trace (`fauna_dc_trace=1`): `dc trace:` / `ai trace:` lines say for a fauna's
+  contact candidates what the other entity is and where the engine's contact code ends for it (`find_dc_trace`,
+  `trace_cand`, `fx_vol_step` in `src/fx/contact.c`). Diagnostics only. The direct-control ram no longer hands over
+  objects without an obstacle type (0.14.3 gave the melee checker dummies extra contacts). 0.14.3's log: the
+  hand-over works, but the collision step met no map object in 70 s, and the engine's own step had candidates on
+  every frame and made no contact.
+- 0.14.3 - Dec 12 2026: direct-control ram. 0.14.2's probe showed a driven fauna simulated and still without a
+  single contact pair. The collision step now always looks at the volumes in front of a fauna in direct control
+  (pre-test answered blocked, `fx_step_cost`), and the objects it does not push the fauna out of are handed to the
+  engine's contact candidate handler after the chassis step (`fx_foot_step`, `find_dc_ram` in `src/fx/contact.c`).
+  ini `fauna_dc_ram=1`, `fauna_dc_probe=1`; `fauna_dc_simulate` now 0. The crush log no longer spends its lines on
+  objects without an obstacle type (the mod's melee checker dummies). Not built or run in game by its author.
+- 0.14.2 - Dec 6 2026: a fauna in direct control gets contact events. The engine does not simulate a vehicle-class
+  unit on a foot chassis without an order, so in direct control its contact step never ran: nothing it walked into
+  got `{on contact}`, and neither did the fauna. `eActor::NeedSimulation` (vtable slot 31) now says yes for a fauna
+  in manual control and the collision step switches the simulation on through the engine's update function
+  (`find_dc_sim`, `fx_need_sim`, `dc_sim_step` in `src/fx/contact.c`); ini `fauna_dc_simulate=1`. New `dc probe:` /
+  `dc simulate:` log lines. Not built into a launcher between 0.14.1 and this.
+- 0.14.1 - Dec 6 2026: direct control - a fauna is only let into the objects its pather class can crush. The wrapper
+  of the collision step's volume test asks the engine's `can_crush` rule per object (`find_crush_info`,
+  `crush_answer` in `src/fx/contact.c`); before, every object was let in once the step found the target blocked, which
+  since 0.11.0 means the objects the class can not crush: a controlled fauna walked through walls and wrecks and
+  nothing broke. `fauna_dc_crush_objects`: 1 = by class (new meaning), 2 = every object (old), 0 = none. New crush log
+  (`crush: ...` lines: props, obstacle type, cost for the class, the `can_crush` answer, whether contact events are
+  sent). The first-8 contact lines no longer repeat the same object. No change for AI-controlled fauna.
+  `tests/crush_rule_test.c`.
 - 0.14.0 - Dec 6 2026: soldiers do not get out of the way of small fauna. The soldier crush scanner's threat test
   (`Actor::eCrushScannerVehicle` slot 4, vtable hook in `src/fx/dodge.c`) answers no for a fauna with `fauna_size1` or
   `fauna_size2`; ini `fauna_soldier_flee_min_size=3` (1 = off). Reason: soldiers kept running away from small fauna as

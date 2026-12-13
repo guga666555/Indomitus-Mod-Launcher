@@ -26,6 +26,8 @@ static uint32_t g_entDefOff = 0x548;
 static uint32_t g_propBegOff = 0x330, g_propEndOff = 0x338;
 static uint32_t g_actorOff, g_vitOff; static int g_okVit;
 static void **g_vtVitality;
+static uint32_t g_stamMaxOff, g_stamCurOff, g_stamIncOff, g_stamLimitsOff; static int g_stamBlockOk, g_stamDefaultKnown, g_wantStaminaBar = 1; static float g_stamDefaultMax;
+#define STAM_INC_N 20                                         /* 0.14.8: fauna.c's stamina rule (engine.c globals) */
 typedef uint32_t DWORD;
 static DWORD GetCurrentThreadId(void) { return 1; }
 /* Tag::Tag(const char*): the id of a name is its hash (the DLL only compares ids) */

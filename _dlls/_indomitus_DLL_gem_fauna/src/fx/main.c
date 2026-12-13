@@ -56,8 +56,11 @@ static void init(HMODULE self)
     g_wantFaunaSprint = ini_int("fauna_sprint", 1);
     g_sprintDebug = ini_int("fauna_sprint_debug", 0);
     g_wantDcView = ini_int("fauna_dc_hud", 1);
+    g_wantStaminaBar = ini_int("fauna_stamina_bar", 1);              /* 0.14.8: read again - 0.14.x looked the key up and did nothing with it */
     g_wantContact = ini_int("fauna_dc_contact", 1);
-    g_contactObjects = ini_int("fauna_dc_crush_objects", 1);
+    g_contactObjects = ini_int("fauna_dc_crush_objects", 1) != 0;    /* 0.14.8: 0 or 1 (2, "every object", is gone: it walked through walls) */
+    g_wantKeepCollider = ini_int("fauna_keep_collider", 1);
+    g_wantDcTrace = ini_int("fauna_dc_trace", 0);                    /* 0.14.8: off by default */
     {
         char v[16]; ini_str("fauna_dc_pather", "own", v, sizeof v);
         for (char *c = v; *c; c++) if (*c >= 'A' && *c <= 'Z') *c += 32;
@@ -87,8 +90,8 @@ static void init(HMODULE self)
     {
         char v[256]; v[0] = 0; ini_str("fauna_auto_bandage_who", "all", v, sizeof v); v[sizeof v - 1] = 0;
         for (char *c = v; *c; c++) if (*c >= 'A' && *c <= 'Z') *c += 32;
-        g_autoWho = !strcmp(v, "legacy") ? AB_LEGACY : !strcmp(v, "no_direct_control") ? AB_NO_DIRECT : AB_ALL;
-        if (g_autoWho == AB_ALL && strcmp(v, "all")) logf_("auto bandage: fauna_auto_bandage_who \"%s\" not known (all / no_direct_control / legacy): using all", v);
+        g_autoWho = !strcmp(v, "no_direct_control") ? AB_NO_DIRECT : AB_ALL;
+        if (g_autoWho == AB_ALL && strcmp(v, "all")) logf_("auto bandage: fauna_auto_bandage_who \"%s\" not known (all / no_direct_control; \"legacy\" is gone since 0.14.8): using all", v);
     }
     g_autoBelowPct = ini_int("fauna_auto_bandage_below", 50);
     if (g_autoBelowPct < 1) g_autoBelowPct = 1; if (g_autoBelowPct > 99) g_autoBelowPct = 99;
@@ -137,23 +140,49 @@ static void init(HMODULE self)
                    g_okPace ? ", double-click run" : "; double-click run OFF: move order hook missing", g_sprintDebug ? " - sprint debug log on" : "");
     }
 
-    /* simulation: a direct-controlled foot fauna walks into soldiers / objects (contact: ram, crush) instead of being
-       pushed back like a soldier */
+    /* simulation: a direct-controlled foot fauna walks into soldiers and the objects its pather class can crush instead
+       of being pushed back like a soldier */
     if (!g_wantContact) logf_("fauna direct-control contact   off (ini)");
     else {
-        g_okContact = ((g_vtFoot && g_footManualOff) || find_fauna_sprint()) && find_contact() && install_contact();
-        logf_("fauna direct-control contact   %s%s", !g_okContact ? "OFF (engine code not recognised)"
+        g_okContact = ((g_vtFoot && g_footManualOff) || find_fauna_sprint()) && find_contact();
+        if (g_okContact) { find_crush_info(); g_okContact = install_contact(); }    /* 0.14.8: the can_crush rule is read before the step is hooked */
+        logf_("fauna direct-control contact   %s%s", !g_okContact ? "OFF (engine code not recognised, or the hooks did not install)"
               : g_dcPather == DCP_OFF ? "ON (no soldier collision step: moves like under AI, terrain grid only)"
-              : g_contactObjects ? "ON (walks into soldiers and objects: ram / crush)" : "ON (walks into soldiers: ram; objects push back - ini)",
+              : !g_contactObjects ? "ON (walks into soldiers: ram; objects push back - ini)"
+              : g_okCrushInfo ? "ON (walks into soldiers: ram, and into the objects its pather class can crush; the others push back)"
+              : "ON (walks into soldiers and EVERY object: the can_crush rule was not recognised)",
               !g_okContact || g_dcPather == DCP_OFF ? "" : g_dcPather == DCP_OWN ? " - obstacles: the fauna's own pather class" : " - obstacles: soldier pather class (ini)");
+    }
+    /* the contact step's candidate handler and collider filter: the keep-collider cross-check and the contact trace */
+    if (g_wantKeepCollider || g_wantDcTrace) find_contact_cands();
+    /* 0.14.6, simulation: the foot chassis replaces a unit's collider profile by "human_tpc" / "human" on every change of
+       the control mode - a fauna keeps its own, so the engine's contact code sees it as what its def says */
+    if (!g_wantKeepCollider) logf_("fauna keeps its collider       off (ini: a fauna on a foot chassis becomes \"human_tpc\" / \"human\" for the collider filter once it was in direct control)");
+    else {
+        int found = ((g_vtFoot && g_footEntOff) || find_fauna_sprint()) && find_keep_collider();
+        g_okKeepCollider = found && install_keep_collider();
+        logf_("fauna keeps its collider       %s", g_okKeepCollider ? "ON (direct control no longer replaces a fauna's collider profile by the soldier one: contact with soldiers, objects and other units as its own profile says)"
+              : found ? "OFF (hook did not install)" : "OFF (engine code not recognised)");
     }
     /* simulation: an AI-controlled fauna does not contact (ram / crush / push) allied units */
     if (g_wantAllyContact) logf_("fauna AI contact with allies   on (ini: engine behaviour)");
     else {
         g_okAlly = find_ally_filter() && install_ally_filter();
+        if (g_okAlly && g_okCrushInfo) find_pair_volumes();   /* 0.14.1: the crush log reads the pair's two volumes */
         logf_("fauna AI contact with allies   %s", !g_okAlly ? "OFF (engine code not recognised - allies are still contacted)"
               : g_allyVehicles ? "skipped (soldiers and fauna; allied vehicles still contacted - ini)" : "skipped (soldiers, fauna and vehicles)");
     }
+    /* diagnostics (0.14.4 - 0.14.6; off by default since 0.14.8): follow contact candidates with a fauna on either side
+       through the engine's handler (read-only) */
+    if (g_wantDcTrace) {
+        int found = find_dc_trace();
+        if (found) find_sim_flags();
+        g_okTrace = found && install_dc_trace();
+        logf_("fauna contact trace            %s", g_okTrace ? "ON (dc trace / ai trace lines: a fauna and a soldier or object, in either one's contact step - where the engine drops the pair)" : found ? "OFF (hooks did not install)" : "OFF (engine code not recognised)");
+    } else logf_("fauna contact trace            off (ini)");
+    logf_("fauna crush log                %s", !g_okCrushInfo ? "OFF (the can_crush rule was not recognised, or direct-control contact is off)"
+          : g_okAlly ? "ON (objects a fauna touches or meets: props, obstacle type, cost for its pather class, the can_crush answer)"
+          : "ON for the direct-control collision step only (fauna_ai_ally_contact=1: the contact pair is not hooked)");
     /* simulation: AI fauna get out of the way of bigger moving units (the vehicle brain's crush check, by size) */
     if (!g_wantDodge) logf_("fauna dodge bigger units       off (ini)");
     else {
@@ -175,8 +204,8 @@ static void init(HMODULE self)
     g_okVit = find_vitality();
 
     /* the stamina fields are found through the timer's direct SetStaminaMovementModeLimit call, which the vitality
-       patch below redirects: look them up first (used by the UI later) */
-    if (g_okVit) find_stamina_fields();
+       patch below redirects: look them up first (used by the UI later); 0.14.8: and which defs have a {Stamina} block */
+    if (g_okVit && find_stamina_fields()) find_stamina_block();
 
     /* simulation, any unit: a vitality extender on a non-foot chassis no longer kills the game */
     if (!ini_int("vitality_any_chassis", 1)) logf_("vitality on any chassis        off (ini)");
@@ -202,11 +231,9 @@ static void init(HMODULE self)
             if (!g_wantAutoBandage) logf_("fauna auto bandage             off (ini)");
             else if (g_okAutoBandage && g_autoWho == AB_ALL)
                 logf_("fauna auto bandage             ON (every fauna below %d%% health uses one, every %d s at most; fauna_auto_bandage_who=all)", g_autoBelowPct, g_autoCooldownS);
-            else if (g_okAutoBandage && g_autoWho == AB_NO_DIRECT)
+            else if (g_okAutoBandage)
                 logf_("fauna auto bandage             ON (fauna not in direct control below %d%% health use one, every %d s at most; fauna_auto_bandage_who=no_direct_control%s)", g_autoBelowPct, g_autoCooldownS,
                       (g_pairChassisOff && g_chManualOff) || (g_entChassisOff && g_footManualOff) ? "" : "; direct-control flag not found: direct-controlled fauna too");
-            else if (g_okAutoBandage)
-                logf_("fauna auto bandage             ON (AI-controlled fauna below %d%% health use one, every %d s at most; fauna_auto_bandage_who=legacy: as 0.12.3, a human player's fauna never does in multiplayer and conquest)", g_autoBelowPct, g_autoCooldownS);
             else logf_("fauna auto bandage             OFF (engine code not recognised)");
             if (g_healEventSecs <= 0) logf_("fauna healing events           off (ini)");
             else if (ev) logf_("fauna healing events           ON (interaction \"%s\" on a bandage heal, \"%s\" %d s later)", g_healEventStart, g_healEventStop, g_healEventSecs);
@@ -219,11 +246,14 @@ static void init(HMODULE self)
     else if (!g_okVit) logf_("fauna UI                       OFF (health getters not found)");
     else {
         g_okUi = find_ui() && install_ui();
-        if (g_okUi && (ini_int("fauna_stamina_bar", 1) || g_wantDcView)) find_stamina_fields();
         logf_("fauna UI (hp bar, squad strip) %s", g_okUi ? "ON" : "OFF (engine code not recognised / no GUI in this exe)");
+        if (g_okUi) logf_("fauna stamina bar              %s", !g_wantStaminaBar ? "off (ini: no stamina bar or stamina row for any fauna)"
+                          : !g_stamMaxOff ? "OFF (vitality stamina fields not recognised)"
+                          : g_stamBlockOk ? "ON (only for fauna whose def has a vitality {Stamina} block)"
+                          : "ON (every fauna with stamina above 0: the {Stamina} block layout was not recognised)");
         if (g_okUi && g_wantDcView) {
             g_okDcView = find_dcview() && install_dcview();
-            logf_("fauna direct-control HUD        %s", g_okDcView ? "ON (health + stamina instead of fuel + speed)" : "OFF (engine code not recognised)");
+            logf_("fauna direct-control HUD        %s", g_okDcView ? "ON (health, and stamina where the stamina bar shows, instead of fuel + speed)" : "OFF (engine code not recognised)");
         } else if (g_okUi) logf_("fauna direct-control HUD        off (ini)");
         if (g_okUi && g_wantHeadIcon) {
             g_okHeadIcon = g_okIcons && find_head_icon() && install_head_icon();          /* needs the engine string assign (icon finders) */
@@ -242,21 +272,9 @@ static void init(HMODULE self)
         const char *why = find_icon_height();
         g_okIconHeight = !why && install_icon_height();
         if (g_okIconHeight) logf_("over-head icon height            ON (def prop \"%s<N>\" = N units above the origin; every other unit %g)", g_ihPrefix, (double)g_ihDefault);
-        else if (g_ihTaken) logf_("over-head icon height            OFF (the height add is already patched, call at exe+0x%llX%s - nothing changed)", EXE_OFF(g_ihTaken),
-                                  GetModuleHandleW(L"gem_iconheight.dll") ? ": gem_iconheight.dll is loaded and does the same, take it out of the payload" : "");
+        else if (g_ihTaken) logf_("over-head icon height            OFF (the height add is already patched by another dll, call at exe+0x%llX - nothing changed)", EXE_OFF(g_ihTaken));
         else logf_("over-head icon height            OFF (%s)", why ? why : "not patched, see the line above");
     }
-
-    /* what this build does differently from the released 0.12.3, in one place; each has its ini switch */
-    logf_("---- new since 0.12.3 (ini switch in brackets; all off = 0.12.3) ----");
-    if (!g_okAutoBandage) logf_("[off] auto bandage for a human player's fauna: the auto bandage itself is %s [fauna_auto_bandage_who]", g_wantAutoBandage ? "OFF, see above" : "off (ini)");
-    else if (g_autoWho == AB_ALL) logf_("[ON ] auto bandage for every fauna: a bot's, a human player's, one in direct control too (0.12.5) [fauna_auto_bandage_who=all]");
-    else if (g_autoWho == AB_NO_DIRECT) logf_("[ON ] auto bandage for a human player's fauna too, but not for one in direct control (0.12.4) [fauna_auto_bandage_who=no_direct_control]");
-    else logf_("[off] auto bandage for a human player's fauna: as 0.12.3, only fauna of a bot in multiplayer and conquest [fauna_auto_bandage_who=legacy]");
-    if (g_okIconHeight) logf_("[ON ] over-head icon height from the def prop \"%s<N>\" (0.13.0) [icon_height=1]", g_ihPrefix);
-    else logf_("[off] over-head icon height (0.13.0): %s [icon_height=%d]", g_wantIconHeight ? "not installed in this exe, see above" : "off (ini)", g_wantIconHeight);
-    if (g_okFlee) logf_("[ON ] soldiers do not get out of the way of fauna below size %d (0.14.0) [fauna_soldier_flee_min_size=%d]", g_fleeMinSize, g_fleeMinSize);
-    else logf_("[off] soldiers and small fauna (0.14.0): %s [fauna_soldier_flee_min_size=%d]", g_fleeMinSize > 1 ? "not installed, see above" : "off (ini)", g_fleeMinSize);
 }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved)

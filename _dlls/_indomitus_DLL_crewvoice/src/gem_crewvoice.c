@@ -1,4 +1,4 @@
-/* GEM CrewVoice 0.1 - engine voice lines for vehicles with no crew (Call to Arms: Gates of Hell, GEM 2, 1.067)
+/* GEM CrewVoice 0.2 - engine voice lines for vehicles with no crew (Call to Arms: Gates of Hell, GEM 2, 1.067)
  *
  * A vehicle speaks with the language (breed nationality) of its first crew member. A crewless unit
  * (walker, drone, daemon engine) has nobody to ask, so the engine's say function finds an empty
@@ -32,6 +32,9 @@
  * who wants to hear the lines needs the dll; the server is patched too so all machines run the same code
  * (ini Server=0 leaves it alone).
  *
+ * 0.2: chorus gate (ini ChorusMs, default 100): a group select / order made every crewless unit speak at once;
+ *      now only the first unit to start a line within ChorusMs speaks (see cv_fix).
+ *
  * Build: build.bat   Offline finder + logic + engine-call test: build.bat test
  */
 #define WIN32_LEAN_AND_MEAN
@@ -43,13 +46,13 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define CV_VERSION "0.1"
+#define CV_VERSION "0.2"
 #define CV_SECT    "CrewVoice"
 
 typedef struct { union { char buf[16]; char *ptr; } u; size_t size, cap; } MsString;
 
 /* ---------------------------------------------------------------- config */
-static int    cfg_enabled = 1, cfg_log = 0, cfg_server = 1;
+static int    cfg_enabled = 1, cfg_log = 0, cfg_server = 1, cfg_chorus = 100;
 static char   cfg_prefix[32] = "voice_";
 static size_t cfg_prefixlen = 6;
 
@@ -194,7 +197,14 @@ static const char *find_all(uint8_t *base)
 static const char *ms_cstr(const MsString *s) { return s->cap > 15 ? s->u.ptr : s->u.buf; }
 static volatile LONG g_fills;
 
-/* dst = the language Tag the engine just built for this say call, ext = its talk extender */
+/* Chorus gate (0.2): the engine raises select / order talk on EVERY unit of a group selection (one TalkEvent per
+   unit within a few ms, ScriptExt log Dec 7 2026), and each crewless unit has its own talk scanner, so 4 Terminators
+   said 4 lines at once. A line from another unit within ChorusMs of the last one is left without a language
+   (= silent, the engine's own no-crew path). Same unit is never gated. Sound only: Say restores the random state. */
+static ULONGLONG (*f_now)(void) = GetTickCount64;
+static ULONGLONG g_last_ms;
+static void     *g_last_ent;
+static volatile LONG g_gated;
 __attribute__((used)) void *cv_fix(uint8_t *dst, uint8_t *ext)
 {
     if (*(size_t *)(dst + o_size)) return dst;                       /* the engine found a language: crew or human */
@@ -207,6 +217,13 @@ __attribute__((used)) void *cv_fix(uint8_t *dst, uint8_t *ext)
     for (uint8_t *t = b; t + o_tag <= end; t += o_tag) {
         const MsString *s = (const MsString *)(t + o_size - 0x10);
         if (s->size <= cfg_prefixlen || s->size > 255 || memcmp(ms_cstr(s), cfg_prefix, cfg_prefixlen)) continue;
+        ULONGLONG now = f_now();
+        if (cfg_chorus > 0 && g_last_ent && g_last_ent != e && now - g_last_ms < (ULONGLONG)cfg_chorus) {
+            LONG g = InterlockedIncrement(&g_gated);
+            if (cfg_log && g <= 300) logf_("chorus: entity %p silent, %p spoke %llu ms ago (%ld)", (void *)e, g_last_ent, now - g_last_ms, g);
+            return dst;                                              /* empty language: Say returns, no sound */
+        }
+        g_last_ms = now; g_last_ent = e;
         f_copy(dst, t);
         LONG n = InterlockedIncrement(&g_fills);
         if (cfg_log && n <= 300) logf_("voice: entity %p speaks as \"%.*s\" (%ld)", (void *)e, (int)s->size, ms_cstr(s), n);
@@ -245,6 +262,7 @@ static void load_ini(const char *ini)
     cfg_enabled = GetPrivateProfileIntA(CV_SECT, "Enabled", 1, ini);
     cfg_log     = GetPrivateProfileIntA(CV_SECT, "Log", 0, ini);
     cfg_server  = GetPrivateProfileIntA(CV_SECT, "Server", 1, ini);
+    cfg_chorus  = GetPrivateProfileIntA(CV_SECT, "ChorusMs", 100, ini);
     GetPrivateProfileStringA(CV_SECT, "Prefix", cfg_prefix, buf, sizeof buf, ini);
     size_t n = strlen(buf);
     while (n && (buf[n - 1] == ' ' || buf[n - 1] == '\t')) buf[--n] = 0;
@@ -303,9 +321,9 @@ static void install(int is_server)
     if (is_server && !cfg_server) { logf_("[GEM CrewVoice %s] Server=0: not installed in the server", CV_VERSION); return; }
     if ((err = patch_site())) { logf_("[GEM CrewVoice %s] NOT installed: %s (%lu)", CV_VERSION, err, GetLastError()); return; }
     logf_("[GEM CrewVoice %s] installed | %s layout, call at exe+0x%llX (was exe+0x%llX), TagCopy exe+0x%llX | "
-          "ext->entity +0x%X entity->def +0x%X props +0x%X Tag 0x%X name size +0x%X | Prefix=%s Log=%d",
+          "ext->entity +0x%X entity->def +0x%X props +0x%X Tag 0x%X name size +0x%X | Prefix=%s ChorusMs=%d Log=%d",
           CV_VERSION, g_inline ? "inline (game / server)" : "call (editor)", OFF(g_site), OFF(cv_orig), OFF(f_copy),
-          o_ent, o_def, o_pbeg, o_tag, o_size, cfg_prefix, cfg_log);
+          o_ent, o_def, o_pbeg, o_tag, o_size, cfg_prefix, cfg_chorus, cfg_log);
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
@@ -339,6 +357,8 @@ static void *fake_copy(void *dst, const void *src)
     memcpy(dst, src, 0x60);                                              /* enough for the test: short names only */
     return dst;
 }
+static ULONGLONG t_now;
+static ULONGLONG fake_now(void) { return t_now; }
 static int g_origs;
 static void *fake_orig(void *dst, const void *src) { (void)src; g_origs++; memset(dst, 0, 0x60); return dst; }
 
@@ -466,6 +486,30 @@ int main(int argc, char **argv)
         int ok = r == t_dst && g_copies == st[i].want && (!st[i].want || g_copied == t_props[2]);
         printf("  %-38s copies %d %s\n", st[i].what, g_copies, ok ? "OK" : "FAIL");
         if (!ok) bad = 1;
+    }
+    /* chorus gate: a second unit within ChorusMs is silent, the same unit or a later line is not */
+    {
+        static __attribute__((aligned(16))) uint8_t t_ent2[0x2000];
+        memcpy(t_ent2, t_ent, sizeof t_ent2);
+        set_prop(2, "voice_sm_dreadnought"); set_props(4); t_ent[ENT_KIND] = 0x0B;
+        f_now = fake_now; g_last_ent = NULL; cfg_chorus = 300;
+        struct { const char *what; uint8_t *ent; ULONGLONG t; int chorus, want; } ch[] = {
+            { "chorus: first unit speaks",              t_ent,  1000, 300, 1 },
+            { "chorus: 2nd unit same moment: silent",   t_ent2, 1005, 300, 0 },
+            { "chorus: 2nd unit 299 ms later: silent",  t_ent2, 1299, 300, 0 },
+            { "chorus: same unit again: speaks",        t_ent,  1100, 300, 1 },
+            { "chorus: 2nd unit 300 ms later: speaks",  t_ent2, 1400, 300, 1 },
+            { "chorus: ChorusMs=0: both speak",         t_ent,  1401, 0,   1 },
+        };
+        for (size_t i = 0; i < sizeof ch / sizeof *ch; i++) {
+            *(uint8_t **)(t_ext + o_ent) = ch[i].ent; t_now = ch[i].t; cfg_chorus = ch[i].chorus;
+            memset(t_dst, 0, sizeof t_dst); g_copies = 0;
+            void *r = cv_fix(t_dst, t_ext);
+            int ok = r == t_dst && g_copies == ch[i].want;
+            printf("  %-38s copies %d %s\n", ch[i].what, g_copies, ok ? "OK" : "FAIL");
+            if (!ok) bad = 1;
+        }
+        *(uint8_t **)(t_ext + o_ent) = t_ent; g_last_ent = NULL; cfg_chorus = 300; f_now = GetTickCount64;
     }
     /* the asm stub: original called once, dst handed on, r15 used as the extender, dst returned */
     set_prop(2, "voice_sm_dreadnought"); set_props(4);

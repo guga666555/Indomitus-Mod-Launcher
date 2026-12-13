@@ -28,6 +28,7 @@ int main(int argc, char **argv)
     printf("--- fauna finders (required)\n");
     ok &= find_tag_ctor(); ok &= find_prop_cond(); ok &= find_vitality();
     printf("stamina fields: %s\n", find_stamina_fields() ? "found" : "NOT found");
+    printf("stamina block: %s\n", find_stamina_block() ? "found" : "NOT found (the stamina bar falls back to: every fauna with stamina above 0)");
     ok &= find_vitality_chassis();
     printf("--- squad finders (required: simulation, every exe)\n");
     ok &= find_squad_select(); ok &= find_squad_elect(); ok &= find_squad_pace(); ok &= find_follow();
@@ -35,6 +36,33 @@ int main(int argc, char **argv)
     ok &= find_contact();
     printf("step pather class: %s\n", g_classSite ? "found" : "NOT found");
     ok &= find_ally_filter();
+    ok &= find_crush_info();
+    printf("crush rule profiles: %s\n", g_pathProfiles ? "found" : "NOT found"); ok &= g_pathProfiles != NULL;
+    ok &= find_pair_volumes();
+    ok &= find_contact_cands();
+    ok &= find_dc_trace();
+    ok &= find_sim_flags();
+    ok &= find_keep_collider();
+    {   /* 0.14.7: in game this dll's sprint hooks (SetMovementMode / SetMovementSpeed) are in the eChassisFoot vtable
+           before find_keep_collider walks it; it must find the same slot then - 0.14.6's walk stopped at the first
+           replaced slot. */
+        static uint8_t hookCode[64];
+        int mode = g_footModeSlot, speed = g_footSpeedSlot, ctl = g_footControlSlot, len = 0;
+        uint32_t col = g_keepColOff;
+        void *oMode = g_vtFoot[mode], *oSpeed = g_vtFoot[speed], *oCtl = g_vtFoot[ctl];
+        while (len < 200 && is_code(g_vtFoot[len])) len++;
+        g_testHookLo = hookCode; g_testHookHi = hookCode + sizeof hookCode;
+        g_vtFoot[mode] = hookCode; g_vtFoot[speed] = hookCode + 16;
+        int b = find_keep_collider() && g_footControlSlot == ctl && g_keepColOff == col;
+        g_vtFoot[ctl] = hookCode + 48;                                   /* the handler's own slot replaced by someone else: not found, and it says so */
+        int c = !find_keep_collider();
+        g_vtFoot[mode] = oMode; g_vtFoot[speed] = oSpeed; g_vtFoot[ctl] = oCtl;
+        g_testHookLo = g_testHookHi = NULL;
+        int d = find_keep_collider() && g_footControlSlot == ctl && g_keepColOff == col;   /* the plain table again */
+        printf("eChassisFoot vtable: %d slots. With this dll's own hooks in it (slots %d, %d): control-mode handler %s; with the handler's slot %d replaced by another dll: %s; plain table again: %s\n",
+               len, mode, speed, b ? "found" : "NOT FOUND", ctl, c ? "refused" : "NOT refused", d ? "found" : "NOT FOUND");
+        ok &= b && c && d && len > ctl;
+    }
     ok &= find_dodge();
     ok &= find_soldier_flee();
     printf("SetSelected: %s\n", g_setSelected ? "found" : "not found (optional)");

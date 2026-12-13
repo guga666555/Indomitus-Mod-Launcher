@@ -18,6 +18,26 @@ toolchain `zig cc` wraps, same flags as build.bat, no warnings; imports only KER
 
 ## Changes
 
+**0.2.18** (Dec 7 2026, Alex: no range rings on Terminators; run in the editor by Alex: "rings show up")
+- The aim events (`teleport_aim_begin` / `_end`) no longer depend on GEM Melee's quant hook. Since 0.2.7 the scan that
+  fires them ran only from the `gem_quant_listen` callback once that was registered, and GEM Melee installs its quant hook
+  on its first enemy scan or order event of a human: on a map with only vehicle-class units it never does, so no aim event
+  was fired at all. Now, while no quant tick has arrived for 500 ms, the scan also runs from this dll's own engine-thread
+  entries (IsApplicable, GiveOrder), as before 0.2.7 (`tp_aim_fallback`; log line `aim: no quant tick - ...`). It needs one
+  order of any kind in the session (that is how the dll learns the engine thread), and in that fallback `teleport_aim_end`
+  can lag until the next order.
+
+**0.2.17** (Dec 6 2026, Alex: bots teleport melee Terminators; with GEM Melee 0.1.33+)
+- `gem_teleport_can_jump` / `gem_teleport_jump` accept vehicle-class units (ini `vehicles=1`) and no longer use "the first
+  live action": every live `{teleport}` action without `no_ai` is tried and the first one the engine's own IsApplicable
+  accepts for the unit (its `{item}` gate) with the point inside its radii is used. A jump pack soldier gets the jump pack
+  action, a Terminator the teleport action.
+
+**0.2.16** (Dec 6 2026, Alex: Terminator teleport button)
+- New ini key `vehicles` (default 1): a click's `{teleport}` also accepts living vehicle-class units (the mod's fauna).
+  They are moved with SetPos only, no lift (use `flight_time 0`). 0 = humans only, as 0.2.15.
+- New instruction parameter `{no_ai 1}`: that action is never used by an AI jump.
+
 **0.2.15** (Dec 4 2026, Alex: bots use the jump pack; offline-tested, not run in game)
 - New exports `gem_teleport_can_jump(entity, xyz)` and `gem_teleport_jump(entity, xyz)` for GEM Melee 0.1.31 (section
   "AI jump" below). A jump started that way is the engine's own custom-action order for the jump action, built the way

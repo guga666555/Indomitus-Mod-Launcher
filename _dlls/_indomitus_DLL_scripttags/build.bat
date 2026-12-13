@@ -1,5 +1,5 @@
 @echo off
-rem GEM ScriptTags 0.10 build (was GEM SensorTags) - Indomitus Launcher payload dll
+rem GEM ScriptTags 0.11 build (was GEM SensorTags) - Indomitus Launcher payload dll
 rem   build.bat          -> dist\gem_scripttags.dll + dist\gem_scripttags.ini
 rem   build.bat payload  -> the above, then copies both into ..\..\launcher\payload\ and deletes gem_sensortags.dll + .ini
 rem                         there (the same dll under its old name: a payload must never carry both)

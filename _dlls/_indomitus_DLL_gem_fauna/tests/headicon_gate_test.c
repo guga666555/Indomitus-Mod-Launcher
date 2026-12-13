@@ -29,6 +29,8 @@ static const char *ms_cstr(const MsString *s) { return s->cap > 15 ? s->u.ptr : 
 static uint32_t g_propBegOff = 0x330, g_propEndOff = 0x338;
 static uint32_t g_actorOff, g_vitOff; static int g_okVit;
 static void **g_vtVitality;
+static uint32_t g_stamMaxOff, g_stamCurOff, g_stamIncOff, g_stamLimitsOff; static int g_stamBlockOk, g_stamDefaultKnown, g_wantStaminaBar = 1; static float g_stamDefaultMax;
+#define STAM_INC_N 20                                         /* 0.14.8: fauna.c's stamina rule (engine.c globals) */
 /* engine std::string assign */
 static void *fake_assign(void *str, const char *p, size_t n)
 {

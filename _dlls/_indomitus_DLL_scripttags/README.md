@@ -1,10 +1,28 @@
-# GEM ScriptTags 0.10 (was GEM SensorTags)
+# GEM ScriptTags 0.11 (was GEM SensorTags)
 
 Entity tags set by script that drive the engine. Up to 0.9 this dll was GEM SensorTags (`gem_sensortags.dll`); it
 was renamed at 0.10 (Alex, Dec 6 2026) as it does far more than the sensor tag now. The file names follow the dll
 (`gem_scripttags.dll` / `.ini` / `.log`); the ini sections keep their names (`[SensorTags]` is the `sensor_off` part).
 **A payload must never carry both dlls**: both hook the `{tags}` action and the `eSensor` vtable, so every effect
 would run twice.
+
+0.11 (Dec 6 2026) `[Hatch]` `Seal`: `{tags add "hatch_seal"}` shuts in the crew of a vehicle even without
+`{sealable}` places: the dll marks every place that holds a man `{sealable}` (bit 19 of the place flags) for that
+moment only, calls the same seal-all function as 0.10 and clears the mark again. The engine gives a vehicle the hatch
+button only when its def has a `{sealable}` place (it adds the prop `hatch` itself while reading the def: game
+exe+0x80A578, editor +0x68462E), and a `-hatch` in the def cannot take it away; so a def with no `{sealable}` place
+shows no button while script still hides its crew. `hatch_open` now also opens places sealed this way (seal-all sets
+every sealed place to the requested state, sealable or not; 0.10 refused a vehicle without `{sealable}` places). A
+man in a sealed place moves to a free unsealed place of the same group if there is one (place apply exe+0x78E7B0),
+else he is hidden where he sits. `hatch_close` keeps its 0.10 meaning. The last of `hatch_close` / `hatch_open` /
+`hatch_seal` in one action wins. Mod use: the Tauros crews while a Valkyrie carries them, the Thunderfire's
+techmarine while a Thunderhawk carries the gun, the Elysian guns of the Valkyrie cannon drops.
+
+```
+{tags add "hatch_seal"}       ; shut in every man aboard, {sealable} or not (the dll takes the tag off again)
+{tags remove "hatch_seal"}    ; only for a run without the dll, so the tag never stays on
+{tags add "hatch_open"}       ; let them out again
+```
 
 0.10 (Dec 6 2026) `[Hatch]`: a vehicle that runs `{tags add "hatch_close"}` closes its hatch, `{tags add "hatch_open"}`
 opens it, as the vanilla hatch button does: every `{sealable}` place that holds a man is sealed (the man hidden
@@ -102,7 +120,7 @@ it as attackable, so the AI neither shoots at it nor walks up to it. Remove the 
 | File | |
 |---|---|
 | `gem_scripttags.dll` | the dll (game, editor and dedicated server) |
-| `gem_scripttags.ini` | `[SensorTags]` `Enabled`, `Tag` (default `sensor_off`), `Log`, `CheckMs` (default 1000); `[NoTarget]` `Enabled`, `Tag` (default `no_target`); `[Visors]` `Enabled`, `Crewed`, `OffPrefix`; `[Recon]` `Enabled`, `GoPrefix`, `AtPrefix`, `Seconds`, `Altitude`; `[Trailer]` `Enabled`, `Prefix`; `[Cargo]` `Enabled`, `Prefix`; `[Hatch]` `Enabled`, `Close`, `Open` |
+| `gem_scripttags.ini` | `[SensorTags]` `Enabled`, `Tag` (default `sensor_off`), `Log`, `CheckMs` (default 1000); `[NoTarget]` `Enabled`, `Tag` (default `no_target`); `[Visors]` `Enabled`, `Crewed`, `OffPrefix`; `[Recon]` `Enabled`, `GoPrefix`, `AtPrefix`, `Seconds`, `Altitude`; `[Trailer]` `Enabled`, `Prefix`; `[Cargo]` `Enabled`, `Prefix`; `[Hatch]` `Enabled`, `Close`, `Open`, `Seal` |
 | `gem_scripttags.log` | written next to the dll (`_editor` / `_server` suffix for those exes) |
 
 ## Install
@@ -136,5 +154,5 @@ it as attackable, so the AI neither shoots at it nor walks up to it. Remove the 
 Offline test: `build.bat test` runs the finders on game, editor and server (ALL OK on 1.067; 0.5: ALL OK on
 1.069, 51 checks each) plus the hold/restore logic on a fake sensor. Works in game (Nov 7 2026, local launcher build).
 0.5 visor part: works in game (Alex, Nov 30 2026).
-0.6 - 0.10: `build.bat test` ALL OK on game / editor / server 1.069 (every check since 0.1, 17 hatch
-checks for 0.10); not run in game yet (Dec 6 2026).
+0.6 - 0.11: `build.bat test` ALL OK on game / editor / server 1.069 (every check since 0.1, 17 hatch
+checks for 0.10, 14 seal checks for 0.11); not run in game yet (Dec 6 2026).
