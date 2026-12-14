@@ -85,7 +85,7 @@ step yet: copy `gem_fauna.dll` and `gem_fauna.ini` from its `dist\` folder by ha
 | `gem_melee` | `_indomitus_DLL_gem_melee` | melee stance, charge and auto-draw; fauna and vehicles chase melee targets; the AI holds armour-piercing fire it cannot get through; AI jump pack jumps |
 | `gem_noprone` | `_indomitus_DLL_gem_noprone\source` | `cannot_lie` units never go prone by AI decision |
 | `gem_repairfilter` | `_indomitus_DLL_repairfilter` | who may repair a vehicle, by `repair_by_` tags |
-| `gem_researchpath` | `_indomitus_DLL_research_path` | research tree: path highlight and "Requires" tooltip |
+| `gem_researchtree` | `_indomitus_DLL_researchtree` | conquest research tree: unit preview, zoom, path highlight and "Requires" tooltip, section tabs, doctrine buttons, preview toggle, `;any` prerequisites. Replaces `gem_researchpath` (`_indomitus_DLL_research_path`) and the tree features of `gem_conquestui`: never ship it with `gem_researchpath` |
 | `gem_revivefilter` | `_indomitus_DLL_revivefilter` | who may revive a downed soldier, by `revive_by_` tags |
 | `gem_scriptext` | `_indomitus_DLL_scriptext` | script conditions, damage options and events |
 | `gem_scripttags` | `_indomitus_DLL_scripttags` | script-set tags that drive the engine: `sensor_off` / `no_target` / `visor_off_`, bot recon airstrike, trailer tags, cargo loading, hatch. Replaces `gem_sensortags` (`_indomitus_DLL_sensortags`): never ship both |

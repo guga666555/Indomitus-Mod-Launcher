@@ -240,18 +240,23 @@ summary=A tag hands a unit to its player at once.
 [gem_conquestui]
 name=ConquestUI
 group=Interface
-summary=Dynamic campaign screens: unit preview, research tree zoom, portrait filter.
-- Selecting a unit in the research tree shows it in the inspector.
-- Ctrl + mouse wheel zooms the research tree.
+summary=Dynamic campaign screens: portrait filter and an inspector crash guard.
 - A SHOW LOCKED / HIDE LOCKED button filters the unit portraits of the reinforcement, airstrike and emplacement panels.
 - Guards the game against a vanilla crash of the unit inspector in that screen.
 
-[gem_researchpath]
-name=ResearchPath
+[gem_researchtree]
+name=ResearchTree
 group=Interface
-summary=The research tree shows what you still have to research.
+summary=Conquest research tree: unit preview, zoom, section tabs with doctrine buttons, and what you still have to research.
+- Selecting a unit in the research tree shows it in the inspector.
+- Ctrl + mouse wheel zooms the research tree.
 - Hovering a unit highlights it and every prerequisite you still need, with the lines between them.
 - The tooltip of a locked unit lists the missing units in the order to research them: `Requires: A, B, C`.
+- Section tabs above the tree jump to a part of it (Command, Support, Squads...), set per army in the ini; the tab of the section in view is highlighted.
+- Doctrine buttons under the tabs (Cadian, Krieg, Elysian, Steel Legion; Blood Pact, Death Guard): pick one and the tabs jump to that doctrine's units; click it again to switch it off.
+- A button hides / shows the unit preview so the tree gets the whole window.
+- A research entry marked `;any` in `unit_research_<army>.set` needs only ONE of its prerequisites (the ini `[anyof]` list still works); its tooltip reads `Requires any of: A, B`.
+- An army background (`rt_bg_<army>` in the layout) is shown when the layout has one.
 
 [gem_costred]
 name=CostRed

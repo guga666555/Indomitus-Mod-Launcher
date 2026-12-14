@@ -1,0 +1,732 @@
+{IconGap 28}
+
+	{positions
+
+		{"single_pdf_officer(ig)" 0 2}
+
+	}
+
+
+
+
+
+;//------------------------------------------------------------------------------------------------Off Map Support------------------------------------------------------------------------------------------------ ;any
+
+	{"mortar_light_barrage"               requires "prog_basic_firesupport"                               costs  1   position  3.5 11}        ;//2
+	{"ig_valkyrie_cas"                    requires "mortar_light_barrage"                                 costs  1   position  3.5 12}        ;//3
+	{"krieg_wave_reinforcements"          requires "prog_basic_firesupport single_dk_officer(ig)"         costs  3   position  4.5 11}        ;any of ;//7
+	{"tarantula_ml"                       requires "prog_basic_firesupport"                               costs  1   position  4.5 12}        ;//2
+
+
+	{"griffon_smoke_barrage"              requires "prog_light_firesupport"                               costs  1   position    6 11}        ;//4
+	{"griffon_arty_barrage"               requires "griffon_smoke_barrage"                                costs  2   position    6 12}        ;//6
+	{"griffon_airburst_barrage"           requires "griffon_arty_barrage squad_dk_officer(ig)"            costs  0   position    7 12}        ;any one ;//11
+	{"ig_valkyrie_heavy_cas"              requires "griffon_arty_barrage"                                 costs  2   position    6 13}        ;//8
+	{"tarantula_hb"                       requires "prog_light_firesupport"                               costs  1   position    7 11}        ;//4
+
+
+	{"basilisk_smoke_barrage"             requires "prog_medium_firesupport"                              costs  1   position  8.5 11}        ;//7
+	{"tarantula_rl"                       requires "prog_medium_firesupport"                              costs  1   position  9.5 11}        ;//7
+	{"basilisk_arty_barrage"              requires "basilisk_smoke_barrage"                               costs  3   position  8.5 12}        ;//10
+	{"basilisk_creeping_barrage"          requires "basilisk_smoke_barrage single_dk_elite_officer(ig)"   costs  2   position  9.5 12}        ;//17
+	{"ig_valkyrie_rocket"                 requires "basilisk_arty_barrage"                                costs  2   position  8.5 13}        ;//12
+	{"ig_marauder_bomb"                   requires "ig_valkyrie_rocket squad_ely_officer(ig)"             costs  3   position  9.5 13}        ;any: ;//20
+
+
+	{"ig_valkyrie_lascannon"              requires "prog_heavy_firesupport"                               costs  2   position   11 11}        ;//12
+	{"ig_marauder_ac"                     requires "ig_valkyrie_lascannon"                                costs  4   position   11 12}        ;//16
+	{"ig_marauder_lc"                     requires "ig_marauder_ac"                                       costs  5   position   11 13}        ;//21
+
+
+	{"kinetic_barrage_spawner"            requires "prog_orbital_firesupport"                             costs  5   position 13.5 11}        ;//20
+	{"artillery_macro_barrage"            requires "kinetic_barrage_spawner"                              costs  6   position 13.5 12}        ;//26
+
+
+;//------------------------------------------------------------------------------------------------TECH UPGRADES------------------------------------------------------------------------------------------------
+
+	{tech "prog_basic_firesupport"        requires ""                                                     costs  1   position  3.5 10}        ;//1
+	{tech "prog_light_firesupport"        requires "prog_basic_firesupport"                               costs  2   position    6 10}        ;//3
+	{tech "prog_medium_firesupport"       requires "prog_light_firesupport"                               costs  3   position  8.5 10}        ;//6
+	{tech "prog_heavy_firesupport"        requires "prog_medium_firesupport"                              costs  4   position   11 10}        ;//10
+	{tech "prog_orbital_firesupport"      requires "prog_heavy_firesupport"                               costs  5   position 13.5 10}        ;//15
+
+	{tech "prog_hq_cad_doctrine"          requires "squad_pdf_officer(ig)"                                costs  1   position    2 2}        ;//2
+	{tech "prog_hq_dk_doctrine"           requires "squad_pdf_officer(ig)"                                costs  1   position    2 4}        ;//2
+	{tech "prog_hq_ely_doctrine"          requires "squad_pdf_officer(ig)"                                costs  1   position    2 6}        ;//2
+	{tech "prog_hq_sl_doctrine"           requires "squad_pdf_officer(ig)"                                costs  1   position    2 8}        ;//2
+
+	{tech "prog_indv_cad_doctrine"        requires "prog_hq_cad_doctrine"                                 costs  1   position    2 18.5}      ;//17-20        ;//3
+	{tech "prog_indv_dk_doctrine"         requires "prog_hq_dk_doctrine"                                  costs  1   position    2 23.5}      ;//22-25        ;//3
+	{tech "prog_indv_ely_doctrine"        requires "prog_hq_ely_doctrine"                                 costs  1   position    2 28.5}      ;//27-30        ;//3
+	{tech "prog_indv_sl_doctrine"         requires "prog_hq_sl_doctrine"                                  costs  1   position    2 34.5}      ;//32-35        ;//3
+
+	{tech "prog_ancil_doctrine"           requires ""             										  costs  7   position    10 37}       ;//37-39    ;//7
+	{tech "prog_sq_cad_doctrine"          requires "prog_hq_cad_doctrine squad_pdf_lasgun(ig)"            costs  2   position    2 41}        ;//40-43        ;//5  ; ANY
+	{tech "prog_sq_dk_doctrine"           requires "prog_hq_dk_doctrine squad_pdf_lasgun(ig)"             costs  2   position    2 47}        ;//45-49        ;//5
+	{tech "prog_sq_ely_doctrine"          requires "prog_hq_ely_doctrine squad_pdf_lasgun(ig)"            costs  2   position    2 52}        ;//51-53        ;//5
+	{tech "prog_sq_sl_doctrine"           requires "prog_hq_sl_doctrine squad_pdf_lasgun(ig)"             costs  2   position    2 57}        ;//55-58        ;//5
+
+	{tech "prog_sup_cad_doctrine"         requires "prog_hq_cad_doctrine"                                 costs  2   position    2 62.5}      ;//60-65        ;//4
+	{tech "prog_sup_dk_doctrine"          requires "prog_hq_dk_doctrine"                                  costs  2   position    2 69}        ;//68-71        ;//4
+	{tech "prog_sup_ely_doctrine"         requires "prog_hq_ely_doctrine"                                 costs  2   position    2 76}        ;//74-78        ;//4
+	{tech "prog_sup_sl_doctrine"          requires "prog_hq_sl_doctrine"                                  costs  2   position    2 82}        ;//81-84        ;//4
+
+	{tech "prog_veh_cad_doctrine"         requires "prog_hq_cad_doctrine"                                 costs  4   position    2 90}        ;//87-93        ;//6
+	{tech "prog_veh_dk_doctrine"          requires "prog_hq_dk_doctrine"                                  costs  4   position    2 99}        ;//96-101        ;//6
+	{tech "prog_veh_ely_doctrine"         requires "prog_hq_ely_doctrine"                                 costs  4   position    2 107}       ;//104-110        ;//6
+	{tech "prog_veh_sl_doctrine"          requires "prog_hq_sl_doctrine"                                  costs  3   position    2 116}       ;//113-118        ;//5
+
+	{tech "reinforcement_stage_2"         requires "squad_pdf_officer(ig)"                                costs  3   position    2 1}        ;//4
+	{tech "reinforcement_stage_3"         requires "reinforcement_stage_2"                                costs  5   position    4.5 1}      ;//9
+	{tech "reinforcement_stage_4"         requires "reinforcement_stage_3"                                costs  7   position    8 1}        ;//16
+	{tech "reinforcement_stage_5"         requires "reinforcement_stage_4"                                costs  9   position    11 1}       ;//25
+
+	{tech "defense_level_1"               requires "reinforcement_stage_2"                                costs  3   position    4.5 0}        ;//7
+	{tech "defense_level_2"               requires "reinforcement_stage_3 defense_level_1"                costs  9   position    8 0}        ;//21
+	{tech "defense_level_3"               requires "reinforcement_stage_4 defense_level_2"                costs 11   position    11 0}       ;//39
+
+;//------------------------------------------------------------------------------------------------SPECIAL UNITS------------------------------------------------------------------------------------------------
+
+;//Generic
+
+	{"single_ig_vindi(ig)"                requires ""                                                     costs  7   position    7 15}        ;//7
+	{"single_ig_eversor(ig)"              requires "single_ig_vindi(ig)"                                  costs  7   position    8 15}        ;//14
+	{"single_ig_tech_rep(ig)"             requires ""                                                     costs  3   position    4 15}        ;//3
+	{"single_ig_tech_tur(ig)"             requires "single_ig_tech_rep(ig)"                               costs  5   position    5 15}        ;//8
+
+
+;//Cadian Units 17-20
+
+	{"single_ig_melta(ig)"                requires "prog_indv_cad_doctrine"                               costs  1   position    4 18}          ;//4
+	{"single_ig_vet_melta(ig)"            requires "single_ig_melta(ig)"                                  costs  1   position  5.5 18}          ;//5
+	{"single_storm_melta(ig)"             requires "single_ig_vet_melta(ig)"                              costs  2   position    7 18}          ;//7
+	{"single_kasrkin_melta(ig)"           requires "single_storm_melta(ig)"                               costs  2   position  8.5 18}          ;//9
+	{"single_ig_at_grenadier(ig)"         requires "single_ig_melta(ig)"                                  costs  1   position    4 17}          ;//5
+	{"single_ig_at(ig)"                   requires "single_ig_melta(ig)"                                  costs  1   position    5 17}          ;//5
+	{"single_ig_vet_at(ig)"               requires "single_ig_vet_melta(ig)"                              costs  2   position  6.5 17}          ;//7
+	{"single_storm_at(ig)"                requires "single_storm_melta(ig)"                               costs  2   position    8 17}          ;//9
+	{"single_kasrkin_at(ig)"              requires "single_kasrkin_melta(ig)"                             costs  2   position  9.5 17}          ;//11
+
+
+	{"single_ig_medic(ig)"                requires "prog_indv_cad_doctrine"                               costs  0   position   11 18}          ;//3
+	{"single_ig_commissar(ig)"            requires "prog_indv_cad_doctrine"                               costs  1   position   11 19}          ;//4
+	{"single_ig_psyker(ig)"               requires "single_ig_commissar(ig)"                              costs  3   position   12 19}          ;//7
+	{"single_ig_tankman(ig)"              requires "prog_indv_cad_doctrine"                               costs  1   position   11 20}          ;//4
+	{"single_ig_vet_tankman(ig)"          requires "single_ig_tankman(ig)"                                costs  5   position   12 20}          ;//9
+
+
+	{"single_ig_engineer(ig)"             requires "prog_indv_cad_doctrine"                               costs  2   position    4 19}          ;//5
+	{"single_ig_apminer(ig)"              requires "single_ig_engineer(ig)"                               costs  1   position    4 20}          ;//6
+	{"single_ig_atminer(ig)"              requires "single_ig_apminer(ig)"                                costs  1   position  5.5 20}          ;//7
+	{"squad_cad_breacher(ig)"             requires "single_ig_engineer(ig)"                               costs  1   position  5.5 19}          ;//6
+	{"single_ig_sniper(ig)"               requires "prog_indv_cad_doctrine"                               costs  1   position    7 19}          ;//4
+	{"single_ig_vet_sniper(ig)"           requires "single_ig_sniper(ig)"                                 costs  2   position  8.5 19}          ;//6
+	{"single_ig_vox(ig)"                  requires "prog_indv_cad_doctrine"                               costs  4   position    7 20}          ;//7
+	{"single_ig_vet_vox(ig)"              requires "single_ig_vox(ig)"                                    costs  4   position  8.5 20}          ;//11
+
+
+;//Krieg Units 22-25
+
+	{"single_dk_light_grenadier(ig)"      requires "prog_indv_dk_doctrine"                                costs  1   position    4 22}        ;//4
+	{"single_dk_grenadier(ig)"            requires "single_dk_light_grenadier(ig)"                        costs  2   position  5.5 22}        ;//6
+	{"single_dk_melta(ig)"                requires "prog_indv_dk_doctrine"                                costs  1   position    4 23}        ;//4
+	{"single_dk_at(ig)"                   requires "single_dk_melta(ig)"                                  costs  1   position  5.5 23}        ;//5
+	{"single_dk_fl(ig)"                   requires "prog_indv_dk_doctrine"                                costs  1   position    7 22}        ;//4
+
+
+	{"single_dk_tankman(ig)"              requires "prog_indv_dk_doctrine"                                costs  1   position    9 22}        ;//4
+	{"single_dk_medic(ig)"                requires "prog_indv_dk_doctrine"                                costs  0   position    9 23}        ;//3
+	{"single_dk_commissar(ig)"            requires "prog_indv_dk_doctrine"                                costs  1   position    9 24}        ;//4
+	{"single_dk_psyker(ig)"               requires "single_dk_commissar(ig)"                              costs  3   position   10 24}        ;//7
+
+
+	{"single_dk_cbt_engineer(ig)"         requires "prog_indv_dk_doctrine"                                costs  2   position    4 24}        ;//5
+	{"single_dk_hvy_engineer(ig)"         requires "single_dk_cbt_engineer(ig)"                           costs  3   position  5.5 24}        ;//8
+	{"cyclops"                            requires "single_dk_hvy_engineer(ig)"                           costs  1   position    7 24}        ;//9
+	{"single_dk_apminer(ig)"              requires "single_dk_cbt_engineer(ig)"                           costs  1   position    4 25}        ;//6
+	{"single_dk_atminer(ig)"              requires "single_dk_apminer(ig)"                                costs  1   position  5.5 25}        ;//7
+	{"single_dk_sniper(ig)"               requires "prog_indv_dk_doctrine"                                costs  1   position    7 25}        ;//4
+	{"single_dk_vox(ig)"                  requires "prog_indv_dk_doctrine"                                costs  3   position    9 25}        ;//6
+
+
+;//Elysian Units	;//27-30
+
+	{"single_ely_at(ig)"                  requires "single_ely_melta(ig)"                                 costs  1   position    4 27}          ;//5
+	{"single_ely_drop_at(ig)"             requires "single_ely_at(ig)"                                    costs  2   position  5.5 27}          ;//7
+	{"single_ely_melta(ig)"               requires "prog_indv_ely_doctrine"                               costs  1   position    4 28}          ;//4
+	{"single_ely_drop_melta(ig)"          requires "single_ely_melta(ig)"                                 costs  2   position  5.5 28}          ;//6
+	{"single_ely_light_gren(ig)"          requires "prog_indv_ely_doctrine"                               costs  1   position    4 29}          ;//4
+	{"single_ely_drop_light_gren(ig)"     requires "single_ely_light_gren(ig)"                            costs  2   position  5.5 29}          ;//6
+	{"single_ely_grenadier(ig)"           requires "single_ely_light_gren(ig)"                            costs  2   position    4 30}          ;//6
+	{"single_ely_drop_grenadier(ig)"      requires "single_ely_drop_light_gren(ig)"                       costs  2   position  5.5 30}          ;//8
+	{"single_ely_flamer(ig)"              requires "prog_indv_ely_doctrine"                               costs  1   position    7 27}          ;//4
+	{"single_ely_drop_flamer(ig)"         requires "single_ely_flamer(ig)"                                costs  1   position  8.5 27}          ;//5
+	{"single_ely_medic(ig)"               requires "prog_indv_ely_doctrine"                               costs  0   position    7 28}          ;//3
+	{"single_ely_drop_medic(ig)"          requires "single_ely_medic(ig)"                                 costs  1   position  8.5 28}          ;//4
+	{"single_ely_sniper(ig)"              requires "prog_indv_ely_doctrine"                               costs  1   position    7 29}          ;//4
+	{"single_ely_drop_sniper(ig)"         requires "single_ely_sniper(ig)"                                costs  2   position  8.5 29}          ;//6
+	{"single_ely_vox(ig)"                 requires "single_ely_sniper(ig)"                                costs  2   position    7 30}          ;//6
+	{"single_ely_drop_vox(ig)"            requires "single_ely_vox(ig)"                                   costs  3   position  8.5 30}          ;//9
+
+
+	{"single_ely_commissar(ig)"           requires "prog_indv_ely_doctrine"                               costs  1   position   10 28}          ;//4
+	{"single_ely_psyker(ig)"              requires "single_ely_commissar(ig)"                             costs  3   position   11 28}          ;//7
+	{"single_ely_tankman(ig)"             requires "prog_indv_ely_doctrine"                               costs  1   position   10 29}          ;//4
+	{"single_ely_engineer(ig)"            requires "prog_indv_ely_doctrine"                               costs  2   position   10 30}          ;//5
+
+
+;//SteelLegion Units ;//32-35
+
+	{"single_sl_melta(ig)"                requires "prog_indv_sl_doctrine"                                costs  1   position    4 33}        ;//4
+	{"single_sl_vet_melta(ig)"            requires "single_sl_melta(ig)"                                  costs  2   position    4 32}        ;//6
+	{"single_sl_at(ig)"                   requires "single_sl_melta(ig)"                                  costs  1   position  5.5 33}        ;//5
+	{"single_sl_vet_at(ig)"               requires "single_sl_at(ig)"                                     costs  2   position  5.5 32}        ;//7
+	{"single_sl_sniper(ig)"               requires "prog_indv_sl_doctrine"                                costs  1   position    7 32}        ;//4
+	{"single_sl_vox(ig)"                  requires "prog_indv_sl_doctrine"                                costs  3   position    7 33}        ;//6
+	{"single_sl_grenadier(ig)"            requires "prog_indv_sl_doctrine"                                costs  2   position    4 34}        ;//5
+	{"single_sl_vet_grenadier(ig)"        requires "single_sl_grenadier(ig)"                              costs  2   position  5.5 34}        ;//7
+	{"single_sl_engineer(ig)"             requires "prog_indv_sl_doctrine"                                costs  2   position    7 34}        ;//5
+	{"single_sl_apminer(ig)"              requires "single_sl_engineer(ig)"                               costs  1   position    9 34}        ;//6
+	{"single_sl_atminer(ig)"              requires "single_sl_apminer(ig)"                                costs  1   position   10 34}        ;//7
+	{"single_sl_flamer(ig)"               requires "prog_indv_sl_doctrine"                                costs  1   position    4 35}        ;//4
+	{"single_sl_vet_flamer(ig)"           requires "single_sl_flamer(ig)"                                 costs  1   position  5.5 35}        ;//5
+	{"single_sl_medic(ig)"                requires "prog_indv_sl_doctrine"                                costs  0   position    7 35}        ;//3
+	{"single_sl_vet_medic(ig)"            requires "single_sl_medic(ig)"                                  costs  1   position  8.5 35}        ;//4
+
+
+	{"single_sl_commissar(ig)"            requires "prog_indv_sl_doctrine"                                costs  1   position    9 32}        ;//4
+	{"single_sl_psyker(ig)"               requires "single_sl_commissar(ig)"                              costs  3   position   10 32}        ;//7
+	{"single_sl_tankman(ig)"              requires "prog_indv_sl_doctrine"                                costs  1   position    9 33}        ;//4
+	{"single_sl_vet_tankman(ig)"          requires "single_sl_tankman(ig)"                                costs  2   position   10 33}        ;//6
+;//------------------------------------------------------------------------------------------------SQUADS------------------------------------------------------------------------------------------------
+
+;//Generic
+
+	{"squad_pdf_officer(ig)"              requires "single_pdf_officer(ig)"                               costs  1   position    1 2}        ;//1
+
+	{"squad_pdf_autogun(ig)"              requires ""                                                     costs  0   position    0 46.5}        ;//0
+	{"squad_pdf_lasgun(ig)"               requires "squad_pdf_autogun(ig)"                                costs  1   position    1 46.5}        ;//1
+	{"squad_pdf_at(ig)"                   requires "squad_pdf_lasgun(ig)"                                 costs  1   position    1 45.5}        ;//2
+	{"squad_pdf_mg(ig)"                   requires "squad_pdf_lasgun(ig)"                                 costs  1   position    1 47.5}        ;//2
+
+	{"squad_tanith_lasgun(ig)"            requires "prog_ancil_doctrine"                                  costs  8   position    11 37}       ;//15
+	{"squad_tanith_support(ig)"           requires "squad_tanith_lasgun(ig)"                              costs  2   position    12 37}       ;//17
+	{"squad_tanith_scout(ig)"             requires "squad_tanith_support(ig)"                             costs  3   position    13 37}       ;//20
+
+	{"ig_ogryn_shotgun"                   requires ""                                                     costs  1   position    4 37}          ;//1
+	{"ig_ogryn_shotgun_bh"                requires "ig_ogryn_shotgun"                                     costs  2   position    5 37}          ;//3
+	{"ig_ogryn_hvystubber"                requires "ig_ogryn_shotgun_bh"                                  costs  1   position    6 37}          ;//4
+	{"ig_ogryn_hvystubber_bh"             requires "ig_ogryn_hvystubber"                                  costs  2   position    7 37}          ;//6
+	{"ig_ogryn_autocannon"                requires "ig_ogryn_hvystubber_bh"                               costs  1   position    4 38}          ;//7
+	{"ig_ogryn_autocannon_bh"             requires "ig_ogryn_autocannon"                                  costs  2   position    5 38}          ;//9
+	{"ig_ogryn_bullgryn"                  requires "ig_ogryn_autocannon_bh"                               costs  1   position    6 38}          ;//10
+	{"ig_ogryn_bullgryn_bh"               requires "ig_ogryn_bullgryn"                                    costs  2   position    7 38}          ;//12
+
+;//Cadian Squads 40-43
+
+	{"single_ig_officer(ig)"              requires "prog_hq_cad_doctrine"                                 costs  1   position  3.5 2}        ;//3
+	{"squad_ig_whiteshield_officer(ig)"   requires "single_ig_officer(ig)"                                costs  2   position    5 2}        ;//5
+	{"squad_ig_officer(ig)"               requires "squad_ig_whiteshield_officer(ig)"                     costs  2   position  6.5 2}        ;//7
+	{"single_ig_vet_officer(ig)"          requires "squad_ig_officer(ig)"                                 costs  3   position    8 2}        ;//10
+	{"chimera_cmd"                        requires "single_ig_vet_officer(ig)"                            costs  4   position 8.75 3}        ;//14
+	{"squad_ig_vet_officer(ig)"           requires "single_ig_vet_officer(ig)"                            costs  3   position  9.5 2}        ;//13
+	{"squad_ig_hero_officer(ig)"          requires "squad_ig_vet_officer(ig)"                             costs  3   position   11 2}        ;//16
+
+
+	{"squad_cad_ws_lasgun(ig)"            requires "prog_sq_cad_doctrine"                                 costs  2   position    3 41}        ;//7
+	{"squad_cad_ws_assault(ig)"           requires "squad_cad_ws_lasgun(ig)"                              costs  2   position    4 41}        ;//9
+	{"squad_cad_ws_at(ig)"                requires "squad_cad_ws_assault(ig)"                             costs  2   position    4 42}        ;//11
+	{"squad_cad_ws_mg(ig)"                requires "squad_cad_ws_assault(ig)"                             costs  1   position    4 40}        ;//10
+
+
+	{"squad_cad_autogun(ig)"              requires "squad_cad_lasgun(ig)"                                 costs  1   position    6 40}        ;//13
+	{"squad_cad_lasgun_mg(ig)"            requires "squad_cad_lasgun(ig)"                                 costs  1   position    7 40}        ;//13
+	{"squad_cad_lasgun_pg(ig)"            requires "squad_cad_lasgun(ig)"                                 costs  2   position    8 41}        ;//14
+	{"squad_cad_lasgun(ig)"               requires "squad_cad_ws_assault(ig)"                             costs  3   position    7 41}        ;//12
+	{"squad_cad_lasgun_gl(ig)"            requires "squad_cad_lasgun(ig)"                                 costs  2   position    6 42}        ;//14
+	{"squad_cad_lasgun_at(ig)"            requires "squad_cad_lasgun(ig)"                                 costs  2   position    7 42}        ;//14
+	{"squad_cad_lasgun_fl(ig)"            requires "squad_cad_lasgun(ig)"                                 costs  1   position    8 42}        ;//13
+	{"squad_cad_scout(ig)"                requires "squad_cad_lasgun(ig)"                                 costs  1   position  7.5 43}        ;//13
+	{"squad_cad_scout_sp(ig)"             requires "squad_cad_scout(ig)"                                  costs  2   position  8.5 43}        ;//15
+
+
+	{"squad_cad_vet_autogun(ig)"          requires "squad_cad_vet_lasgun(ig)"                             costs  1   position   10 40}        ;//17
+	{"squad_cad_vet_lasgun_mg(ig)"        requires "squad_cad_vet_lasgun(ig)"                             costs  1   position   11 40}        ;//17
+	{"squad_cad_vet_lasgun_pg(ig)"        requires "squad_cad_vet_lasgun(ig)"                             costs  2   position   12 40}        ;//18
+	{"squad_cad_vet_scout(ig)"            requires "squad_cad_vet_lasgun(ig)"                             costs  1   position 11.5 43}        ;//17
+	{"squad_cad_vet_scout_sp(ig)"         requires "squad_cad_vet_scout(ig)"                              costs  2   position 12.5 43}        ;//19
+	{"squad_cad_vet_lasgun(ig)"           requires "squad_cad_lasgun(ig)"                                 costs  4   position   11 41}        ;//16
+	{"squad_cad_vet_lasgun_gl(ig)"        requires "squad_cad_vet_lasgun(ig)"                             costs  2   position   10 42}        ;//18
+	{"squad_cad_vet_lasgun_at(ig)"        requires "squad_cad_vet_lasgun(ig)"                             costs  2   position   11 42}        ;//18
+	{"squad_cad_vet_lasgun_fl(ig)"        requires "squad_cad_vet_lasgun(ig)"                             costs  1   position   12 42}        ;//17
+	{"squad_cad_airmobile_lasgun(ig)"     requires "squad_cad_vet_lasgun(ig)"                             costs  3   position   11.5 39}        ;//19
+	{"squad_cad_airmobile_assault(ig)"    requires "squad_cad_airmobile_lasgun(ig)"                       costs  4   position   12.5 39}        ;//23
+
+
+	{"squad_cad_storm_generic(ig)"        requires "squad_cad_vet_lasgun(ig)"                             costs  7   position   14 41}        ;//23
+	{"squad_cad_storm_at(ig)"             requires "squad_cad_storm_generic(ig)"                          costs  4   position   14 40}        ;//27
+	{"squad_cad_storm_mech(ig)"           requires "squad_cad_storm_at(ig)"                          	  costs  1   position   14 42}        ;//28
+	{"squad_cad_storm_bc(ig)"             requires "squad_cad_storm_mech(ig)"                             costs  2   position   15 42}        ;//30
+	{"squad_cad_kasrkin_generic(ig)"      requires "squad_cad_storm_generic(ig)"                          costs  6   position   17 41}        ;//29
+	{"squad_cad_kasrkin_assault(ig)"      requires "squad_cad_kasrkin_generic(ig)"                        costs  5   position   18 41}        ;//34
+	{"squad_cad_kasrkin_pg(ig)"           requires "squad_cad_kasrkin_generic(ig)"                        costs  6   position   17 42}        ;//35
+	{"squad_cad_airmobile_kasrkin(ig)"    requires "squad_cad_kasrkin_generic(ig)"                        costs  5   position   17 40}        ;//34
+	{"squad_cad_kasrkin_bc(ig)"           requires "squad_cad_kasrkin_assault(ig)"                        costs  3   position   19 41}        ;//37
+
+
+;//Krieg Squads 45-49
+
+	{"single_dk_officer(ig)"              requires "prog_hq_dk_doctrine"                                  costs  1   position  3.5 4}        ;//3
+	{"squad_dk_officer(ig)"               requires "single_dk_officer(ig)"                                costs  2   position  6.5 4}        ;//5
+	{"single_dk_elite_officer(ig)"        requires "squad_dk_officer(ig)"                                 costs  3   position    8 4}        ;//8
+	{"dk_salamander_unarmed"              requires "single_dk_elite_officer(ig)"                          costs  2   position 8.75 5}        ;//10
+	{"squad_dk_vet_officer(ig)"           requires "single_dk_elite_officer(ig)"                          costs  3   position  9.5 4}        ;//11
+	{"squad_dk_elite_officer(ig)"         requires "squad_dk_vet_officer(ig)"                             costs  3   position   11 4}        ;//14
+
+
+	{"squad_dk_mg(ig)"                    requires "squad_dk_lasgun(ig)"                                  costs  1   position    6 46}        ;//11
+	{"squad_dk_ac(ig)"                    requires "squad_dk_lasgun(ig)"                                  costs  1   position    7 46}        ;//11
+	{"squad_dk_lasgun(ig)"                requires "prog_sq_dk_doctrine"                                  costs  5   position  7   47}        ;//10
+	{"squad_dk_gl(ig)"                    requires "squad_dk_lasgun(ig)"                                  costs  2   position    7 48}        ;//12
+	{"squad_dk_melta(ig)"                 requires "squad_dk_lasgun(ig)"                                  costs  2   position    6 48}        ;//12
+	{"squad_dk_lasgun_mech(ig)"           requires "squad_dk_lasgun(ig)"                                  costs  4   position  8   46}        ;//14
+
+
+	{"gorgon"                             requires "dk_crassus"                                           costs 4    position    9 48}        ;//22
+	{"squad_dk_gorgon(ig)"                requires "gorgon"                                               costs  1   position    9 49}        ;//23
+	{"squad_dk_crassus(ig)"               requires "dk_crassus"                                           costs  1   position    8 49}        ;//19
+
+
+	{"squad_dk_vet_ag(ig)"                requires "squad_dk_lasgun(ig)"                                  costs  2   position  10  47}        ;//12
+	{"squad_dk_vet_mg(ig)"                requires "squad_dk_vet_lg(ig)"                                  costs  2   position  11  46}        ;//20
+	{"squad_dk_vet_mg_mech(ig)"           requires "squad_dk_vet_mg(ig)"                                  costs  2   position  11  45}        ;//22
+	{"squad_dk_vet_fl(ig)"                requires "squad_dk_vet_lg(ig)"                                  costs  2   position 12   48}        ;//20
+	{"squad_dk_vet_lg(ig)"                requires "squad_dk_vet_ag(ig)"                                  costs  6   position  11  47}        ;//18
+	{"squad_dk_vet_gl(ig)"                requires "squad_dk_vet_lg(ig)"                                  costs  2   position    12 46}        ;//20
+	{"squad_dk_vet_at(ig)"                requires "squad_dk_vet_lg(ig)"                                  costs  2   position   11 48}        ;//20
+
+
+	{"squad_dk_elite_mg(ig)"              requires "squad_dk_elite_lg(ig)"                                costs  2   position   14 46}        ;//27
+	{"squad_dk_elite_pg(ig)"              requires "squad_dk_elite_lg(ig)"                                costs  2   position   15 46}        ;//27
+	{"squad_dk_elite_lg(ig)"              requires "squad_dk_vet_lg(ig)"                                  costs  7   position 14   47}        ;//25
+	{"squad_dk_elite_ac(ig)"              requires "squad_dk_elite_lg(ig)"                                costs  2   position   14 48}        ;//27
+	{"squad_dk_elite_at(ig)"              requires "squad_dk_elite_lg(ig)"                                costs  2   position   15 48}        ;//27
+	{"squad_dk_elite_gat_mech(ig)"        requires "squad_dk_elite_mg(ig)"                                costs  3   position 14   45}        ;//30
+
+
+	{"squad_dk_storm_pg(ig)"              requires "squad_dk_storm_fl(ig)"                                costs  6   position   17 46}        ;//35
+	{"squad_dk_storm_fl(ig)"              requires "squad_dk_elite_lg(ig)"                                costs  4   position   17 47}        ;//29
+
+
+;//Elysian Squads 51-53
+
+	{"single_ely_officer(ig)"             requires "prog_hq_ely_doctrine"                                 costs  1   position  3.5 6}        ;//3
+	{"squad_ely_officer(ig)"              requires "single_ely_officer(ig)"                               costs  2   position    5 6}        ;//5
+	{"single_ely_vet_officer(ig)"         requires "squad_ely_officer(ig)"                                costs  2   position  6.5 6}        ;//7
+	{"squad_ely_vet_officer(ig)"          requires "single_ely_vet_officer(ig)"                           costs  3   position    8 6}        ;//10
+	{"single_ely_elite_officer(ig)"       requires "squad_ely_vet_officer(ig)"                            costs  2   position  9.5 6}        ;//12
+	{"squad_ely_elite_officer(ig)"        requires "single_ely_elite_officer(ig)"                         costs  3   position   11 6}        ;//15
+
+
+	{"squad_ely_pdf_lg(ig)"               requires "prog_sq_ely_doctrine"                                 costs  3   position    3 52}        ;//8
+	{"squad_ely_pdf_gen(ig)"              requires "squad_ely_pdf_lg(ig)"                                 costs  2   position    4 51}        ;//10
+	{"squad_ely_pdf_mg_motor(ig)"         requires "squad_ely_pdf_lg(ig)"                                 costs  1   position    4 52}        ;//9
+	{"squad_ely_pdf_at(ig)"               requires "squad_ely_pdf_lg(ig)"                                 costs  2   position    4 53}        ;//10
+
+
+	{"squad_ely_lg(ig)"                   requires "squad_ely_pdf_mg_motor(ig)"                           costs  3   position    7 52}        ;//12
+	{"squad_ely_mg(ig)"                   requires "squad_ely_lg(ig)"                                     costs  2   position    6 51}        ;//14
+	{"squad_ely_pg(ig)"                   requires "squad_ely_lg(ig)"                                     costs  2   position    8 51}        ;//14
+	{"squad_ely_gl(ig)"                   requires "squad_ely_lg(ig)"                                     costs  3   position    7 51}        ;//15
+	{"squad_ely_at(ig)"                   requires "squad_ely_lg(ig)"                                     costs  3   position    8 53}        ;//15
+	{"squad_ely_scout(ig)"                requires "squad_ely_lg(ig)"                                     costs  2   position    7 53}        ;//14
+
+
+	{"squad_ely_drop_lg(ig)"              requires "squad_ely_lg(ig)"                                     costs  6   position   11 52}        ;//18
+	{"squad_ely_drop_mg(ig)"              requires "squad_ely_drop_lg(ig)"                                costs  2   position   10 51}        ;//20
+	{"squad_ely_drop_pg(ig)"              requires "squad_ely_drop_lg(ig)"                                costs  2   position   12 51}        ;//20
+	{"squad_ely_drop_gl(ig)"              requires "squad_ely_drop_lg(ig)"                                costs  2   position   11 51}        ;//20
+	{"squad_ely_drop_at(ig)"              requires "squad_ely_drop_lg(ig)"                                costs  2   position   10 53}        ;//20
+	{"squad_ely_drop_scout(ig)"           requires "squad_ely_drop_lg(ig)"                                costs  2   position   11 53}        ;//20
+	{"squad_ely_drop_demo(ig)"            requires "squad_ely_drop_scout(ig)"                             costs  2   position   12 53}        ;//22
+
+
+	{"squad_ely_storm_pg(ig)"             requires "squad_ely_drop_lg(ig)"                                costs  6   position   14 52}        ;//24
+	{"squad_ely_storm_sn(ig)"             requires "squad_ely_storm_pg(ig)"                               costs  3   position   14 51}        ;//27
+
+
+;//SteelLegion Squads 55-58
+
+	{"single_sl_officer(ig)"              requires "prog_hq_sl_doctrine"                                  costs  1   position  3.5 8}        ;//3
+	{"squad_sl_officer(ig)"               requires "single_sl_officer(ig)"                                costs  2   position  6.5 8}        ;//5
+	{"single_sl_vet_officer(ig)"          requires "squad_sl_officer(ig)"                                 costs  3   position    8 8}        ;//8
+	{"squad_sl_vet_officer(ig)"           requires "single_sl_vet_officer(ig)"                            costs  3   position  9.5 8}        ;//11
+	{"squad_sl_elite_officer(ig)"         requires "squad_sl_vet_officer(ig)"                             costs  3   position   11 8}        ;//14
+
+
+	{"squad_sl_ag(ig)"                    requires "prog_sq_sl_doctrine"                                  costs  5   position    6 57}        ;//10
+	{"squad_sl_lg(ig)"                    requires "squad_sl_ag(ig)"                                      costs  2   position    7 57}        ;//12
+	{"squad_sl_ag2(ig)"                   requires "squad_sl_ag(ig)"                                      costs  5   position    6 58}        ;//15
+	{"squad_sl_lg2(ig)"                   requires "squad_sl_lg(ig)"                                      costs  5   position    7 56}        ;//17
+	{"squad_sl_sc(ig)"                    requires "squad_sl_lg2(ig)"                                     costs  2   position    6 55}        ;//19
+	{"squad_sl_at(ig)"                    requires "squad_sl_lg2(ig)"                                     costs  3   position    7 55}        ;//20
+	{"squad_sl_as(ig)"                    requires "squad_sl_lg2(ig)"                                     costs  4   position    8 55}        ;//21
+	{"squad_sl_mg(ig)"                    requires "squad_sl_lg2(ig)"                                     costs  2   position    7 58}        ;//19
+	{"squad_sl_pg(ig)"                    requires "squad_sl_lg2(ig)"                                     costs  3   position    8 56}        ;//20
+
+
+	{"squad_sl_vet_ag(ig)"                requires "squad_sl_lg(ig)"                                      costs  6   position    10 57}       ;//18
+	{"squad_sl_vet_lg(ig)"                requires "squad_sl_vet_ag(ig)"                                  costs  2   position   11 57}        ;//20
+	{"squad_sl_vet_ag2(ig)"               requires "squad_sl_vet_ag(ig)"                                  costs  5   position    10 58}       ;//23
+	{"squad_sl_vet_lg2(ig)"               requires "squad_sl_vet_lg(ig)"                                  costs  5   position   11 56}        ;//25
+	{"squad_sl_vet_as(ig)"                requires "squad_sl_vet_lg2(ig)"                                 costs  3   position   12 55}        ;//28
+	{"squad_sl_vet_at(ig)"                requires "squad_sl_vet_lg2(ig)"                                 costs  3   position   11 55}        ;//28
+	{"squad_sl_vet_mg(ig)"                requires "squad_sl_vet_lg2(ig)"                                 costs  2   position   11 58}        ;//27
+	{"squad_sl_vet_pg(ig)"                requires "squad_sl_vet_lg2(ig)"                                 costs  3   position   12 56}        ;//28
+
+
+	{"squad_sl_storm_fl(ig)"              requires "squad_sl_vet_lg(ig)"                                  costs  4   position   17 57}        ;//24
+	{"squad_sl_storm_at(ig)"              requires "squad_sl_storm_fl(ig)"                                costs  2   position   17 56}        ;//26
+
+
+
+
+;//------------------------------------------------------------------------------------------------EMPLACEMENTS------------------------------------------------------------------------------------------------
+
+;//Cadian Emplacements 60-65
+
+	{"ig_fueltruck"                       requires "ig_ammotruck"                                         costs  1   position  6   62}        ;//7
+	{"trojan"                             requires "salamander_supply"                                    costs  3   position  9   61}        ;//11
+	{"ig_ammo_crate"                      requires "prog_sup_cad_doctrine"                                costs  0   position    4 61}        ;//4
+	{"ammo_trailer_ig"                    requires "ig_ammo_crate"                                        costs  1   position    5 61}        ;//5
+	{"ig_ammotruck"                       requires "ammo_trailer_ig"                                      costs  1   position    6 61}        ;//6
+	{"ig_ammotruck_pintle"                requires "ig_ammotruck"                                         costs  1   position    7 61}        ;//7
+	{"salamander_supply"                  requires "ig_ammotruck_pintle"                                  costs  1   position    8 61}        ;//8
+	{"ig_truck"                           requires "prog_sup_cad_doctrine"                                costs  0   position    4 63}        ;//4
+	{"ig_truck_pintle"                    requires "ig_truck"                                             costs  1   position    5 63}        ;//5
+	{"taurox_w"                    		  requires "ig_truck"                                             costs  2   position    4 62}        ;//6
+	{"salamander"                         requires "taurox_w"                                      		  costs  8   position    5 62}        ;//14
+	{"ig_stand_multilaser"                requires "prog_sup_cad_doctrine"                                costs  1   position    4 64}        ;//5
+	{"ig_stand_heavybolter"               requires "ig_stand_multilaser"                                  costs  1   position    5 64}        ;//6
+	{"ig_stand_autocannon"                requires "ig_stand_heavybolter"                                 costs  2   position    6 64}        ;//8
+	{"ig_100mm_atgun"                     requires "ig_stand_autocannon"                                  costs  2   position    7 64}        ;//10
+	{"ig_stand_lascannon"                 requires "ig_100mm_atgun"                                       costs  4   position    8 64}        ;//14
+	{"ig_stand_missilelauncher"           requires "ig_100mm_atgun"                              		  costs  4   position    7 63}        ;//14
+	{"ig_heavy_lascannon"                 requires "ig_stand_lascannon"                                   costs  6   position    9 64}        ;//20
+	{"ig_mortar"                          requires "prog_sup_cad_doctrine"                                costs  1   position    4 65}        ;//5
+	{"ig_howitzer"                        requires "ig_mortar"                                            costs  3   position    5 65}        ;//8
+	{"ig_rocket_arty"                     requires "ig_howitzer"                                          costs  3   position    6 65}        ;//11
+	{"griffon"                            requires "ig_rocket_arty"                                       costs  3   position    7 65}        ;//14
+	{"taurox_w_rl"                         requires "ig_rocket_arty"                                  costs   7   position     6 66}        ;//18
+	{"basilisk"                           requires "griffon"                                              costs  5   position    8 65}        ;//19
+	{"manticore"                          requires "basilisk"                                             costs 12   position    9 65}        ;//31
+	{"deathstrike"                        requires "manticore"                                            costs 13   position    10 65}        ;//44
+	{"lr_dc_hb"                           requires "lr_cc_hb_hb"                                          costs 1    position   10 90}        ;//29
+	{"lr_dc_hb_hb"                        requires "lr_dc_hb"                                             costs  4   position   11 90}        ;//33
+
+	{"ig_truck_engineer"                   requires "ig_ammotruck"                                  costs  1   position    6 60}        ;//7
+
+
+;//Krieg Emplacements 68-71
+
+	{"dk_ammo_crate"                      requires "prog_sup_dk_doctrine"                                 costs  0   position    4 68}        ;//4
+	{"ammo_trailer_dk"                    requires "dk_ammo_crate"                                        costs  1   position    5 68}        ;//5
+	{"dk_ammotruck"                       requires "ammo_trailer_dk"                                      costs  1   position    6 68}        ;//6
+	{"dk_fueltruck"                       requires "dk_ammotruck"                                         costs  1   position    7 68}        ;//7
+	{"dk_salamander_supply"               requires "dk_fueltruck"                                         costs  2   position  8   68}        ;//9
+	{"dk_trojan"                          requires "dk_salamander_supply"                                 costs  2   position  9   68}        ;//11
+	{"dk_truck"                           requires "prog_sup_dk_doctrine"                                 costs  0   position    4 69}        ;//4
+	{"dk_salamander_transport"            requires "dk_truck"                                             costs  2   position   5  69}        ;//6
+	{"centaur"                            requires "dk_salamander_transport"                              costs  0   position   6  69}        ;//6
+	{"centaur_eng"                        requires "dk_truck_engineer"                                    costs  1   position   8  69}        ;//8
+	{"dk_salamander_heavystubber"         requires "dk_sentinel_mul_rl"                                   costs  2   position 5    99}       ;//13
+	{"dk_heavystubber_x2"                 requires "prog_sup_dk_doctrine"                                 costs  1   position    4 70}        ;//5
+	{"dk_heavyautocannon"                 requires "dk_heavystubber_x2"                                   costs  3   position    5 70}        ;//8
+	{"dk_heavyflamer_carriage"            requires "dk_heavystubber_x2"                                   costs  2   position    4 71}        ;//7
+	{"dk_100mm_atgun"                     requires "dk_heavyautocannon"                                   costs  1   position    6 70}        ;//9
+	{"dk_lascannon"                       requires "dk_100mm_atgun"                                       costs  4   position    7 70}        ;//13
+	{"dk_destroyer_laser"                 requires "dk_lascannon"                                         costs 8    position    8 70}        ;//21
+	{"dk_mortar"                          requires "prog_sup_dk_doctrine"                                 costs  1   position    4 72}        ;//5
+	{"dk_heavy_mortar"                    requires "dk_mortar"                                            costs  3   position   5  71}        ;//8
+	{"dk_quadlauncher"                    requires "dk_heavy_mortar"                                      costs  6   position   6  71}        ;//14
+	{"dk_light_howitzer"                  requires "dk_heavy_mortar"                                      costs  2   position   5  72}        ;//10
+	{"dk_howitzer"                        requires "dk_quadlauncher"                                      costs 3    position   7  71}        ;//17
+	{"dk_manticore"                       requires "minotaur"                                             costs 5    position    9 72}        ;//26
+	{"dk_deathstrike"                     requires "dk_manticore"                                         costs 10   position   10 72}        ;//36
+	{"dk_hydra"                           requires "dk_chimera"                                           costs  5   position    7  97}       ;//18
+	{"dk_griffon"                         requires "dk_light_howitzer"                                    costs  1   position 6    72}        ;//11
+	{"dk_taurox_rl"                        requires "dk_basilisk"                                     costs  2   position    8  73}        ;//16
+	{"dk_basilisk"                        requires "dk_griffon"                                           costs  3   position 7    72}        ;//14
+	{"minotaur"                           requires "dk_basilisk"                                          costs  7   position 8    72}        ;//21
+	{"dk_colossus_bombard"                requires "dk_howitzer"                                          costs  8   position 8    71}        ;//25
+
+	{"dk_truck_engineer"                   requires "centaur"                                       costs  1   position    7 69}        ;//7
+
+
+;//Elysian Emplacements 74-78
+
+	{"ely_ammo_crate"                     requires "prog_sup_ely_doctrine"                                costs  0   position    4 74}        ;//4
+	{"ely_valkyrie_ammo"                  requires "ely_ammo_crate"                                       costs  2   position    5 74}        ;//6
+	{"ely_truck"                          requires "prog_sup_ely_doctrine"                                costs  0   position    4 75}        ;//4
+	{"ely_truck_pintle"                   requires "ely_truck"                                            costs  2   position    5 75}        ;//6
+	{"ely_carriage_heavybolter"           requires "prog_sup_ely_doctrine"                                costs  1   position    4 77}        ;//5
+	{"ely_carriage_autocannon"            requires "ely_carriage_heavybolter"                             costs  2   position    5 77}        ;//7
+	{"ely_carriage_lascannon"             requires "ely_carriage_autocannon"                              costs  3   position    6 77}        ;//10
+	{"ely_stand_missilelauncher"          requires "ely_carriage_autocannon"                              costs  3   position    6 76}        ;//10
+	{"ely_hydra"                          requires "ely_sentinel_ac_rl"                                   costs  3   position    7  109}        ;//18
+	{"ely_mortar"                         requires "prog_sup_ely_doctrine"                                costs  2   position    4 78}        ;//6
+	{"ely_light_howitzer"                 requires "ely_mortar"                                           costs  4   position    5 78}        ;//10
+	{"ely_wyvern"                         requires "ely_light_howitzer"                                   costs  3   position    6 78}        ;//13
+	{"ely_cyclops"                        requires "prog_sup_ely_doctrine"                                costs  2   position    4  76}        ;//6
+
+	{"ely_truck_engineer"                  requires "ely_truck_pintle"                              costs  1   position    6 75}        ;//7
+
+
+;//SteelLegion Emplacements 81-84
+
+	{"sl_ammo_crate"                      requires "prog_sup_sl_doctrine"                                 costs  0   position    4 80}        ;//4
+	{"ammo_trailer_sl"                    requires "sl_ammo_crate"                                        costs  1   position    5 80}        ;//5
+	{"sl_salamander_supply"               requires "ammo_trailer_sl"                                      costs  2   position    6 80}        ;//7
+	{"sl_fueltruck"                       requires "ammo_trailer_sl"                                      costs  1   position    6 81}        ;//6
+	{"sl_trojan"                          requires "sl_truck_engineer"                                    costs  3   position    8 80}        ;//11
+	{"sl_stand_multilaser"                requires "prog_sup_sl_doctrine"                                 costs  1   position    4 82}        ;//5
+	{"sl_stand_heavybolter"               requires "sl_stand_multilaser"                                  costs  1   position    5 82}        ;//6
+	{"sl_stand_autocannon"                requires "sl_stand_heavybolter"                                 costs  2   position    6 82}        ;//8
+	{"sl_hydra"                           requires "sl_chimera_ac"                                        costs  1   position    5  120}        ;//18
+	{"sl_100mm_atgun"                     requires "sl_stand_autocannon"                                  costs  3   position    7 82}        ;//11
+	{"sl_stand_lascannon"                 requires "sl_100mm_atgun"                                       costs  4   position    8 82}        ;//15
+	{"sl_stand_missilelauncher"           requires "sl_100mm_atgun"                              		  costs  4   position    8 81}        ;//15
+	{"sl_heavy_lascannon"                 requires "sl_stand_lascannon"                                   costs  6   position     9 82}        ;//21
+	{"sl_destroyer_laser"                 requires "sl_heavy_lascannon"                                   costs  5   position    10 82}       ;//26
+	{"sl_mortar"                          requires "prog_sup_sl_doctrine"                                 costs  1   position    4 83}        ;//5
+	{"sl_wyvern"                          requires "sl_mortar"                                            costs  7   position    4 84}        ;//12
+	{"sl_howitzer"                        requires "sl_mortar"                                            costs  3   position    5 83}        ;//8
+	{"sl_rocket_arty"                     requires "sl_howitzer"                                          costs  3   position    6 83}        ;//11
+	{"sl_hippogriff_mortar"                requires "sl_howitzer"                                         costs  5   position    5 84}        ;//13
+	{"sl_taurox_rl"                        requires "sl_rocket_arty"                                  costs   7   position     7 84}        ;//18
+	{"sl_basilisk"                        requires "sl_rocket_arty"                                       costs   8   position    7 83}        ;//19
+	{"sl_colossus_bombard"                requires "sl_hippogriff_mortar"                                 costs  13  position    6 84}        ;//26
+	{"sl_manticore"                       requires "sl_basilisk"                                          costs 13   position    8 83}        ;//32
+	{"sl_deathstrike"                     requires "sl_manticore"                                         costs 12   position     9 83}       ;//44
+
+	{"sl_truck_engineer"                   requires "sl_salamander_supply"                          costs  1   position    7 80}        ;//8
+;//------------------------------------------------------------------------------------------------VEHICLES------------------------------------------------------------------------------------------------
+
+;//Cadian Vehicles 87-93
+
+	{"sentinel_fl"                        requires "prog_veh_cad_doctrine"                                costs  2   position    4 86}        ;//8
+	{"sentinel_fl_rl"                     requires "sentinel_fl"                                          costs  1   position    5 86}        ;//9
+	{"hellhound"                          requires "sentinel_fl_rl sentinel_mm_rl"                        costs  2   position    6 86}  ;any   ;//14
+	{"devildog_flamer"                    requires "hellhound"                                            costs  3   position    7 86}        ;//17
+	{"lr_bc_hb_fl"                        requires "devildog_flamer"                                      costs 10   position   10 86}        ;//27
+
+
+	{"sentinel_mul"                       requires "prog_veh_cad_doctrine"                                costs  4   position    4 89}        ;//10
+	{"sentinel_mul_rl"                    requires "sentinel_mul"                                         costs  2   position    5 89}        ;//12
+	{"ig_hippogriff_mul"                   requires "sentinel_mul_rl"                                     costs  2   position    5 88}        ;//14
+	{"chimera_pintle"                     requires "sentinel_mul_rl"                                      costs  2   position    6 89}        ;//14
+	{"chimera_hkm"                        requires "chimera_pintle"                                       costs   3   position    6 88}        ;//17
+	{"taurox_w_bc"                         requires "chimera_pintle"                                  costs   3   position     7 89}        ;//17
+{"crassus"                            requires "ig_truck_pintle"                                  costs 10   position   6 63}        ;//15
+	{"lr_cc_hb_hb"                        requires "taurox_w_bc"                                          costs 11   position   10 89}        ;//28
+	{"lr_cc_lc_hb"                        requires "lr_cc_hb_hb"                                          costs  4   position   10 88}        ;//32
+	{"macharius"                          requires "lr_bc_lc_hb"                                          costs 11   position   13 89}        ;//51
+	{"macharius_ac_hkm"                   requires "macharius"                                            costs  3   position   14 89}        ;//54
+
+
+	{"lr_bc_hb"                           requires "lr_cc_hb_hb"                                          costs  4   position   11 89}        ;//32
+	{"lr_bc_hb_hb"                        requires "lr_bc_hb"                                             costs  3   position   11 88}        ;//35
+	{"lr_bc_lc_hb"                        requires "lr_bc_hb_hb"                                          costs  5   position   12 88.5}        ;//40
+	{"rg_bc_mg"                           requires "lr_bc_lc_hb"                                          costs  9   position   13 88}        ;//49
+	{"baneblade"                          requires "rg_bc_mg macharius_ac_hkm"                            costs 2    position   14 88}        ;//65 ;any
+	{"stormblade"                          requires "lr_pc_lc_hb"                                    costs 15   position   14 92}       ;//57
+	{"banesword"                           requires "rg_oc_dc"                                       costs 8    position   14 87}       ;//65
+
+
+	{"sentinel_ac"                        requires "prog_veh_cad_doctrine"                                costs 6    position    4 91}        ;//12
+	{"ig_hippogriff_bc"                    requires "taurox_w_bc"                                         costs  3   position    7 88}        ;//20
+	{"chimera_ac"                         requires "sentinel_ac"                                               costs  6   position  6   91}        ;//18
+	{"taurox_w_ac"                        requires "chimera_ac"                                           costs  2   position  7   91}        ;//20
+	{"hydra"                              requires "chimera_ac"                                           costs  1   position    6 90}        ;//19
+	{"lr_ac_hb_hb"                        requires "taurox_w_ac"                                          costs  7   position   10 91}        ;//27
+	{"lr_ac_hb_pc"                        requires "lr_ac_hb_hb"                                          costs  4   position   11 91}        ;//31
+	{"lr_ac_lc_hb"                        requires "lr_ac_hb_pc"                                          costs  4   position   12 91}        ;//35
+
+
+	{"sentinel_mm"                        requires "prog_veh_cad_doctrine"                                costs  2   position    4 87}        ;//8
+	{"sentinel_mm_rl"                     requires "sentinel_mm"                                          costs  1   position    5 87}        ;//9
+	{"devildog_hb"                        requires "hellhound"                                            costs  2   position    6 87}        ;//16
+
+
+	{"lr_vc_hb_hb"                        requires "lr_bc_hb_hb"                                          costs 10   position 11   87}        ;//45
+	{"rg_oc_dc"                           requires "lr_vc_hb_hb"                                          costs 12   position 13   87}        ;//57
+
+
+	{"sentinel_pc"                        requires "prog_veh_cad_doctrine"                                costs  5   position    4 92}        ;//11
+	{"sentinel_pc_rl"                     requires "sentinel_pc"                                          costs  5   position    5 92}        ;//16
+	{"lr_bc_hb_pc"                        requires "sentinel_pc_rl"                                       costs 13   position   10 92}        ;//29
+	{"lr_bc_lc_pc"                        requires "lr_bc_hb_pc"                                          costs  5   position   11 92}        ;//34
+	{"lr_pc_hb_pc"                        requires "lr_bc_lc_pc"                                          costs  4   position   12 92}        ;//38
+	{"lr_pc_lc_hb"                        requires "lr_pc_hb_pc"                                          costs  4   position   13 92}        ;//42
+
+
+	{"sentinel_lc"                        requires "prog_veh_cad_doctrine"                                costs  6   position    4 93}        ;//12
+	{"sentinel_lc_rl"                     requires "sentinel_lc"                                          costs  3   position    5 93}        ;//15
+	{"ig_hippogriff_lc"                    requires "sentinel_lc_rl"                                      costs  4   position    6 93}        ;//19
+	{"chimera_lc"                         requires "ig_hippogriff_lc"                                       costs  6   position    7 93}        ;//25
+	{"lr_lc_lc_hb"                        requires "chimera_lc"                                           costs 9    position   10 93}        ;//34
+
+
+;//Krieg Vehicles 96-101
+
+	{"dk_sentinel_mul"                    requires "prog_veh_dk_doctrine"                                 costs  4   position    4 98}        ;//10
+	{"dk_sentinel_mul_rl"                 requires "dk_sentinel_mul"                                      costs  1   position    5 98}        ;//11
+	{"dk_hippogriff_mm"                    requires "dk_sentinel_fl_rl"                                   costs  2   position    5 95}        ;//13
+	{"dk_chimera"                         requires "dk_sentinel_mul_rl"                                 costs  2   position    6 98}        ;//13
+	{"dk_taurox_ac"                        requires "dk_hydra"                                        costs   2   position    8  97}        ;//20
+	{"dk_taurox_gat"                       requires "dk_salamander_heavystubber dk_chimera"           costs   3   position     6 99}        ;//18 any of these
+	{"dk_chimera_dozer"                   requires "dk_chimera"                                           costs  2   position    6 97}        ;//15
+	{"malcador_def"                       requires "dk_lr_ac_hb"                                          costs 3    position   11 97}        ;//28
+{"dk_crassus"                         requires "squad_dk_lasgun(ig)"                              costs  8   position    8 48}        ;//18
+
+
+	{"dk_sentinel_fl"                     requires "prog_veh_dk_doctrine"                                 costs  3   position    4 96}        ;//9
+	{"dk_sentinel_fl_rl"                  requires "dk_sentinel_fl"                                       costs  2   position    5 96}        ;//11
+	{"dk_hellhound"                       requires "dk_sentinel_fl_rl"                                    costs  3   position  6   96}        ;//14
+	{"dk_banewolf"                        requires "dk_hellhound"                                         costs  1   position  6   95}        ;//15
+	{"dk_devildog_flamer"                 requires "dk_hellhound"                                         costs  2   position    7 96}        ;//16
+
+
+	{"dk_sentinel_pc"                     requires "prog_veh_dk_doctrine"                                 costs  5   position    4 101}       ;//11
+	{"dk_sentinel_pc_rl"                  requires "dk_sentinel_pc"                                       costs  5   position    5 101}       ;//16
+	{"dk_lr_pc_hb"                        requires "dk_sentinel_pc_rl"                                    costs  10  position   10 101}       ;//26
+	{"dk_lr_lc_hb"                        requires "dk_lr_pc_hb"                                          costs  8   position   11 101}       ;//34
+	{"malcador_lc"                        requires "dk_lr_lc_hb"                                          costs  6   position 12   101}       ;//40
+	{"dk_lr_vc_hb"                        requires "dk_lr_bc_hb"                                          costs  11  position   12 98}        ;//44
+	{"malcador_vc"                        requires "dk_lr_vc_hb"                                          costs  5   position 13   98}        ;//49
+	{"dk_macharius_vc"                    requires "malcador_vc"                                          costs 10   position   14 98}        ;//59
+
+
+	{"dk_salamander"                      requires "dk_chimera"                                           costs  2   position    7 98}        ;//15
+	{"dk_salamander_dozer"                requires "dk_salamander"                                        costs  2   position    8 98}        ;//17
+	{"dk_lr_ac_hb"                        requires "dk_taurox_ac"                                         costs 5    position    10 97}        ;//25
+	{"dk_taurox_bc"                        requires "dk_taurox_gat"                                        costs  2   position    7 99}        ;//20
+	{"dk_lr_cc_hb"                        requires "dk_taurox_bc"                                         costs  8   position   10 99}        ;//28
+	{"dk_lr_cc_hb_eng"                    requires "dk_lr_cc_hb"                                          costs  2   position   10 98}        ;//30
+	{"ragnarok"                           requires "dk_lr_cc_hb_eng"                                      costs  7   position   11 98}        ;//37
+	{"dk_lr_bc_hb"                        requires "dk_lr_cc_hb"                                          costs  5   position   11 99}        ;//33
+	{"malcador_infernus"                   requires "dk_devildog_flamer"                               costs  10  position   11 96}         ;//26
+	{"malcador_valdor"                     requires "malcador_lc"                                      costs  12  position   13 101}        ;//52
+	{"malcador_bc"                        requires "dk_lr_bc_hb"                                          costs  5   position   12 99}        ;//38
+	{"dk_macharius"                       requires "malcador_bc"                                          costs  10  position   13 99}        ;//48
+	{"dk_macharius_ac_hkm"                requires "dk_macharius"                                         costs  5   position   14 99}        ;//53
+
+
+	{"dk_sentinel_rp"                     requires "prog_veh_dk_doctrine"                                 costs  4   position    4 100}       ;//10
+	{"dk_hippogriff_mortar"                requires "dk_sentinel_rp"                                      costs  5   position    5 100}       ;//15
+	{"dk_lr_dc_hb"                        requires "dk_destroyer_thunderer"                               costs  8   position   10 100}       ;//25
+	{"dk_destroyer_thunderer"             requires "dk_hippogriff_mortar"                                 costs  2   position   8  100}       ;//17
+	{"dk_lr_dc_hb_eng"                    requires "dk_lr_dc_hb"                                          costs  4   position   11 100}       ;//29
+	{"dk_macharius_vulcan"                requires "malcador_def"                                         costs 20   position   12 97}        ;//48
+	{"dk_hellhammer"                      requires "dk_lr_dc_hb_eng malcador_bc"                          costs 5    position   12 100}       ;//any ;//66
+	{"dk_banesword"                        requires "dk_macharius_vc"                                costs 5    position   15 98}        ;//64
+	{"dk_stormlord"                        requires "dk_macharius_vulcan"                            costs 7    position   13 97}        ;//55
+
+
+;//Elysian Vehicles 104-110
+
+	{"tauros_venator_mul"                 requires "prog_veh_ely_doctrine"                                costs  5   position    4 107}       ;//11
+	{"ely_hippogriff_mul"                  requires "tauros_venator_mul"                                  costs  3   position    4 106}       ;//14
+	{"tauros_venator_mul_hkm"             requires "tauros_venator_mul"                                   costs  3   position    5 107}       ;//14
+
+
+	{"tauros_fl"                          requires "prog_veh_ely_doctrine"                                costs  3   position    4 105}       ;//9
+	{"ely_sentinel_fl"                    requires "prog_veh_ely_doctrine"                                costs  2   position    4 103}       ;//8
+	{"ely_sentinel_fl_rl"                 requires "ely_sentinel_fl"                                      costs  1   position    5 103}       ;//9
+	{"tauros_fl_hkm"                      requires "tauros_fl"                                            costs  3   position    5 105}       ;//12
+
+
+	{"ely_sentinel_mm"                    requires "prog_veh_ely_doctrine"                                costs  2   position    4 104}       ;//8
+	{"ely_sentinel_mm_mul"                requires "ely_sentinel_mm_rl"                                   costs  2   position    6 104}       ;//11
+	{"ely_sentinel_mm_rl"                 requires "ely_sentinel_mm"                                      costs  1   position    5 104}       ;//9
+	{"ely_sentinel_custom"                requires "ely_sentinel_mm_mul ely_sentinel_fl_rl"               costs  0   position    6 103}       ;Any One Of. ;//14
+
+
+	{"ely_sentinel_ac"                    requires "ely_sentinel_hb_rl"                                   costs 3    position    6 108}       ;//13
+	{"ely_sentinel_ac_rl"                 requires "ely_sentinel_ac"                                      costs  2   position    7 108}       ;//15
+	{"ely_hippogriff_bc"                   requires "ely_taurox_w_bc"                                     costs  2   position    10 107}       ;//20
+	{"ely_taurox_w_ac"                     requires "ely_sentinel_ac_rl"                              costs   5   position     8 108}       ;//20
+	{"ely_taurox_w_bc"                     requires "tauros_venator_mul_hkm"                          costs   4   position     8 107}       ;//18
+
+
+	{"ely_sentinel_hb"                    requires "prog_veh_ely_doctrine"                                costs  3   position    4 108}       ;//9
+	{"ely_sentinel_hb_rl"                 requires "ely_sentinel_hb"                                      costs  1   position    5 108}       ;//10
+	{"ely_hippogriff_gat"                  requires "ely_hippogriff_mul"                                  costs  2   position    5 106}       ;//16
+	{"ely_taurox_w_gat"                    requires "ely_hippogriff_gat"                              costs  2   position     6 106}       ;//18
+
+
+	{"ely_sentinel_lc"                    requires "prog_veh_ely_doctrine"                                costs  6   position    4 110}       ;//12
+	{"ely_sentinel_lc_rl"                 requires "ely_sentinel_lc"                                      costs  3   position    5 110}       ;//15
+	{"ely_hippogriff_lc"                   requires "ely_sentinel_lc_rl"                                  costs  3   position    6 110}       ;//18
+	{"tauros_venator_lc"                  requires "ely_hippogriff_lc"                                    costs  4   position    7 110}       ;//22
+	{"tauros_venator_lc_hkm"              requires "tauros_venator_lc"                                    costs  3   position    8 110}       ;//25
+
+
+	{"ely_sentinel_pc"                    requires "prog_veh_ely_doctrine"                                costs  5   position    4 111}       ;//11
+	{"ely_sentinel_pc_rl"                 requires "ely_sentinel_pc"                                      costs  1   position    5 111}       ;//12
+
+
+	{"ely_lr_mg_hb_hb"                    requires "ely_taurox_w_gat"                                     costs  5   position   10 106}       ;//23
+	{"ely_lr_mg_lc_hb"                    requires "ely_lr_mg_hb_hb"                                      costs  4   position   11 106}       ;//27
+
+
+
+
+;//SteelLegion Vehicles 113-118
+
+	{"sl_salamander_heavyflamer"          requires "prog_veh_sl_doctrine"                                 costs  3   position    4 113}       ;//8
+	{"sl_hippogriff_mm"                   requires "prog_veh_sl_doctrine"                                costs  5   position    4 114}       ;//10
+	{"sl_hellhound"                       requires "sl_salamander_heavyflamer"                            costs  4   position    5 113}       ;//12
+	{"sl_devildog_flamer"                 requires "sl_hellhound"                                         costs  4   position    6 113}       ;//16
+	{"sl_devildog_hb"                     requires "sl_hippogriff_mm"                                     costs  3   position    6 114}       ;//13
+	{"sl_lr_bc_hb_fl"                     requires "sl_devildog_flamer"                                   costs 8    position    10 113}       ;//24
+	{"sl_lr_bc_lc_fl_eng"                 requires "sl_lr_bc_hb_fl"                                       costs  4   position    11 113}       ;//28
+
+
+	{"sl_lr_dc_lc_pc"                     requires "sl_lr_cc_hb_hb"                                       costs  7   position    10 118}       ;//36
+
+
+	{"sl_chimera"                         requires "sl_salamander_heavybolter"                            costs  3   position    5 116}        ;//12
+	{"sl_taurox_bc"                        requires "sl_chimera"                                      costs   4   position     7 116}        ;//16
+	{"sl_taurox_bc_hb"                     requires "sl_taurox_bc"                                    costs   3   position     8 116}        ;//19
+	{"sl_lr_cc_hb_hb"                     requires "sl_taurox_bc_hb"                                      costs 10   position    10 116}        ;//29
+	{"sl_lr_cc_lc_hb"                     requires "sl_lr_cc_hb_hb"                                       costs  5   position    10 115}        ;//34
+	{"sl_lr_bc_lc_hb_eng"                 requires "sl_lr_bc_lc_pc"                                       costs  2   position    12 115}        ;//41
+	{"sl_lr_bc_hb_pc"                     requires "sl_lr_cc_hb_hb"                                       costs  5   position   11 116}        ;//34
+	{"sl_lr_bc_lc_pc"                     requires "sl_lr_bc_hb_pc"                                       costs  5   position   12 116}        ;//39
+	{"sl_macharius"                       requires "sl_lr_bc_lc_pc"                                       costs  8   position   13 116}      ;//47
+	{"sl_baneblade"                       requires "sl_macharius"                                         costs 15   position   15 116}      ;//62
+	{"sl_stormblade"                       requires "sl_lr_pc_lc_pc_eng"                             costs 18   position   13 118}       ;//57
+	{"sl_banesword"                        requires "sl_macharius_vc_ac_hkm"                         costs 5    position   16 117}       ;//65
+
+
+	{"sl_lr_pc_hb_pc"                     requires "sl_lr_cc_hb_hb"                                       costs  5   position    11 118}        ;//34
+	{"sl_lr_pc_lc_pc_eng"                 requires "sl_lr_pc_hb_pc"                                       costs  5   position   12 118}        ;//39
+
+
+	{"sl_chimera_lc"                      requires "sl_chimera"                                           costs 10   position    5 117}        ;//22
+	{"sl_chimera_lc_hkm_pintle"           requires "sl_chimera_lc"                                        costs  3   position    6 117}        ;//25
+	{"sl_lr_vc_lc_hb"                     requires "sl_lr_bc_lc_pc"                                       costs  7   position    12 117}        ;//46
+	{"sl_lr_vc_lc_pc"                     requires "sl_lr_vc_lc_hb"                                       costs  3   position   13 117}        ;//49
+	{"sl_rg_oc_dc"                        requires "sl_lr_vc_lc_pc"                                       costs 7    position   14 117}        ;//56
+	{"sl_macharius_vc_ac_hkm"             requires "sl_rg_oc_dc"                                          costs  4   position   15 117}        ;//60
+
+
+	{"sl_salamander_heavybolter"          requires "prog_veh_sl_doctrine"                                 costs  4   position    4 116}        ;//9
+	{"sl_hippogriff_bc"                    requires "sl_hippogriff_lc"                                    costs  3   position    6 118}        ;//19
+	{"sl_hippogriff_lc"                    requires "sl_chimera"                                          costs 4    position    5 118}        ;//16
+	{"sl_salamander"                      requires "sl_salamander_heavybolter"                            costs  5   position    4 119}        ;//14
+	{"sl_chimera_ac"                      requires "sl_salamander"                                        costs  3   position    5 119}        ;//17
+	{"sl_chimera_ac_hkm_pintle"           requires "sl_chimera_ac"                                        costs  3   position    6 119}        ;//20
+	{"sl_lr_ac_lc_pc"                     requires "sl_chimera_ac_hkm_pintle"                             costs  9   position    10 119}        ;//29
+	{"sl_macharius_vulcan_ac_hkm"         requires "sl_macharius"                                         costs  5   position   13 115}        ;//52

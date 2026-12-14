@@ -1,0 +1,531 @@
+GEM ResearchTree 0.4 offline logic test (fake objects, no engine code)
+== zoom ==
+  ok: zoom level maths (step, 100% stop, limits, rounding)
+  ok: tree opens at 100%: captured, nothing changed (zoom 100%, scroll 0,0)
+  ok: wheel over another scroll pane goes to the game
+  ok: two notches in (zoom 132%, scroll 64,48)
+  ok: the point under the mouse stayed under it (200,150 -> 264,198)
+  ok: clamped at the maximum (zoom 150%, scroll 99,75)
+  ok: clamped at the minimum (zoom 40%, scroll 0,0)
+  ok: exactly 100% again (zoom 100%, scroll 75,96)
+  ok: modifier required and not held = vanilla scrolling
+  ok: modifier held = zoom
+  ok: reopened tree comes up at the kept zoom (zoom_remember=1) (zoom 115%, scroll 116,133)
+  ok: zoom_remember=0: reopened at 100% (zoom 100%, scroll 116,133)
+  ok: a notch 60 ms later was dropped, one 160 ms later applied (zoom 132%, scroll 217,224)
+  ok: feature off = the hook passes the wheel through
+== path highlight / glow / lines / tooltip ==
+  path walk of u_d: u_a, u_b, u_x, u_c, u_d (deepest first; researched root ends it; icon-less prerequisite skipped)
+  highlight, glow and line switching checked (path of u_d: 5 icons, 6 lines; rebuilt line re-switched; texture and colour restored)
+  tooltip u_d: [Research previous unit to unlock\nRequires: Unit u_a with a long display name, Unit u_b with a long display name, Unit u_x with a long display name, Unit u_c with a long display name]
+  tooltip u_d, max 2: [Research previous unit to unlock\nRequires: Unit u_a with a long display name, Unit u_b with a long display name, +2 more]
+  tooltip u_d, duplicate name: [Research previous unit to unlock\nRequires: Unit u_a with a long display name, Unit u_b with a long display name, Unit u_c with a long display name]
+  tooltip upgrade: [Research previous unit to unlock\nRequires: Unit u_a with a long display name]
+  tooltip text checked (max names, duplicate names, non-unit node, icon-less prerequisite, engine strings freed)
+== preview + library guard ==
+library guard: library 0000026D40A93470 was never started - event 0xFB8 not passed to it (would have crashed)
+  ok: guard keeps the 4 engine events (0x46A 0xFB8 0xFD4 0x101F) away from an unstarted library only
+  ok: click before the scene is ready is shown when it becomes ready
+  ok: researched icon = preview only; non-unit node clears; foreign senders untouched
+  ok: IsDisabled / StateMap hooks; feature off = pass-through
+  ok: merged StateMap hook: original, researched look, highlight
+research preview: the tree layout has no "inspector" multiplayer library (DynamicCampaignResearchTree.xml)
+== 0.2: [tabs] / [anyof] lines, tab row -> scroll ==
+  ok: [tabs] lines: the shipped ig line, decimals, 11 malformed items skipped (no row, no label, negative, nan, inf, exponent, hex...), 8-tab and 8-army limits, duplicate army
+  ok: [anyof] lines: trimmed, sorted, a duplicate once, bad names skipped, 128-name limit, an empty list = nothing, garbage refused
+  ok: tab row -> scroll y (pitch 164): row 11 -> 722 at 40%, 1804 at 100%, 2706 at 150%; row 33.5 -> 5494, 6593 at 120%; row 47 -> 3854 at 50%
+== 0.2: tabs / preview toggle / background ==
+  ok: labels: plain text, localisation key, English fallback when the game has no text for the key
+  ok: Bind for army "tg": rt_bar shown, 6 tabs labelled + mapped (click -> codes 0x47540010..15), 2 spare buttons hidden, toggle shown, rt_bg_tg shown
+  ok: tab clicks scroll to trunc(164 * row) * zoom, x kept (row 7 -> 1148; row 33.5 at 120% -> 6593; row 47 at a foreign 50% -> 3854); engine codes pass
+  ok: toggle: shares 0.70/0.30 -> 1.00/0.00 and back, inspector min size 0 and back, hidden flag, label, draw skipped; the panel's layout-valid bit is cleared and slot 4 called, also when the inspector's visibility did not change
+  ok: a unit clicked while the preview is hidden is shown when it comes back
+  ok: reopened tree (army "ig"): preview still hidden, ig tabs and rt_bg_ig
+  ok: a panel whose percent layout is made after Bind: the toggle binds after LayoutInit
+  heap army string (size 2, capacity 31, as in the game): read as "tg", tabs 6
+  ok: no [tabs] line / unknown army / missing buttons / a panel with three children / a feature off in the ini: idle, its buttons hidden, rt_bar only shown when something in it works
+  ok: the army name as a HEAP std::string (the game's: size 2, capacity 31) is read; upper case folds; 23 characters is the limit; a null / unreadable pointer,
+      size > capacity, a blank in the name = army unknown, no fault; the research file last read is only named in the log
+  ok: buttons with no text style object at Bind (their LayoutInit has not run): no SetText, tabs hidden; set after the tree's LayoutInit; one that never gets it stays hidden
+== 0.2: any-of prerequisites ==
+  ok: the tree's icon map (std::map walk): all 16 icons found by name, unknown names not
+    icon      PrereqsMet CanResearchNow
+    u_any2             1              1   listed, one of two prerequisites researched
+    u_any_bl           0              0   listed, no prerequisite researched or ticked
+    u_allof           -1             -1   not listed: the engine (all-of)
+    u_free             1              1   listed, no prerequisites
+    u_dlc              0              1   listed, state 4 (DLC lock): never selectable (CanResearchNow has no own-state check, as the engine's)
+    u_done             0              1   listed, already researched: not selectable
+    u_ghost           -1             -1   listed, but no prerequisite has an icon: the engine
+    u_a               -1             -1   not listed (the researched root): the engine
+  ok: predicates: ticked counts for PrereqsMet only, not affordable = false, feature off / other army / not listed / bad data -> the engine's answer
+  ok: first paint: only the listed, locked icon with a researched prerequisite goes 3 -> 2 (state 4, researched and all-of icons untouched)
+any-of: ig names with no icon in the tree (ignored): u_not_in_tree
+  path of u_x (any of u_p1 [100 + u_a 5 = 105], u_p2 [50 + u_q 30 + u_a 5 = 85]): u_a, u_q, u_p2, u_x - only the cheaper parent
+  ok: any-of walk: cheapest missing parent, a tie = the first listed, a researched parent ends it; all-of units unchanged
+  tooltip u_x: [Research previous unit to unlock\nRequires any of: Unit u_p1 with a long display name, Unit u_p2 with a long display name]
+  tooltip u_one: [Research previous unit to unlock\nRequires: Unit u_a with a long display name, Unit u_b with a long display name]
+== 0.3: ";any" marks - the mark reader (marks_read) ==
+  ok: the mark in 22 spellings (any / any_of / anyof / any of / any one / any one of, a ':' or '.' behind) x CRLF / LF / CR / no line end;
+      15 comments that are not the mark (";//14 any", ";any of these" = near miss, logged)
+  ok: a mark AFTER the planner's total (";//14 ;any") is taken and gets a note (the planner stops updating that total); before it, or after a range comment: no note
+  ok: tech entries, a name with (ig), an escaped quote, ; inside a string, = as a blank, an unclosed string
+  ok: text outside a block (17 cases: a mark typed without its ";", //any, :any, a string, a number, a stray }, a UTF-8 BOM ..) = the game stops reading there:
+      the entries above count, no mark is taken below, the lost entries are counted, the word and the line are kept; ( ) directives, =, {#..} are not a stop
+  ok: an entry whose closing brace is hidden by a ";" in front of it ("... 86 ;any}") or missing = the game's reader fails there: reported with the entry's name and
+      line, the entries below counted as lost; a comment inside an entry that closes later is fine
+  ok: the mark word bare inside an entry's braces ("... 86 any}", 5 places) = the reader fails in that entry: reported the same way; the word inside a string is fine
+  ok: a mark on a {positions} entry / a header line / the next line / inside the block = ignored + logged; two entries on a line; an entry over several lines
+  ok: entries inside a {#...} block are not entries (as the engine's reader); cp1252 bytes in comments
+  ok: one prerequisite = listed + a note; a name over 63 characters and the 129th mark are dropped + logged; a name marked twice counts once
+  ok: the army comes from the file name ...unit_research_<army>.set (any case, any folder)
+== 0.3: ";any" marks - the row parser hook on a fake reader ==
+  log: any-of: unit_research_ig.set: 3 entries, 2 marked ";any" (u_a, u_b) + 2 from ini [anyof] = 3 any-of unit(s) for army "ig"
+  ok: first entry of a load: the file text is read once, marks UNION the ini names; the later entries of that load only pass through
+  log: any-of: unit_research_ig.set: 3 entries, 0 marked ";any" + 2 from ini [anyof] = 2 any-of unit(s) for army "ig"
+  ok: a load without the marks takes them out again, the ini names stay; each army's file only changes its own list
+  ok: a new load = another text / Research object, or the cursor back at the first entry; (include)d entries do not re-read the outer file
+  ok: 26 broken readers (NULL / unreadable / reserved memory, a bad stack, a bad string, the cursor outside the text, 5 MB of text):
+      no crash, the engine's parser called exactly once each time, the file marks of the army read last taken out (ini names stay);
+      a file with another name: passed through, nothing read, no army's marks changed
+  ok: ig and tg loaded with marks, then one unreadable row parser call: only the army read last loses its file marks (ini names stay), the other army keeps them
+  log: any-of: unit_research_ig.set: the game parsed 2 entries, the dll counts 3 in the file (the next load started) - the game did not read the whole file: run mod\check_marks.py on it
+  ok: a load that made fewer row parser calls than the file has entries is logged once (when the next load starts or the tree opens); an equal count says nothing
+  log: any-of: unit_research_st.set line 2: text outside a block ("any") - the game stops reading the file here, 1 entry below is NOT loaded
+  ok: a mark typed without its ";" / in front of the closing brace: the load is logged with the line, what the game does there and how many entries are lost
+  ok: feature off / a second thread inside the hook = plain pass-through; a ninth army with marks is refused + logged
+  ok: no [anyof] name: a file without marks leaves the predicates alone; the first mark asks for their hooks once (a failure = any-of off, logged)
+  ok: a marked entry answers with ANY (PrereqsMet / CanResearchNow 1 with one of two prerequisites researched) and opens at first paint;
+      the same entry loaded without its mark is the engine's again (the tree's cached list follows every load)
+== 0.3: section bands / labels / active tab ==
+  ig at 100% (pitch 168 = icon 140 + IconGap 28, margin 14): band tops 0, 1834, 2506, 6202, 10066, 14434; each ends where the next starts, the last at the sheet's bottom
+  ok: every zoom step 40% .. 150%: no gap, no overlap, a tab click (row x pitch x zoom) lands inside its own band, at most the margin below its top
+  ok: tg (row 33.5), unsorted rows, two sections on one row, first row > 0, 1 and 8 sections, a row past the sheet, margin 0 / 40, a container offset
+  ok: Bind: canvas preferred size pinned 1 x 1, 8 pictures / 8 labels kept hidden with the mouse-target bit cleared (the mode-2 backdrops untouched), label texts set;
+      LayoutInit: 6 bands + 6 labels placed and shown with 12 SetSize, 11 position and 12 visibility calls (band 1 is already at 0,0)
+  ok: frames with nothing changed: no engine call at all, the engine's Draw runs each time
+  ok: refit on a zoom step (band 2 top 1834 -> 2201 at 120%), another dll's zoom, a sheet that grew, a container offset; then quiet again
+  ok: active section = the one at the line 25% down the view; its tab shows "<c(ffd24a)>Name", the one before its plain text (2 SetText per change);
+      a clicked tab stays active while the clamped scroll does not move
+  ok: tab_active=0 leaves the tab texts alone (bands still on); a closed tree is not touched
+  ok: no canvas / not a plain Panel / after linesContainer / outside the content / with a layout manager / a wrong picture / army without [tabs] /
+      unknown army / unknown row pitch / feature off: no band shown, and a refused canvas leaves every widget untouched; rt_sec_<army>_N is taken first
+  ok: section_labels=0: bands without labels; a section with no rows of its own has neither band nor label
+  ok: a label whose place is under an icon (tg "Squads": an entry in column 1) moves right of it (+12 px); 8 px clear, another row, or no room = the ini position
+  ok: sheet 600 px in a 1000 px view: bands 1000 px wide; a centred sheet: bands start left of it and still span the view; a wider window refits;
+      a sheet wider than the view keeps the sheet's width and scrolling it refits nothing
+  ok: a label with no text style object is not measured (the engine's measure would read a null pointer) and stays hidden; measured and shown at the first frame after it has one
+  ok: sections=2: only rt_secbg_<active section> is shown and it changes as the scroll crosses a section row; the scrolling bands are not touched
+  ok: a rebuilt layout binds its new widgets and never touches the old ones; Close / the destructor let go of everything
+== 0.4: [doctrines] / doctrine buttons / active tab without bands / zoom hint ==
+  ok: the shipped lines: ig 4 doctrines, tg 2, four Tab:row items each; a tab a doctrine does not list (Command, Support) keeps its [tabs] row
+  ok: tab names match whatever their case, blanks are trimmed; an unknown tab, an item that is not Tab:row, a bad row and a second row for a tab are skipped
+      and counted; no label / no usable item / a doctrine named twice / a 7th doctrine / an army without a [tabs] line = the line is refused
+  doctrine rows whose jump puts the 25% line of a 1300 px view into the NEXT section: 0 of 216 (the clicked-tab rule keeps the tab for those, tested below)
+  ok: every doctrine row of the shipped ini lies inside its own [tabs] section at every zoom step 40% .. 150% (216 cases);
+      Elysian Vehicles = row 103 -> scroll y 17304 at 100%, 20765 at 120%
+  ok: Bind (army ig): 4 doctrine buttons labelled + mapped (codes 0x47540020..23), 2 spare ones hidden, rt_doc_row shown;
+      the active tab is marked with sections=0 and no rt_sec_* widget in the layout
+  ok: a doctrine button is a switch: selecting marks it ("<c(ffd24a)>Elysian"), unmarks the one before and jumps to its row of the section in view (Vehicles: 14448 -> 17304);
+      tabs then go to the doctrine's rows (Squads 8568), an unlisted tab to its own (Support 1680); no row for the section in view = no scroll; clicking it again
+      deselects without scrolling; the horizontal scroll never changes
+  ok: the section a doctrine jump went to stays the active tab while the scroll stays (a view of 4000 px, a scroll clamped at the sheet's bottom); zoom 120%: 20765
+  ok: the selection is kept per army over Close / a rebuilt layout (ig Elysian, tg Death Guard) and marked again at Bind
+  ok: doctrines=0 / tabs=0 / no rt_doc_1 in the layout / no rt_doc_row / fewer buttons than doctrines / an army without lines: idle, buttons and row hidden, tabs as in 0.3;
+      tab_active=0 keeps the doctrine mark; a button without its text style at Bind gets its text after the tree's LayoutInit
+  ok: rt_zoom_hint is hidden while tabs + (hint, toggle) are wider than their row (894 px at 1280 x 720) and shown again when it fits with 16 px to spare;
+      frames with nothing changed make no engine call; zoom_hint_fit=0, no hint, or another strip structure = not touched
+== exe gate, Guga clash rule, feature table, ini helpers ==
+  ok: Guga clash rule: only a hook of his in a feature's own slot switches ours off (ini on without hooks = ours stays ON)
+  ok: Guga's dll still active -> our overlapping feature OFF (preview / zoom / highlight+glow+lines / tooltip)
+  ok: a failed finder disables only the features that need it (stage 1, the six 0.2 finder units, the three 0.3 units); any-of with no name and no marks = off
+  ok: line_color / tooltip_more / escapes
+== 0.3: ini values (clamps, bad values) ==
+  ok: 0.4 defaults: no sections / section_labels key = bands and labels OFF, tabs + active tab mark + doctrines ON; [doctrines] is read whatever its place in the file;
+      doctrines=0 / no usable [doctrines] line = doctrine buttons off, the tabs stay; a new ini read forgets the selections
+  ok: sections 0..2, tab_active_line 0..90, margin -1..4096, label offsets +-4096; a bad number / widget id / format = the default (logged);
+      any_of_marks=0 with an empty [anyof] = any-of off; sections=2 = no labels; sections without a [tabs] line = off
+LOGIC OK
+== call_to_arms.exe (timestamp 6AFC6D57, mapped at 0000000140000000) ==
+  finder units:
+    dialog basics                  ok
+    dialog update / tree draw      ok
+    research tree                  ok
+    icon state / frame map         ok
+    research node prerequisites    ok
+    library start                  ok
+    library preview calls          ok
+    library scene events           ok
+    library guard target           ok
+    unit template lookup           ok
+    icon SetChecked                ok
+    dialog geometry                ok
+    research line setup            ok
+    tree scroll pane               ok
+    mouse position                 ok
+    icon locked hint               ok
+    display names                  ok
+    hovered dialog                 ok
+    dialog SetActive               ok
+    line sprite                    ok
+    line texture load              ok
+    any-of predicates              ok
+    army played                    ok
+    buttons + texts                ok
+    research data (IconGap)        ok
+    percent panel shares           ok
+    library draw                   ok
+    research file row parser       ok
+    section band widgets           ok
+    section label widgets          ok
+  found (182 values), checked against the 1.069 reference:
+    vtable ResearchTree                exe+0x1029E10  = spec
+    vtable ResearchIcon                exe+0x1029828  = spec
+    vtable ResearchLine                exe+0x1029B50  = spec
+    vtable MultiplayerLibrary          exe+0x103D798  = spec
+    vtable DynamicCampaignView         exe+0x102F6E0  = spec
+    vtable ScrollPane                  exe+0x106FD90  = spec
+    vtable ScrollPaneLayout            exe+0x1070028  = spec
+    vtable eDialog                     exe+0x112A658  = spec
+    vtable eFXAnimator                 exe+0x102A0C0  = spec
+    eDialog::InvalidateLayout          exe+0xAC24E0   = spec
+    eDialog::OnVisibilityChanged       exe+0xAC2510   = spec
+    eDialog::AddChild                  exe+0xABDC70   = spec
+    eDialog::FindChild                 exe+0xABD890   = spec
+    dlg.parent                         0xF0           = spec
+    dlg.children                       0xD8           = spec
+    eDialog::MarkForUpdate             exe+0xABD730   = spec
+    eDialog::Draw                      exe+0xAC0DF0   = spec
+    ResearchTree::Close                exe+0xE1160    = spec
+    ResearchTree::Notify               exe+0xE1280    = spec
+    ResearchTree::Bind                 exe+0xDFD60    = spec
+    ResearchTree::dtor                 exe+0xE3E90    = spec
+    ResearchTree::LayoutInit           exe+0xE06D0    = spec
+    tree.owner                         0x1E8          = spec
+    dlg.name                           0x58           = spec
+    tree.unitsContainer                0x230          = spec
+    icon.node                          0x2E0          = spec
+    ResearchIcon::IsDisabled           exe+0xDF280    = spec
+    ResearchIcon::StateMap             exe+0xDF530    = spec
+    icon.state                         0x2E8          = spec
+    Research::GetState                 exe+0xDD3D0    = spec
+    GetState call site (read only)     exe+0xE0C55    = spec
+    node.value                         0x40           = spec
+    node.key                           0x20           = spec
+    node.prereq.begin                  0x60           = spec
+    value.prereq                       0x20           = spec
+    icon.state(GetState)               0x2E8          = spec
+    MultiplayerLibrary::Start          exe+0x181230   = spec
+    lib.engine                         0x280          = spec
+    MultiplayerLibrary::ShowTemplate   exe+0x180730   = spec
+    MultiplayerLibrary::Clear          exe+0x181260   = spec
+    MultiplayerLibrary::SetContext     exe+0x181F50   = spec
+    ShowTemplate caller                exe+0x112A44   = spec
+    lib.shown                          0x310          = spec
+    lib.ready                          0x298          = spec
+    lib.context                        0x2A0          = spec
+    view.inspector                     0x1D0          = spec
+    MultiplayerLibrary::OnEvent        exe+0x28AE10   = spec
+    lib.event0                         0x46A          = spec
+    lib.event.unload                   0xFB8          = spec
+    lib.event.tick                     0xFD4          = spec
+    lib.event.ready                    0x101F         = spec
+    lib.ready(OnEvent)                 0x298          = spec
+    eDialog::OnEvent                   exe+0xAC38E0   = spec
+    Tag(std::string)                   exe+0x564F30   = spec
+    ConfigLookup(Tag)                  exe+0xD50D20   = spec
+    Tag::~Tag                          exe+0x565010   = spec
+    ResearchIcon::SetChecked           exe+0x1946F0   = spec
+    eDialog::OnPositionChanged         exe+0xAC0BD0   = spec
+    eDialog::SetSize                   exe+0xAC0CD0   = spec
+    eDialog::SetPreferredSize          exe+0xABD710   = spec
+    eDialog::GetMinSize                exe+0xD3F30    = spec
+    eDialog::GetMaxSize                exe+0xD3F20    = spec
+    dlg.pos                            0x98           = spec
+    dlg.size                           0xA0           = spec
+    dlg.pref                           0x120          = spec
+    dlg.min                            0x128          = spec
+    dlg.max                            0x130          = spec
+    ResearchLine::Setup                exe+0xDF550    = spec
+    LineSetup call site                exe+0xE0F9A    = spec
+    tree.linesContainer                0x220          = spec
+    tree.iconMap                       0x1D8          = spec
+    line.iconA                         0x1A0          = spec
+    line.iconB                         0x1A8          = spec
+    ScrollPane::GetScroll              exe+0x309A60   = spec
+    ScrollPane::SetScroll              exe+0x3099D0   = spec
+    ScrollPane::OnMouseWheel           exe+0x309AA0   = spec
+    ScrollPaneLayout::Arrange          exe+0x309E80   = spec
+    tree drag code                     exe+0xE12C5    = spec
+    tree.scrollPane                    0x210          = spec
+    GUI::MousePosition                 exe+0xA98A50   = spec
+    eDialog::ToLocal                   exe+0xABCD80   = spec
+    mouse position global              exe+0x1575868  = spec
+    mouse+ToLocal sites                0x7            (no reference)
+    ResearchIcon::LockedHint           exe+0xDF2A0    = spec
+    ResearchIcon::Refresh              exe+0x194CB0   = spec
+    Localization::Text                 exe+0x506DF0   = spec
+    operator delete                    exe+0xDA1E38   = spec
+    std::string::assign                exe+0xA6400    = spec
+    locked hint key                    exe+0x102A0E0  (no reference)
+    GetUnitName                        exe+0xD4FFC0   = spec
+    Localize(std::string)              exe+0x485D90   = spec
+    label SetDescription               exe+0x194820   = spec
+    loc prefix length                  0x1C           = spec
+    hovered dialog global              exe+0x15CA950  = spec
+    eDialog::SetActive                 exe+0xED4F0    = spec
+    FxHolder::Entry                    exe+0xAC6190   = spec
+    eFXAnimator::SetColorAlpha         exe+0x64DAB0   = spec
+    Sprite::Draw                       exe+0x64B2A0   = spec
+    line.fx                            0x148          = spec
+    anim.color                         0x60           = spec
+    sprite.animator                    0xF0           = spec
+    sprite.built                       0x14           = spec
+    ResourcePath::ctor                 exe+0x686CD0   = spec
+    ResourcePath::Normalize            exe+0x6874C0   = spec
+    ResourcePath::dtor                 exe+0x686D30   = spec
+    Sprite::Load                       exe+0x6497F0   = spec
+    Material::StateBits                exe+0x6533B0   = spec
+    Material::SetState                 exe+0x6544C0   = spec
+    Sprite::Finalize                   exe+0x649EB0   = spec
+    sprite.material                    0x48           = spec
+    sprite load flags                  0x11           = spec
+    material state                     0x40000        = spec
+    line texture name length           0x34           = spec
+    ResearchTree::PrereqsMet           exe+0xE2480    = spec
+    ResearchTree::CanResearchNow       exe+0xE2210    = spec
+    ResearchIcon::IsTicked             exe+0x194BE0   = spec
+    Research::Afford                   exe+0xE4DF0    = spec
+    Research::GetRequirements          exe+0xDD7B0    = spec
+    Research singleton getter          exe+0xE4020    = spec
+    tree.iconMap(PrereqsMet)           0x1D8          = spec
+    icon.tickBox                       0x1C8          = spec
+    tickBox.ticked                     0x178          = spec
+    icon.cost                          0x2BC          = spec
+    icon.resources                     0x2CC          = spec
+    PrereqsMet call sites              0x6            = spec
+    CanResearchNow call sites          0x1            = spec
+    campaign view research buy         exe+0x112554   = spec
+    research load call site            exe+0x431FEC   = spec
+    Research::Load                     exe+0xDC980    = spec
+    research file name reference       exe+0xDC9CE    = spec
+    view.session                       0x1D8          = spec
+    session.army                       0xA0           = spec
+    name.string                        0x40           = spec
+    vtable eFrameButton                exe+0x10396B8  = spec
+    eDialog::AddNotifyMapping          exe+0xAC2C50   = spec
+    eFrameButton::SetText              exe+0x16DAA0   = spec
+    Localization::Entry                exe+0x485CD0   = spec
+    Localization::Text(buttons)        exe+0x506DF0   = spec
+    dlg.notifyList                     0xC8           = spec
+    button.frameFlag                   0x180          = spec
+    button.text                        0x78           = spec
+    tree Bind button bindings          0x2            = spec
+    Research singleton getter(LayoutInit) exe+0xE4020    = spec
+    research singleton                 exe+0x1551730  = spec
+    Research::IconGap                  exe+0xDDA00    = spec
+    research.iconGap                   0x8            = spec
+    vtable ePercentPanel               exe+0x1075848  = spec
+    vtable ePercentLayout              exe+0x1080808  = spec
+    ePercentPanel::LayoutInit          exe+0x266680   = spec
+    ePercentLayout::Arrange            exe+0x37B500   = spec
+    ePercentLayout arrange worker      exe+0x37B820   = spec
+    panel.layout                       0x110          = spec
+    percentLayout.map                  0x18           = spec
+    percentNode.child                  0x20           = spec
+    percentNode.share                  0x30           = spec
+    library min size is the dialog field 0x1            = spec
+    MultiplayerLibrary::Draw           exe+0x289960   = spec
+    lib.busyWidget(Draw)               0x248          = spec
+    lib.ready(Draw)                    0x298          = spec
+    Research row parser                exe+0xDE440    = spec
+    row parser "requires" read         0x5E           = spec
+    Reader::ReadString                 exe+0x67F3A0   = spec
+    Reader::NextToken                  exe+0x680F10   = spec
+    Lexer::Next                        exe+0x67D2C0   = spec
+    Lexer::ctor                        exe+0x67CD80   = spec
+    reader.lexerStack                  0x18           = spec
+    reader.lexerStackEnd               0x20           = spec
+    lexer.cursor                       0x40           = spec
+    lexer.text                         0x98           = spec
+    lexer.fileName                     0xC0           = spec
+    vtable ePictureDialog              exe+0x10279B0  = spec
+    vtable ePanel                      exe+0x10597B8  = spec
+    eDialog::DialogAt                  exe+0xABCAF0   = spec
+    ePanel::LayoutInit                 exe+0x266680   = spec
+    dlg.hitFlags                       0x4C           = spec
+    panel.layout(ePanel)               0x110          = spec
+    vtable eStaticText                 exe+0x105E568  = spec
+    eStaticText::SetText               exe+0xD4240    = spec
+    eDialog::GetPreferredSize          exe+0xABD600   = spec
+    staticText.text                    0x78           = spec
+    eDialog::LayoutInit                exe+0xABC660   = spec
+    dlg.textStyle                      0x100          = spec
+  texts: loc prefix "main_menu2/dynamic_campaign/", vanilla line texture "/interface/pages/main/dynamic_campaign/progress_line"
+  locked hint key: "main_menu2/dynamic_campaign/noAdjacent"
+  vtable slots compared with the signature matches: 61, all holding the engine function: yes
+  features that would be ON: 0x1FFFF of 0x1FFFF
+  pre-hooked pass (14 slots swapped by a foreign pointer before the finders ran): every unit ok: yes, same 182 values: yes, slots seen as foreign: 14
+hooks (slot <- what it held, chained): tree[0] dtor <- engine, tree[62] Close <- engine, icon[73] IsDisabled <- engine, icon[86] StateMap <- engine, icon[74] LockedHint <- engine, library[1] OnEvent <- rt_test.exe, panelayout[4] Arrange <- engine, library[30] Draw <- rt_test.exe, tree[34] Notify <- engine, tree[30] Draw <- engine, tree[69] Bind <- engine, pane[51] OnMouseWheel <- engine, tree[19] LayoutInit <- engine
+  hook install on the mapped vtables: 13 slots swapped, originals = the engine functions (library[1] and library[30] = the foreign hook): yes
+  a slot holding other engine code is refused, only the zoom goes off: yes
+  finders with that slot wrong: only "tree scroll pane" fails: yes
+  research load call exe+0x431FFE repointed outside the exe before the finders ran (as gem_campaignlink does): every unit ok: yes, same 182 values: yes, features 0x1FFFF
+  that call pointing at other engine code: only "army played" fails: yes
+  Research::Afford(resources, cost) called on 10 cases + NaN: resources >= cost for all four values: yes
+  any-of entry hooks on the mapped image: PrereqsMet exe+0xE2480 and CanResearchNow exe+0xE2210 start with jmp -> thunk page 000000013FFF0000; trampolines = mov [rsp+8],rbx + jmp entry+5: yes
+  a second patch of the same entries is refused (first bytes are no longer the engine's): yes (OFF (a predicate's entry is already patched by another dll))
+  calls through the patched entries (listed icon: prerequisite researched 1/1, locked 0/0, too expensive 1/0): yes
+  entries restored, every finder unit ok again: yes
+  row parser entry hook on the mapped image: exe+0xDE440 starts with jmp -> thunk page 000000013FFF0000; trampoline = mov [rsp+10],dl + push rbp + jmp entry+5: yes
+  a second patch of that entry is refused (first bytes are no longer the engine's): yes (OFF (row parser entry already patched by another dll))
+  calls through the patched row parser entry (fake reader, the engine's parser body not run), no [anyof] name:
+    a file without marks: both entries passed on, the predicates' bytes untouched: yes
+    the first ";any" mark entry-hooks PrereqsMet and CanResearchNow (lazy install): yes; a later load does not patch again: yes
+    the marked unit through the patched predicates (one of two prerequisites researched 1/1, none 0/0): yes
+  install policy (entry hooks at dll start):
+    [anyof] names a unit, any_of_marks=1: all three entries hooked at start              yes
+    no [anyof] name (shipped ini): ARMED - row parser hooked, predicates untouched       yes
+    no [anyof] name, any_of_marks=0: nothing patched (as 0.2)                            yes
+    [anyof] name, any_of_marks=0: 0.2's two hooks only                                   yes
+    row parser entry already patched by another dll: marks OFF, the ini list still ON    yes
+    the same with no [anyof] name: any-of off, nothing patched                           yes
+    a predicate entry already patched: any-of and marks off, row parser untouched        yes
+  0.3 finder units, one thing wrong at a time:
+    row parser entry, one byte changed:                        only "research file row parser" fails, features off 0x1000: yes
+    lexer cursor read, one byte changed:                       only "research file row parser" fails, features off 0x1000: yes
+    the row parser's "requires" read pointing elsewhere:       only "research file row parser" fails, features off 0x1000: yes
+    ePictureDialog[16] holding other engine code:              only "section band widgets" fails, features off 0x6000: yes
+    ePanel[30] hooked by another dll:                          only "section band widgets" fails, features off 0x6000: yes
+    eDialog::DialogAt mouse-target test, one byte changed:     only "section band widgets" fails, features off 0x6000: yes
+    eStaticText[25] holding other engine code:                 only "section label widgets" fails, features off 0x4000: yes
+    eDialog::GetPreferredSize reading another field:           only "section label widgets" fails, features off 0x4000: yes
+    eDialog::LayoutInit storing the style in another field:    the "LayoutInit has run" check is off (0), nothing else changes: yes
+    eDialog::LayoutInit testing another field:                 the "LayoutInit has run" check is off (0), nothing else changes: yes
+    the text refresh reading another field:                    the "LayoutInit has run" check is off (0), nothing else changes: yes
+    the text refresh calling another slot:                     the "LayoutInit has run" check is off (0), nothing else changes: yes
+    eDialog::LayoutInit not starting where eDialog[19] points: the "LayoutInit has run" check is off (0), nothing else changes: yes
+  every case switched off only its own feature: yes; image restored, every finder unit ok again: yes
+selected-line texture /interface/pages/main/dynamic_campaign/progress_line_selected = mods\Invictus_DEV\resource\interface\pages\main\dynamic_campaign\progress_line_selected.tga
+  line texture "/interface/pages/main/dynamic_campaign/progress_line_selected": ON
+    file: mods\Invictus_DEV\resource\interface\pages\main\dynamic_campaign\progress_line_selected.tga
+ALL FOUND, all values as in the spec
+== call_to_arms_server.exe (timestamp 6AFC6DAF, mapped at 0000000140000000) ==
+  exe name gate: server -> one log line, nothing patched
+  research tree classes: none (tree / icon RTTI missing): the finders stop before any signature scan
+OK: refused cleanly (inert)
+== call_to_arms_ed.exe (timestamp 6AFC6E14, mapped at 0000000140000000) ==
+  exe name gate: editor -> one log line, nothing patched
+  research tree classes: none (tree / icon RTTI missing): the finders stop before any signature scan
+OK: refused cleanly (inert)
+== 0.3: the research files (copies of the mod's, tests\sets) as the dll reads them ==
+  unit_research_ig.set (78699 bytes):
+    524 entries, 0 marked ";any"
+    line ends: 732 CRLF, 0 LF only, 0 CR only; first entry ends at byte 426
+    same result as mod\check_marks.py (expect.txt): yes
+    no ";any" mark, nothing to warn about and read to its end today: yes
+    log: any-of: unit_research_ig.set: 524 entries, 0 marked ";any" + 2 from ini [anyof] = 2 any-of unit(s) for army "ig"
+    through the hook: 524 row parser calls passed on, text read once; any-of list = the ini [anyof] list (as 0.2): yes; empty [anyof]: no list, predicates not hooked: yes
+  unit_research_tg.set (44291 bytes):
+    285 entries, 0 marked ";any"
+    line ends: 451 CRLF, 0 LF only, 0 CR only; first entry ends at byte 483
+    same result as mod\check_marks.py (expect.txt): yes
+    no ";any" mark, nothing to warn about and read to its end today: yes
+    log: any-of: unit_research_tg.set: 285 entries, 0 marked ";any" + 1 from ini [anyof] = 1 any-of unit(s) for army "tg"
+    through the hook: 285 row parser calls passed on, text read once; any-of list = the ini [anyof] list (as 0.2): yes; empty [anyof]: no list, predicates not hooked: yes
+  unit_research_sm.set (33 bytes):
+    0 entries, 0 marked ";any"
+    line ends: 4 CRLF, 0 LF only, 0 CR only; first entry ends at byte 0
+    same result as mod\check_marks.py (expect.txt): yes
+    no ";any" mark, nothing to warn about and read to its end today: yes
+    through the hook: 0 row parser calls passed on, text read never (no entry); any-of list = the ini [anyof] list (as 0.2): yes; empty [anyof]: no list, predicates not hooked: yes
+  unit_research_csm.set: no such file in the mod (no research file for this army: nothing to read, as 0.2)
+  marked\unit_research_ig.set (78773 bytes; the ig copy with test marks):
+    524 entries, 8 marked ";any": krieg_wave_reinforcements, griffon_airburst_barrage, ig_marauder_bomb, prog_sq_cad_doctrine, hellhound, baneblade, dk_hellhammer, ely_sentinel_custom
+    line ends: 732 CRLF, 0 LF only, 0 CR only; first entry ends at byte 431
+    line 13: ";any" with no research entry before it on that line - ignored
+    line 64: note: "prog_sq_cad_doctrine" has its ";any" after the total - works, but the planner no longer updates that total: put the mark before it
+    line 541: note: "baneblade" has its ";any" after the total - works, but the planner no longer updates that total: put the mark before it
+    line 587: comment mentions "any" but is not the mark ";any" - ignored
+    same result as mod\check_marks.py (expect.txt): yes; the 8 marked entries (8 spellings), the near miss (line 587), the stray mark (line 13), the 2 marks after a total (lines 64, 541): yes
+    the dll's log lines for this load ([anyof] ig=zz_one,hellhound):
+any-of: unit_research_ig.set: 524 entries, 8 marked ";any" (krieg_wave_reinforcements, griffon_airburst_barrage, ig_marauder_bomb, prog_sq_cad_doctrine, hellhound, baneblade, dk_hellhammer, ely_sentinel_custom) + 2 from ini [anyof] = 9 any-of unit(s) for army "ig"
+any-of: unit_research_ig.set line 13: ";any" with no research entry before it on that line - ignored
+any-of: unit_research_ig.set line 587: comment mentions "any" but is not the mark ";any" - ignored
+    through the hook: 524 row parser calls passed on, text read once, any-of list = 8 marks + zz_one (hellhound once): yes
+  stop\unit_research_ig.set (78703 bytes; hellhound's mark typed without its ";"  (}        any ;//14)):
+    371 entries, 0 marked ";any"
+    line ends: 732 CRLF, 0 LF only, 0 CR only; first entry ends at byte 426
+    line 519: text outside a block ("any") - the game stops reading the file here, 153 entries below are NOT loaded
+    the dll's log lines for this load (one row parser call per entry the game reads = 371):
+any-of: unit_research_ig.set: 371 entries, 0 marked ";any" + 0 from ini [anyof] = 0 any-of unit(s) for army "ig"
+any-of: unit_research_ig.set line 519: text outside a block ("any") - the game stops reading the file here, 153 entries below are NOT loaded
+    same result as mod\check_marks.py (expect.txt): yes; stops at line 519 with 371 of 524 entries read: yes; the dll's log names the line (no row parser call = no log line at all): yes
+  broken\unit_research_ig.set (78704 bytes; hellhound's mark typed in front of the closing brace  (86 ;any})):
+    371 entries, 0 marked ";any"
+    line ends: 732 CRLF, 0 LF only, 0 CR only; first entry ends at byte 426
+    line 519: entry "hellhound" is not closed (a ";" in front of its closing brace hides the brace) - the game's reader FAILS on this file here, 153 entries below it not read
+    line 519: comment mentions "any" but is not the mark ";any" - ignored
+    the dll's log lines for this load (one row parser call per entry the game reads = 371):
+any-of: unit_research_ig.set: 371 entries, 0 marked ";any" + 0 from ini [anyof] = 0 any-of unit(s) for army "ig"
+any-of: unit_research_ig.set line 519: entry "hellhound" is not closed (a ";" in front of its closing brace hides the brace) - the game's reader FAILS on this file here, 153 entries below it not read
+any-of: unit_research_ig.set line 519: comment mentions "any" but is not the mark ";any" - ignored
+    same result as mod\check_marks.py (expect.txt): yes; stops at line 519 with 371 of 524 entries read: yes; the dll's log names the line (no row parser call = no log line at all): yes
+  inrow\unit_research_ig.set (78703 bytes; the same without its ";"  (86 any})):
+    371 entries, 0 marked ";any"
+    line ends: 732 CRLF, 0 LF only, 0 CR only; first entry ends at byte 426
+    line 519: entry "hellhound" has the mark word inside its braces with no ";" in front (the mark goes AFTER the closing brace, as ";any") - the game's reader FAILS on this file here, 153 entries below it not read
+    the dll's log lines for this load (one row parser call per entry the game reads = 371):
+any-of: unit_research_ig.set: 371 entries, 0 marked ";any" + 0 from ini [anyof] = 0 any-of unit(s) for army "ig"
+any-of: unit_research_ig.set line 519: entry "hellhound" has the mark word inside its braces with no ";" in front (the mark goes AFTER the closing brace, as ";any") - the game's reader FAILS on this file here, 153 entries below it not read
+    same result as mod\check_marks.py (expect.txt): yes; stops at line 519 with 371 of 524 entries read: yes; the dll's log names the line (no row parser call = no log line at all): yes
+  bom\unit_research_ig.set (78702 bytes; the file saved with a UTF-8 BOM):
+    0 entries, 0 marked ";any"
+    line ends: 732 CRLF, 0 LF only, 0 CR only; first entry ends at byte 0
+    line 1: the file starts with a UTF-8 BOM - the game stops reading at once, NONE of its 524 entries are loaded (save the file as ANSI / cp1252)
+    same result as mod\check_marks.py (expect.txt): yes; stops at line 1 with 0 of 524 entries read: yes; the dll's log names the line (no row parser call = no log line at all): yes
+OK: every research file reads as today (no marks = 0.2's result); the marked copy gives its marks; the four copies the game would not read
+    to the end are reported with the line, the reason and the number of entries lost
+== ini as the dll reads it: src\gem_researchtree.ini ==
+  first line names "; GEM ResearchTree 0.4": yes
+  enabled=1 log=1 console=0 verbose=1
+  library guard            library_guard      want=1
+  research tree preview    research_preview   want=1
+  research tree zoom       research_zoom      want=1
+  path highlight           highlight          want=1
+  path glow                glow               want=1
+  path lines               lines              want=1
+  path line texture        line_texture       want=1
+  requires tooltip         tooltip            want=1
+  any-of prerequisites     any_of             want=1
+  section tabs             tabs               want=1
+  preview toggle           preview_toggle     want=1
+  army background          background         want=1
+  any-of file marks        any_of_marks       want=1
+  section bands            sections           want=0
+  section labels           section_labels     want=0
+  active tab mark          tab_active         want=1
+  doctrine buttons         doctrines          want=1
+  inspector="inspector"
+  zoom: modifier ctrl+wheel, min 40% max 150% step 20% delay 150 ms remember 1
+  highlight_frame=1 glow_widget="rp_glow" line_texture="progress_line_selected" line_texture_check=1 line_color=FFFFFFFF line_to_researched=1
+  tooltip_prefix="\nRequires: " tooltip_separator=", " tooltip_max_names=4 tooltip_more=", +%d more"
+  tooltip_anyof_prefix="\nRequires any of: "
+  any_of=1 any_of_marks=1: [anyof] 2 army line(s), 0 unit name(s) in all -> at start only the row parser is hooked; the predicates when the first ";any" mark is read
+    [anyof] ig: 0 name(s), 0 skipped
+    [anyof] tg: 0 name(s), 0 skipped
+  tabs=1 tab_row_pitch=0: [tabs] 2 army line(s)
+    [tabs] ig: Command=0 Support=10 Specialists=15 Squads=37 Emplacements=60 Vehicles=86 (0 skipped)
+    [tabs] tg: Command=0 Support=6 Specialists=11 Squads=24 Emplacements=33.5 Vehicles=47 (0 skipped)
+  preview_toggle=1 preview_start_hidden=0 hide label "main_menu2/dynamic_campaign/gem_rt_preview_hide" / "Hide preview", show label "main_menu2/dynamic_campaign/gem_rt_preview_show" / "Show preview"
+  background=1 background_prefix="rt_bg_"
+  sections=0 (mode 0) canvas "rt_sec_canvas" bands "rt_sec_<n>" backdrops "rt_secbg_<n>" top margin -1; section_labels=0 "rt_sec_label_<n>" at +12,+4
+  tab_active=1 tab_active_format="<c(ffd24a)>%s" tab_active_line=25
+  doctrines=1 zoom_hint_fit=1: [doctrines] 2 army/armies, 6 doctrine(s)
+    [doctrines] ig "Cadian": Specialists=17 Squads=39 Emplacements=60 Vehicles=86
+    [doctrines] ig "Krieg": Specialists=22 Squads=45 Emplacements=68 Vehicles=95
+    [doctrines] ig "Elysian": Specialists=27 Squads=51 Emplacements=74 Vehicles=103
+    [doctrines] ig "Steel Legion": Specialists=32 Squads=55 Emplacements=80 Vehicles=113
+    [doctrines] tg "Blood Pact": Specialists=13 Squads=24 Emplacements=33.5 Vehicles=47
+    [doctrines] tg "Death Guard": Specialists=18 Squads=28 Emplacements=40 Vehicles=58
+OK: the shipped ini gives Guga's defaults for the stage 1 features, every switch on except the section bands + labels (0.4), [anyof] empty (any-of armed: the ";any" marks of the research file), the ig / tg sections with Support at the firesupport row, 4 ig + 2 tg doctrines with every row inside its own section
