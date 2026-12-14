@@ -1,0 +1,193 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<Layout xmlns="http://www.digitalmindsoft.eu/xmllayout"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.digitalmindsoft.eu/xmllayout ../LayoutSchema.xsd"
+        version="1" skin="main_menu_dark_skin">
+	<Content>
+		<StackPanel placement="center">
+			<Insets all="0"/>
+			<Children>
+				<PercentPanel stretch="true" direction="vertical" gap="2" placement="center">
+					<Children>
+						<DockPanel percent="0.7" > <!-- Tree -->
+							<Insets left="1" top="1" right="1" bottom="1"/>
+							<Children>
+								<StackPanel placement="top"> <!-- GEM ResearchTree: strip above the tree (tabs, zoom hint, preview toggle, doctrine buttons); rt_bar is shown by the dll -->
+									<Children>
+										<DockPanel id="rt_bar" vgap="2">
+											<Visible value="false"/>
+											<Children>
+												<DockPanel placement="top"> <!-- row 1: ONE child per placement (a DockPanel keeps only the last child of a side) -->
+													<Children>
+														<FlowPanel direction="horizontal" valign="center" placement="right" gap="2"> <!-- zoom hint + preview toggle; before the tabs = drawn under them -->
+															<Children>
+																<StaticText id="rt_zoom_hint">
+																	<Text key="main_menu2/dynamic_campaign/gem_rt_zoom_hint"/>
+																</StaticText>
+																<FrameButton id="rt_preview_toggle">
+																	<MinSize y="32"/>
+																	<Insets left="8" right="8"/>
+																	<Sound value="gui/misc_gui_select" />
+																	<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																</FrameButton>
+															</Children>
+														</FlowPanel>
+														<FlowPanel direction="horizontal" valign="center" placement="left" gap="2"> <!-- section tabs -->
+															<Children>
+																<FrameButton id="rt_tab_1">
+																	<MinSize y="32"/>
+																	<Insets left="8" right="8"/>
+																	<Sound value="gui/misc_gui_select" />
+																	<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																</FrameButton>
+																<FrameButton id="rt_tab_2">
+																	<MinSize y="32"/>
+																	<Insets left="8" right="8"/>
+																	<Sound value="gui/misc_gui_select" />
+																	<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																</FrameButton>
+																<FrameButton id="rt_tab_3">
+																	<MinSize y="32"/>
+																	<Insets left="8" right="8"/>
+																	<Sound value="gui/misc_gui_select" />
+																	<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																</FrameButton>
+																<FrameButton id="rt_tab_4">
+																	<MinSize y="32"/>
+																	<Insets left="8" right="8"/>
+																	<Sound value="gui/misc_gui_select" />
+																	<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																</FrameButton>
+																<FrameButton id="rt_tab_5">
+																	<MinSize y="32"/>
+																	<Insets left="8" right="8"/>
+																	<Sound value="gui/misc_gui_select" />
+																	<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																</FrameButton>
+																<FrameButton id="rt_tab_6">
+																	<MinSize y="32"/>
+																	<Insets left="8" right="8"/>
+																	<Sound value="gui/misc_gui_select" />
+																	<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																</FrameButton>
+																<FrameButton id="rt_tab_7">
+																	<MinSize y="32"/>
+																	<Insets left="8" right="8"/>
+																	<Sound value="gui/misc_gui_select" />
+																	<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																</FrameButton>
+																<FrameButton id="rt_tab_8">
+																	<MinSize y="32"/>
+																	<Insets left="8" right="8"/>
+																	<Sound value="gui/misc_gui_select" />
+																	<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																</FrameButton>
+															</Children>
+														</FlowPanel>
+													</Children>
+												</DockPanel>
+												<DockPanel id="rt_doc_row" placement="center"> <!-- row 2: doctrine buttons; shown by the dll while the army has doctrines -->
+													<Visible value="false"/>
+													<Children>
+														<FlowPanel direction="horizontal" valign="center" placement="left" gap="2">
+															<Children>
+																<FrameButton id="rt_doc_1">
+																	<MinSize y="32"/>
+																	<Insets left="8" right="8"/>
+																	<Sound value="gui/misc_gui_select" />
+																	<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																</FrameButton>
+																<FrameButton id="rt_doc_2">
+																	<MinSize y="32"/>
+																	<Insets left="8" right="8"/>
+																	<Sound value="gui/misc_gui_select" />
+																	<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																</FrameButton>
+																<FrameButton id="rt_doc_3">
+																	<MinSize y="32"/>
+																	<Insets left="8" right="8"/>
+																	<Sound value="gui/misc_gui_select" />
+																	<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																</FrameButton>
+																<FrameButton id="rt_doc_4">
+																	<MinSize y="32"/>
+																	<Insets left="8" right="8"/>
+																	<Sound value="gui/misc_gui_select" />
+																	<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																</FrameButton>
+																<FrameButton id="rt_doc_5">
+																	<MinSize y="32"/>
+																	<Insets left="8" right="8"/>
+																	<Sound value="gui/misc_gui_select" />
+																	<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																</FrameButton>
+																<FrameButton id="rt_doc_6">
+																	<MinSize y="32"/>
+																	<Insets left="8" right="8"/>
+																	<Sound value="gui/misc_gui_select" />
+																	<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																</FrameButton>
+															</Children>
+														</FlowPanel>
+													</Children>
+												</DockPanel>
+											</Children>
+										</DockPanel>
+									</Children>
+								</StackPanel> <!-- GEM ResearchTree -->
+								<StackPanel id="background" placement="center">
+									<MinSize x="1280" y="720"/>
+									<Children>
+										<PictureDialog id="banner" resource="/interface/pages/main/dynamic_campaign/research_map" zoomMode="fit"/>
+										<ScrollPane id="scrollPane">
+											<Insets top="16" bottom="16" left="16" right="16"/>
+											<Children>
+												<ScrollableContent trackWidth="false">
+													<Children>
+														<DialogRef refid="campaign_canvas_panel" id="linesContainer"/>
+														<DialogRef refid="campaign_canvas_panel" id="unitsContainer"/>
+													</Children>
+												</ScrollableContent>
+											</Children>
+										</ScrollPane>
+									</Children>
+								</StackPanel>
+								<StackPanel placement="bottom">
+									<Children>
+										<DockPanel>
+											<Children>
+												<FrameButton id="btn_clear" placement="left">
+													<MinSize y="32"/>
+													<Insets left="8" right="8"/>
+													<Sound value="gui/misc_gui_select" />
+													<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+												</FrameButton>
+												<FrameButton id="btn_research" placement="right">
+													<MinSize y="32"/>
+													<Insets left="8" right="8"/>
+													<Sound value="gui/misc_gui_select" />
+													<Resource value="/interface/skin/game/button/window/small" tileMode="single"/>
+												</FrameButton>
+											</Children>
+										</DockPanel>
+										<FlowPanel halign="center" valign="center">
+											<Children>
+												<FlowPanel direction="horizontal" valign="center" placement="right" gap="2">
+													<Children>
+														<StaticText id="available_rp"/>
+														<PictureDialog resource="/interface/pages/main/resource_rp" zoomMode="fit" centerY="true"/>
+													</Children>
+												</FlowPanel>
+											</Children>	
+										</FlowPanel>
+									</Children>
+								</StackPanel>
+							</Children>
+						</DockPanel>  <!-- Tree -->
+						<DialogRef id="inspector" refid="gui_multiplayer_library" percent="0.3"/> <!-- re-enabled for GEM ConquestUI (unit preview) -->
+					</Children>
+				</PercentPanel>
+			</Children>
+		</StackPanel>
+	</Content>
+</Layout>

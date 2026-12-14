@@ -1,0 +1,9 @@
+unit_research_ig.set rows=524 marks=- near=0 orphan=0 single=0 after=0 dropped=0 warnlines=- lf=0 crlf=732 cr=0 first=426 stop=-
+unit_research_tg.set rows=285 marks=- near=0 orphan=0 single=0 after=0 dropped=0 warnlines=- lf=0 crlf=451 cr=0 first=483 stop=-
+unit_research_sm.set rows=0 marks=- near=0 orphan=0 single=0 after=0 dropped=0 warnlines=- lf=0 crlf=4 cr=0 first=0 stop=-
+unit_research_csm.set missing
+marked\unit_research_ig.set rows=524 marks=krieg_wave_reinforcements,griffon_airburst_barrage,ig_marauder_bomb,prog_sq_cad_doctrine,hellhound,baneblade,dk_hellhammer,ely_sentinel_custom near=1 orphan=1 single=0 after=2 dropped=0 warnlines=13,64,541,587 lf=0 crlf=732 cr=0 first=431 stop=-
+stop\unit_research_ig.set rows=371 marks=- near=0 orphan=0 single=0 after=0 dropped=0 warnlines=- lf=0 crlf=732 cr=0 first=426 stop=stop:519:153:any
+broken\unit_research_ig.set rows=371 marks=- near=1 orphan=0 single=0 after=0 dropped=0 warnlines=519 lf=0 crlf=732 cr=0 first=426 stop=broken:519:153:hellhound
+inrow\unit_research_ig.set rows=371 marks=- near=0 orphan=0 single=0 after=0 dropped=0 warnlines=- lf=0 crlf=732 cr=0 first=426 stop=inrow:519:153:hellhound
+bom\unit_research_ig.set rows=0 marks=- near=0 orphan=0 single=0 after=0 dropped=0 warnlines=- lf=0 crlf=732 cr=0 first=0 stop=stop:1:524:???
