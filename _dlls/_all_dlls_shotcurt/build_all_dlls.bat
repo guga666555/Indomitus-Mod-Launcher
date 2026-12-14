@@ -45,20 +45,25 @@ echo.
 rem           folder under _dlls                   build script        its output   dll name
 call :build _indomitus_DLL_boarder               build.bat           dist         gem_boardfilter
 call :build _indomitus_DLL_new_airstrike         build.bat           dist         gem_bombbay
+call :build _indomitus_DLL_botlink               build.bat           dist         gem_botlink
 call :build _indomitus_DLL_BreedTags_0.5         build.bat           dist         gem_breedtags
+call :build _indomitus_DLL_campaignlink          build.bat           dist         gem_campaignlink
 call :build _indomitus_DLL_conquest_UI_changes   build.bat           dist         gem_conquestui
 call :build _indomitus_DLL_contactdamage         build.bat           dist         gem_contactdamage
 call :build _indomitus_DLL_costred               src\build.bat       src\out      gem_costred
 call :build _indomitus_DLL_crewvoice             src\build.bat       src\out      gem_crewvoice
 call :build _indomitus_DLL_defdoctrine           build.bat           dist         gem_defdoctrine
 call :build _indomitus_DLL_gem_fauna             build.bat           dist         gem_fauna
+call :build _indomitus_DLL_flagpick              build.bat           dist         gem_flagpick
+call :build _indomitus_DLL_forcefield            build.bat           dist         gem_forcefield
+call :build _indomitus_DLL_grenadeignore         build.bat           dist         gem_grenadeignore
 call :build _indomitus_DLL_hmapguard             src\build.bat       src\out      gem_hmapguard
 call :build _indomitus_DLL_hostserver            build.bat           dist         gem_hostserver
 call :build _indomitus_DLL_itempierce            build.bat           dist         gem_itempen
 call :build _indomitus_DLL_gem_melee             build.bat           out\dll      gem_melee
 call :build _indomitus_DLL_gem_noprone           source\build.bat    source\out   gem_noprone
 call :build _indomitus_DLL_repairfilter          build.bat           dist         gem_repairfilter
-call :build _indomitus_DLL_research_path         build.bat           dist         gem_researchpath
+call :build _indomitus_DLL_researchtree          build.bat           dist         gem_researchtree
 call :build _indomitus_DLL_revivefilter          build.bat           dist         gem_revivefilter
 call :build _indomitus_DLL_scriptext             build.bat           dist         gem_scriptext
 call :build _indomitus_DLL_scripttags            build.bat           dist         gem_scripttags
@@ -69,14 +74,17 @@ call :build _indomitus_DLL_gem_supplytags        build.bat           out        
 call :build _indomitus_DLL_teamsound             src\build.bat       src\out      gem_teamsound
 call :build _indomitus_DLL_teamtags              build.bat           dist         gem_teamtags
 call :build _indomitus_DLL_gem_teleport          build.bat           dist         gem_teleport
+call :build _indomitus_DLL_unithistory           build.bat           dist         gem_unithistory
 call :build _indomitus_DLL_unitname              build.bat           dist         gem_unitname
 call :build _indomitus_DLL_usercontrol           src\build.bat       src\out      gem_usercontrol
 call :build _indomitus_DLL_new_weaponscript      build.bat           out          gem_weaponscript
 
-rem Left out on purpose (these two are not in launcher\payload):
-rem   gem_lobbycheck  - never shipped, never run in the game
-rem   gem_sensortags  - replaced by gem_scripttags; build_zig.bat refuses a payload that has both
+rem Left out on purpose (these three are not in launcher\payload):
+rem   gem_lobbycheck   - never shipped, never run in the game
+rem   gem_sensortags   - replaced by gem_scripttags; build_zig.bat refuses a payload that has both
+rem   gem_researchpath - replaced by gem_researchtree (Dec 13 2026); build_zig.bat refuses a payload that has both
 rem call :build _indomitus_DLL_lobbycheck        build.bat           dist         gem_lobbycheck
+rem call :build _indomitus_DLL_research_path     build.bat           dist         gem_researchpath
 
 del /q "%BA_ONE%" >nul 2>&1
 echo.

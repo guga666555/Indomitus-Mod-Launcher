@@ -1152,6 +1152,12 @@ static LPTHREAD_START_ROUTINE LoadLibraryAddr()
 
 // APCs are delivered in the order they were queued, so the DLL list order is the load order. The path
 // strings stay allocated in the game: LoadLibraryW reads them after we have resumed the thread.
+// How long the launcher waits for every payload DLL to be in, game and host server. The DLLs load one after the
+// other from the APCs, before the process runs its first instruction, so waiting longer cannot let the game
+// get going without them; a normal start stops waiting the moment the last one is in. 5 s was the limit up to
+// 1.1.4: with the 35 DLLs of Dec 13 2026 (several scan the whole exe at load) a start needs about 6 s.
+static const int kPayloadWaitMs = 30000;
+
 static bool InjectEarlyBird(HANDLE hProcess, HANDLE hThread, const std::vector<std::wstring>& dlls)
 {
     auto fn = (PAPCFUNC)LoadLibraryAddr();
@@ -1633,7 +1639,7 @@ static void ServerFromGame()
     v->result = (queued || already) ? 1 : 0;
     v->ackSeq = seq;
     SetEvent(g_sw.ack);                                        // the game lets the server run now
-    if (queued) ServerVerify(proc, pid, dlls, 100, L"loaded before its first instruction");
+    if (queued) ServerVerify(proc, pid, dlls, kPayloadWaitMs / 50, L"loaded before its first instruction");
     else if (proc) Log(L"!!!!! host server pid %u runs WITHOUT the payload - a hosted game will not work !!!!!", pid);
     if (thr) CloseHandle(thr);
     if (proc) CloseHandle(proc);
@@ -1833,7 +1839,8 @@ static int StartAndInject(const std::wstring& exe, const std::vector<std::wstrin
     Log(L"main thread resumed");
 
     bool allLoaded = false;
-    for (int i = 0; i < 50 && !allLoaded; ++i) {
+    ULONGLONG waitStart = GetTickCount64();
+    for (int i = 0; i < kPayloadWaitMs / 100 && !allLoaded; ++i) {
         Sleep(100);
         DWORD code = 0;
         if (GetExitCodeProcess(pi.hProcess, &code) && code != STILL_ACTIVE) {
@@ -1846,12 +1853,13 @@ static int StartAndInject(const std::wstring& exe, const std::vector<std::wstrin
         allLoaded = true;
         for (const auto& dll : dlls) if (!IsModuleLoaded(pi.hProcess, dll)) { allLoaded = false; break; }
     }
+    if (allLoaded) Log(L"all %u dll(s) in after %u ms", (unsigned)dlls.size(), (unsigned)(GetTickCount64() - waitStart));
     // Every extension must be in before the game gets going. Loading one late (after the engine's threads run)
     // can patch code that is executing, and running without one breaks the mod - so either way: stop the game.
     std::wstring missing;
     for (const auto& dll : dlls) {
         if (IsModuleLoaded(pi.hProcess, dll)) { Log(L"verified: %ls is loaded in pid %u", PathFindFileNameW(dll.c_str()), pi.dwProcessId); continue; }
-        Log(L"%ls did NOT load within 5 s", PathFindFileNameW(dll.c_str()));
+        Log(L"%ls did NOT load within %d s", PathFindFileNameW(dll.c_str()), kPayloadWaitMs / 1000);
         if (!missing.empty()) missing += L", ";
         missing += PathFindFileNameW(dll.c_str());
     }
@@ -1860,9 +1868,9 @@ static int StartAndInject(const std::wstring& exe, const std::vector<std::wstrin
         WaitForSingleObject(pi.hProcess, 5000);
         CloseHandle(pi.hProcess);
         ServerWatchStop();
-        int rc = Fail(3, L"The Invictus engine extension did not load (%ls), so the game was closed.\n\n"
+        int rc = Fail(3, L"The Invictus engine extension did not load within %d s (%ls), so the game was closed.\n\n"
                          L"Most often an antivirus blocked it - allow the launcher and the folder\n"
-                         L"%%LocalAppData%%\\Indomitus Launcher, then try again.", missing.c_str());
+                         L"%%LocalAppData%%\\Indomitus Launcher, then try again.", kPayloadWaitMs / 1000, missing.c_str());
         WriteSessionLog(1, (L"DLL(s) did not load, the launcher closed the process: " + missing).c_str());
         return rc;
     }
