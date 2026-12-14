@@ -1,0 +1,220 @@
+D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms.exe:
+  IsSquadTagged exe+0x543770 FindSquad exe+0x948020
+  tags: ok, container +0x1D0, SetTags exe+0x72D620 FromString exe+0x566B70
+  orders: ok, MakeMove exe+0x90A8C0 AddOrder exe+0x8047C0 stamp exe+0x1584508 mode exe+0x90ABF0 drop 1
+  scene: ok, world exe+0x15C7D58 relation exe+0xA653A0 operatable +0xDB4 owner +0xDA8
+  registration lea exe+0x53128E patched -> thunk -> hook: OK
+  second patch refused: OK
+  parse @ping                                    OK
+  parse @tag+ lowercases, joins                  OK
+  parse @tag-x                                   OK
+  parse @tag+ rejects braces                     OK
+  parse @tag+ rejects empty                      OK
+  parse @move x y                                OK
+  parse @move x y mode                           OK
+  parse @move needs two numbers                  OK
+  parse @move rejects text                       OK
+  parse @follow id                               OK
+  parse @follow id dist mode                     OK
+  parse @near id dist                            OK
+  parse @speed                                   OK
+  parse @stop foot                               OK
+  parse @stop junk rejected                      OK
+  parse unknown word                             OK
+  parse plain tag is not a command               OK
+  order units skip the linked one                OK
+  tag units keep the linked one                  OK
+  carrier squad orders the carrier only          OK
+  @move: 2 moves, 2 modes, 2 drops               OK
+  @move mode: flags 5 (mode) then 1 (move) per unit OK
+  @move no mode: move takes flags 5              OK
+  OrderFlags=1: all appended                     OK
+  @move 0 0 refused                              OK
+  @near far = false                              OK
+  @near inside = true                            OK
+  @follow far: vehicle moves, no mode order      OK
+  @follow repeated, same goal: not ordered again OK
+  @follow goal moved 150 < 200: not ordered      OK
+  @follow goal moved 300: ordered, flags 5       OK
+  @follow after 21 s: ordered again              OK
+  @follow after @stop: ordered again             OK
+  @follow inside distance: no order              OK
+  @follow unknown squad = false                  OK
+  @stop foot: carrier squad refused              OK
+  @stop foot: squad on foot stopped              OK
+  @stop foot: leader on foot, every man stopped  OK
+  @stop: leader on foot, every man stopped       OK
+  leader squad: move orders the leader only      OK
+  @stop: vehicle squad stops the vehicle         OK
+  @speed: humans only, appended                  OK
+  refused AddOrder = false                       OK
+  tags off without the tag functions             OK
+  parse @enemy R                                 OK
+  parse @friendinf R N                           OK
+  parse @enemy needs a radius                    OK
+  parse @units N                                 OK
+  parse @mark / @home / @home mode               OK
+  enemies inside 700: man + vehicle              OK
+  enemy men inside 700: 1 (dead, passenger out)  OK
+  enemy vehicles inside 700: 1                   OK
+  enemies inside 90: none                        OK
+  enemies inside 6000: 3                         OK
+  friends inside 700: 1 man (own squad out)      OK
+  friends inside 2500: man + the other squad's vehicle OK
+  @enemyinf 700 -> true                          OK
+  @enemyinf 700 2 -> false                       OK
+  @friendinf 200 -> false                        OK
+  @units 3 -> true, @units 4 -> false            OK
+  Queries=0: @enemy -> false                     OK
+  broken map: not readable, false                OK
+  cyclic map: not readable                       OK
+  @home without a mark -> false                  OK
+  @mark -> true                                  OK
+  @home at the mark -> false, no order           OK
+  @home 2 away from the mark -> move to it       OK
+ALL OK
+D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_server.exe:
+  IsSquadTagged exe+0x35BAF0 FindSquad exe+0x75A4C0
+  tags: ok, container +0x1D0, SetTags exe+0x540A90 FromString exe+0x37F1E0
+  orders: ok, MakeMove exe+0x71C8A0 AddOrder exe+0x617FE0 stamp exe+0x11CB9F8 mode exe+0x71CBD0 drop 1
+  scene: ok, world exe+0x120F248 relation exe+0x8765B0 operatable +0xDB4 owner +0xDA8
+  registration lea exe+0x34941E patched -> thunk -> hook: OK
+  second patch refused: OK
+  parse @ping                                    OK
+  parse @tag+ lowercases, joins                  OK
+  parse @tag-x                                   OK
+  parse @tag+ rejects braces                     OK
+  parse @tag+ rejects empty                      OK
+  parse @move x y                                OK
+  parse @move x y mode                           OK
+  parse @move needs two numbers                  OK
+  parse @move rejects text                       OK
+  parse @follow id                               OK
+  parse @follow id dist mode                     OK
+  parse @near id dist                            OK
+  parse @speed                                   OK
+  parse @stop foot                               OK
+  parse @stop junk rejected                      OK
+  parse unknown word                             OK
+  parse plain tag is not a command               OK
+  order units skip the linked one                OK
+  tag units keep the linked one                  OK
+  carrier squad orders the carrier only          OK
+  @move: 2 moves, 2 modes, 2 drops               OK
+  @move mode: flags 5 (mode) then 1 (move) per unit OK
+  @move no mode: move takes flags 5              OK
+  OrderFlags=1: all appended                     OK
+  @move 0 0 refused                              OK
+  @near far = false                              OK
+  @near inside = true                            OK
+  @follow far: vehicle moves, no mode order      OK
+  @follow repeated, same goal: not ordered again OK
+  @follow goal moved 150 < 200: not ordered      OK
+  @follow goal moved 300: ordered, flags 5       OK
+  @follow after 21 s: ordered again              OK
+  @follow after @stop: ordered again             OK
+  @follow inside distance: no order              OK
+  @follow unknown squad = false                  OK
+  @stop foot: carrier squad refused              OK
+  @stop foot: squad on foot stopped              OK
+  @stop foot: leader on foot, every man stopped  OK
+  @stop: leader on foot, every man stopped       OK
+  leader squad: move orders the leader only      OK
+  @stop: vehicle squad stops the vehicle         OK
+  @speed: humans only, appended                  OK
+  refused AddOrder = false                       OK
+  tags off without the tag functions             OK
+  parse @enemy R                                 OK
+  parse @friendinf R N                           OK
+  parse @enemy needs a radius                    OK
+  parse @units N                                 OK
+  parse @mark / @home / @home mode               OK
+  enemies inside 700: man + vehicle              OK
+  enemy men inside 700: 1 (dead, passenger out)  OK
+  enemy vehicles inside 700: 1                   OK
+  enemies inside 90: none                        OK
+  enemies inside 6000: 3                         OK
+  friends inside 700: 1 man (own squad out)      OK
+  friends inside 2500: man + the other squad's vehicle OK
+  @enemyinf 700 -> true                          OK
+  @enemyinf 700 2 -> false                       OK
+  @friendinf 200 -> false                        OK
+  @units 3 -> true, @units 4 -> false            OK
+  Queries=0: @enemy -> false                     OK
+  broken map: not readable, false                OK
+  cyclic map: not readable                       OK
+  @home without a mark -> false                  OK
+  @mark -> true                                  OK
+  @home at the mark -> false, no order           OK
+  @home 2 away from the mark -> move to it       OK
+ALL OK
+D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_ed.exe: no bot API in this exe ("IsSquadTagged" not found)
+  (expected: the editor has no bot API)
+  parse @ping                                    OK
+  parse @tag+ lowercases, joins                  OK
+  parse @tag-x                                   OK
+  parse @tag+ rejects braces                     OK
+  parse @tag+ rejects empty                      OK
+  parse @move x y                                OK
+  parse @move x y mode                           OK
+  parse @move needs two numbers                  OK
+  parse @move rejects text                       OK
+  parse @follow id                               OK
+  parse @follow id dist mode                     OK
+  parse @near id dist                            OK
+  parse @speed                                   OK
+  parse @stop foot                               OK
+  parse @stop junk rejected                      OK
+  parse unknown word                             OK
+  parse plain tag is not a command               OK
+  order units skip the linked one                OK
+  tag units keep the linked one                  OK
+  carrier squad orders the carrier only          OK
+  @move: 2 moves, 2 modes, 2 drops               OK
+  @move mode: flags 5 (mode) then 1 (move) per unit OK
+  @move no mode: move takes flags 5              OK
+  OrderFlags=1: all appended                     OK
+  @move 0 0 refused                              OK
+  @near far = false                              OK
+  @near inside = true                            OK
+  @follow far: vehicle moves, no mode order      OK
+  @follow repeated, same goal: not ordered again OK
+  @follow goal moved 150 < 200: not ordered      OK
+  @follow goal moved 300: ordered, flags 5       OK
+  @follow after 21 s: ordered again              OK
+  @follow after @stop: ordered again             OK
+  @follow inside distance: no order              OK
+  @follow unknown squad = false                  OK
+  @stop foot: carrier squad refused              OK
+  @stop foot: squad on foot stopped              OK
+  @stop foot: leader on foot, every man stopped  OK
+  @stop: leader on foot, every man stopped       OK
+  leader squad: move orders the leader only      OK
+  @stop: vehicle squad stops the vehicle         OK
+  @speed: humans only, appended                  OK
+  refused AddOrder = false                       OK
+  tags off without the tag functions             OK
+  parse @enemy R                                 OK
+  parse @friendinf R N                           OK
+  parse @enemy needs a radius                    OK
+  parse @units N                                 OK
+  parse @mark / @home / @home mode               OK
+  enemies inside 700: man + vehicle              OK
+  enemy men inside 700: 1 (dead, passenger out)  OK
+  enemy vehicles inside 700: 1                   OK
+  enemies inside 90: none                        OK
+  enemies inside 6000: 3                         OK
+  friends inside 700: 1 man (own squad out)      OK
+  friends inside 2500: man + the other squad's vehicle OK
+  @enemyinf 700 -> true                          OK
+  @enemyinf 700 2 -> false                       OK
+  @friendinf 200 -> false                        OK
+  @units 3 -> true, @units 4 -> false            OK
+  Queries=0: @enemy -> false                     OK
+  broken map: not readable, false                OK
+  cyclic map: not readable                       OK
+  @home without a mark -> false                  OK
+  @mark -> true                                  OK
+  @home at the mark -> false, no order           OK
+  @home 2 away from the mark -> move to it       OK
+ALL OK

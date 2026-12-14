@@ -96,6 +96,15 @@ summary=Tags decide who may revive a downed soldier.
 - A soldier without a `revive_by_` tag is revived by anyone, as in the base game.
 - A refused revive command fires the script event `revive_refused` on the downed soldier, for an on-screen message.
 
+[gem_grenadeignore]
+name=GrenadeIgnore
+group=Infantry and melee
+summary=Armoured troops no longer run from grenades that cannot hurt them.
+- Space Marines and Chaos Space Marines (unit tag `astartes`) do not dodge frag grenades or mortar gas clouds.
+- Units with a gas mask (unit tag `gasmask`: Krieg, Astartes and others) do not dodge gas grenades.
+- Everything else still makes them move: krak, melta, inferno and stun grenades, satchels and mines.
+- The rules are lines in the ini (`RuleN=unit_tag : item_tag, item_tag`, up to 8), so a mod can add its own.
+
 ; ---------------------------------------------------------------- creatures
 
 [gem_fauna]
@@ -159,6 +168,7 @@ group=Vehicles and weapons
 summary=Voice lines for vehicles that have no crew (walkers, drones, daemon engines).
 - A crewless vehicle whose def has a prop starting with `voice_` speaks with that voice set on every engine talk moment (select, move, attack, kill).
 - A vehicle that has a crew keeps the crew's voice.
+- When several of them are selected or ordered at once, only one speaks.
 
 [gem_smokelauncher]
 name=SmokeLauncher
@@ -177,6 +187,18 @@ summary=A `{teleport}` instruction for action buttons: the jump pack.
 - `{spread M}` scatters the soldiers of a squad within M metres of the click.
 - The jump's script events also reach the players of a dedicated-server match.
 - AI units can jump too: GEM Melee picks who jumps at what, and the jump is the same order a player's click gives, with the same effects, lock and cooldown.
+- Group jumps: with `{far_clamp 1}` a unit too far from the click jumps its maximum distance toward it instead of staying behind.
+
+[gem_forcefield]
+name=Forcefield
+group=Vehicles and weapons
+summary=Forcefields behave like shields: they stop blasts, grenades and flame, and the AI shoots them down.
+- A forcefield that is up absorbs the blast of an explosion outside it. The units behind it, and its wearer, take nothing; the shield takes the damage.
+- The AI fires at a unit inside a carried shield (Terminator Iron Halo, Knight ion shield) and the carrier fires out. Before, the AI held its fire because its test shot hit the shield.
+- An up shield stops enemy grenades and flame, plasma, melta and plague projectiles coming in from outside. Your own and allied ones pass, and so does anything thrown or fired from inside.
+- Shields do not collide with units, vehicles, buildings or each other.
+- A worn shield goes away when its wearer dies, instead of recharging on the body.
+- A psyker's forcefield only works on a psyker: one looted or handed to another soldier switches itself off.
 
 ; ---------------------------------------------------------------- conquest
 
@@ -189,6 +211,54 @@ summary=Conquest: the defenders the game places on a map come from one regiment 
 - While that regiment has no soldier at the current research stage, the Imperial Guard garrison is the PDF (units named `ig_pdf_`). The same when you have researched no doctrine yet.
 - A regiment is told by the start of the unit name (`ig_`, `ely_`, `dk_`, `sl_`, `bp_`, `dg_`). Emplaced guns are not filtered.
 - Only in the game and the host server; the editor has no Conquest.
+- When GEM CampaignLink has a garrison for the attacked world, the defenders are that garrison's regiment.
+
+[gem_campaignlink]
+name=CampaignLink
+group=Conquest
+summary=Conquest: the campaign map is a star cluster of named worlds with garrisons, scouting and enemy invasions.
+- The campaign and the battle can read and change each other: a mission sees your research, your resources and the world being fought over, and can give or take research and resources when the battle ends.
+- Free campaign map: every enemy world next to one of yours can be attacked, and the enemy can attack any of your worlds next to one of its own. The warp lanes come from the ini (`[Lanes]`). A world cut off from its owner's capital changes sides without a battle.
+- Worlds: every system is an agri, forge or hive world with a name and a reward badge. Now and then a warp storm closes a world at the front for a few battles.
+- Garrisons: every enemy world holds a regiment with a primary and a secondary force and a strength. A scout between two battles reveals it, a won battle on an airfield world banks an extra scout, and the map shows how many scouts are left.
+- Enemy air wings and artillery batteries are based on worlds and show as warnings on the worlds in their reach. Take the world an asset is based on and it is destroyed for the rest of the campaign.
+- When you defend, the map shows the attacked world, the force that attacks and the lanes it comes by, and the enemy's AI fights with that force.
+- Invasion warnings: on your attack turn the map shows where the enemy will strike next and from which world. Take that world first and the invasion is disrupted.
+- Battle conditions: about one world in five is Fortified (its defender fields one more unit per wave) or holds a Supply cache (300 manpower for the first battle won there).
+- Campaign map sounds: your fleet's voice and an alarm when a turn opens, warp storm crackle, a line when a scout goes out and when a battle is confirmed. Needs the mod's `sound\gui\cl` folder; the support symbols need the mod's `sector\link` pictures.
+- GEM DefDoctrine places the garrison's regiment as the defenders of the battle.
+
+[gem_unithistory]
+name=UnitHistory
+group=Conquest
+summary=Conquest: a combat log for your army. Every battle, every unit's kills and every loss is kept for the campaign.
+- The `COMBAT LOG` button on the Conquest army page opens a full page in the look of the Combat Monitor.
+- Campaign totals: battles, victories, defeats, ground held, kills, units in service, the fallen, vehicles lost.
+- Battle log: one row per battle with its world, the result, whether you attacked or defended, your losses, your kills and the most expensive kill.
+- The Fallen: every man and vehicle you lost, with his name, his kills, the battles he fought and what killed him. Sort by newest, kills or battles.
+- Squads: pick any squad on the page to see its battles fought, infantry and vehicle kills and its most expensive kill, with unit portraits.
+- A vehicle whose hull you get back after the battle is not counted as lost. Ammo crates, trailers, off-map strike units and possessed vehicles are not counted as units or losses.
+- Two page sizes, so it fits a 1080p window.
+- Works in the game only; it does nothing in the editor or on a hosted server.
+
+[gem_flagpick]
+name=FlagPick
+group=Conquest
+summary=Conquest: the flags of a battle and the map side the attacker enters from are chosen together.
+- The game picks the flags at random and then flips a coin for the map side, so the attacker could arrive right next to a flag.
+- Now the flag sets that leave the attacker a fair entry point stay in the draw, and the attacker gets the map side that keeps its entry points further from every flag.
+- Applies when you attack and when the AI attacks (`UserAttacks=0` leaves your own attacks to the game).
+- On the tested conquest maps the attacker starts 350 m or more from every flag in about 96 % of two-flag battles (the game alone: 85 %) and 89 % of three-flag battles (75 %), and nearly every flag set still comes up.
+- If a map gives it nothing to work with, the game's own pick is used.
+
+[gem_botlink]
+name=BotLink
+group=Conquest
+summary=Conquest: the bot's script can give squad orders and check a squad's surroundings, which the game's own bot commands cannot do.
+- Bot infantry squads that come under fire stop and fight as a whole squad, instead of some men stopping while the rest walk on.
+- The bot's script can also move a squad, have one squad follow another, and ask whether enemies or friends are near a squad.
+- Only the machine that runs the bot needs it: your own game in single player, the host or server in multiplayer.
+- Conquest only for now. It does nothing in the editor.
 
 ; ---------------------------------------------------------------- scripting
 

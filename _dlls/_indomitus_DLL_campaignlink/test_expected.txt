@@ -1,0 +1,337 @@
+campaign -> battle
+  battle start: loader called, its result returned, session taken                OK
+  EarlySync=0: nothing written at battle start                                   OK
+  first Lua GetVar writes the vars, cl_ready = 1                                 OK
+  unlocked entries read 1 (short, long and bracketed names)                      OK
+  a stale 1 of a locked entry is set back to 0                                   OK
+  a locked entry gets no var                                                     OK
+  resources                                                                      OK
+  games, wins, user attacks, difficulty (from its name), research count          OK
+  cl_duration = the session's duration number (+0x218)                           OK
+  difficulty: normal = 1, a name the dll does not know = -1                      OK
+  map point: column 3 row 2, risk standard (2), reward factory (4)               OK
+  points owned by the user 2 of 3                                                OK
+  a second GetVar writes nothing more                                            OK
+  ordinary names pass through to the engine                                      OK
+  Lua names @cl:ver, @cl:has:<entry>                                             OK
+  @cl:sync writes again and returns the unlocked count                           OK
+  hq_a: column 0, no risk, no reward                                             OK
+  hq_b: column 99                                                                OK
+  Export=prog_*_doctrine,defense_level_*: only matching entries get a var        OK
+  EarlySync=1: written at battle start, and again at the first GetVar            OK
+  no session yet: research vars only, no crash                                   OK
+battle start: unexpected loader arguments, session not taken
+  unexpected loader arguments: loader still called                               OK
+  Enabled=0: GetVar untouched                                                    OK
+battle -> campaign
+  battle end: the engine's function called first, its result returned            OK
+  lost: cl_unlock_ applied (list + research map)                                 OK
+  lost: cl_win_unlock_ not applied                                               OK
+  lost: cl_lose_lock_ applied (entry taken out of the list)                      OK
+  the other entries are still listed, 3 in all                                   OK
+  resources: engine +100 mp, rp +5, sp -10 stops at 0, ap -500, win mp not added OK
+  every request var is back to 0                                                 OK
+  a request for an unknown entry is left alone                                   OK
+  won: cl_win_unlock_ applied, long name too                                     OK
+  won: cl_lose_unlock_ not applied                                               OK
+  unlocking an entry that is unlocked adds nothing                               OK
+  lock and unlock asked together: locked                                         OK
+  won: engine +100 mp, cl_win_add_mp +300, cl_lose_add_mp ignored                OK
+  Apply=0: nothing applied                                                       OK
+battle 2: the session's research list looks wrong: prog_hotshot NOT changed
+  a research list that looks wrong is not changed                                OK
+  std::string layouts                                                            OK
+  export patterns                                                                OK
+free map
+  attack, an ordinary front: the engine's two points, nothing added              OK
+  FreeMap=0: the engine's rule alone (column 4 is out of reach)                  OK
+  free map: every enemy point next to a user point, column 4 too                 OK
+  AttackDepth=1: the engine's own limit                                          OK
+  AttackDepth=2: two columns past the lowest enemy column                        OK
+  a lane up to the enemy headquarters: its flanks open, the headquarters stays shut OK
+  FreeHQ=1: the headquarters too                                                 OK
+  Enabled=0: the engine's rule alone                                             OK
+  an enemy point out of reach and nothing else to attack: the headquarters is opened OK
+  defence, a lane: one point, drawn from point_1_1 / point_3_1 / point_4_1 (the engine: not point_1_1) OK
+  DefendDepth=1: the engine's own pick, no second draw                           OK
+  AIFree=0: the engine's own pick                                                OK
+  defence, an ordinary front: the engine's own pick, no second draw              OK
+  FreeHQ=0: the user's headquarters keeps the engine's rule                      OK
+  FreeHQ=1: the user's headquarters can be the attacked point                    OK
+  link list: six pairs read, four bad words dropped                              OK
+  new links: the link function runs once more, the engine's rule once            OK
+  names added on both points, a link that exists and a missing point left out    OK
+  neighbour pointers rebuilt; a long name is a heap string                       OK
+  linked points can be attacked (column 4 through the free map)                  OK
+  a second load adds nothing                                                     OK
+  another duration: its own list (empty), nothing added                          OK
+  Links=0: nothing added                                                         OK
+  FreeMap=0 with links: links added, the engine's rule decides                   OK
+  (a link between two points of one column is added like any other)              OK
+map: the neighbour names of point_6_1 / point_6_2 look wrong: link not added
+  neighbour names that look wrong: no link added                                 OK
+map: the session's points look wrong: the engine's result is left as it is
+  a neighbour pointer outside the points: the engine's result is left alone      OK
+  the engine's allocator was used for every vector that grew                     OK
+lanes (the star cluster)
+  lane list: the same lane twice (either way round) is kept once                 OK
+  the Normal star cluster: 27 lanes read                                         OK
+  the list is found by the campaign's points, not by its duration number         OK
+  links changed: the link function runs once more, the engine's rule once        OK
+  the campaign's links are exactly the 27 lanes, on both points, pointers rebuilt OK
+  lanes across columns are there, the generator's links that are no lane are gone OK
+  attack: the three enemy worlds next to the user's two                          OK
+  a second load changes nothing                                                  OK
+  a [Links] pair of the campaign's length is added on top                        OK
+  and is kept at the next load                                                   OK
+  taken out of the ini: the link goes at the next load                           OK
+  (a stale long name in a save)                                                  OK
+  a stale name is taken out, its heap text given back                            OK
+  one point more than the list names: no list, the links stay                    OK
+  a list in two pieces (nothing joins point_2_2 and point_3_1): not used         OK
+  Lanes=0: the links stay                                                        OK
+map: neighbour names that look wrong: the lanes are not applied
+  neighbour names that look wrong: nothing is written                            OK
+cut off points
+  a fresh campaign on the cluster: nobody is cut off                             OK
+  a taken choke point: the three enemy worlds behind it are the user's, counted as cut off OK
+  and the attack goes on from the user's own worlds only                         OK
+  after the next battle the note is gone                                         OK
+  another campaign does not show it                                              OK
+  a lost link: the user's world beyond it goes to the enemy                      OK
+  a world held with no chain to the capital is handed back                       OK
+  Enabled=0: the dll notes nothing (and applies no lanes: nothing is cut off on the old links) OK
+garrisons
+  the campaign is recognised: key, enemy army, store file name                   OK
+  17 garrisons: regiment from the enemy army's list, forces in range, the same when worked out again OK
+  the enemy headquarters: HQStrength (heavy)                                     OK
+  HQStrength=1: light, the rest unchanged                                        OK
+  the order of the points does not change the campaign key                       OK
+  another map on a point: another campaign key, the same store file              OK
+  another campaign name: another key, another file                               OK
+  another enemy army: another key                                                OK
+  a session without an enemy army is not taken for a campaign                    OK
+  tg: Blood Pact (1) and Moebian 6th (2) in equal shares, never armour behind armour OK
+  Strength=30,45,25: light / standard / heavy in those shares                    OK
+  primary infantry / armoured in equal shares; every secondary but anti-tank seen, armoured secondary only behind infantry OK
+  ig: Cadian, Elysian, Krieg, Steel Legion (3-6) in equal shares                 OK
+  Elysians: infantry two times in three (Primary_4=2,1), Cadians one in two      OK
+  Krieg: artillery behind one garrison in three (Secondary_5), the others about one in six OK
+  an enemy army without a list: no regiment (0), forces and strength still rolled OK
+  ini army_tg=2:3, 1: Moebian 6th three times in four, bad entries dropped       OK
+  ini Secondary / Secondary_<id> / Primary_<id> rows; a row with too few numbers is not taken; armour + armour only = none OK
+  attack: the risk of the two points that can be attacked is their garrison's strength, the others keep the engine's OK
+  Garrisons=0: the engine's own roll                                             OK
+  the garrison patch not written: the engine's own roll                          OK
+  free map points get their garrison's strength too; a point the user took has none OK
+  a new link: the strength is written after the engine's last roll               OK
+  the user defends: the engine's risk is left alone                              OK
+  FixedRewards: the reward of a point that can be attacked is the same at every load; the others keep none OK
+  rewards over many campaigns: all five kinds in even shares; RewardWeights=0,0,0,0,1: research only OK
+  FixedRewards=0: the engine's own roll                                          OK
+  FixedDefence: the attacked point is the same at every load, one of the candidates OK
+  FixedDefence: another turn, another draw among point_1_1 / point_3_1 / point_4_1 OK
+  invasion: the attack turn warns of the next turn's attack: a world of the user beside the enemy's staging world, drawn per turn OK
+  invasion: a reload keeps the warning (kept in the store, never drawn again)    OK
+  invasion: on the defence turn the enemy attacks the warned world (cl_inv 1)    OK
+  invasion: staging world taken -> disrupted (cl_inv 2), the usual draw; no warning -> cl_inv 0 OK
+  invasion: the store keeps invasion=<games>=<world>=<staging world>             OK
+  Invasions=0: no warning                                                        OK
+  sky: a slot's picture is drawn by the campaign key, 0 (the layout's own) .. count, evenly; no other pictures = 0 OK
+  alerts: the headline names the attacked world in capitals                      OK
+  alerts: a lane glows between the attacked world and an enemy world, not out of a storm, not on an attack turn OK
+  battle vars: cl_gar, _doctrine, _primary, _secondary, _strength (= cl_risk), _scouted 0 OK
+  export cl_garrison_doctrine: the attacked garrison's regiment (given session, and the running battle's) OK
+  a point the user has attacked is scouted from then on                          OK
+  a second battle there: cl_gar_scouted 1, the point is kept once                OK
+  an attack: no attacking force (cl_atk 0)                                       OK
+  a defence: cl_atk, _doctrine, _primary, _secondary, _strength (= the point's risk) OK
+  the attacking force: one per turn, the same whenever it is asked, both primaries and a secondary over 120 turns OK
+  AttackForce=0: cl_atk 0                                                        OK
+  UnlockGate: no games played -> every garrison and attack is infantry without support OK
+  12 games: artillery support is there, tanks are not                            OK
+  15 games: armour, artillery, anti-air; never anti-air for the Moebian 6th, never armour for Elysians OK
+  UnlockGate=0: forces as drawn; TanksFromGame_<id>: a regiment's own row        OK
+  0.16 Primary=2,2,1: one force in five is mechanised; Primary_6=1,1,2: one Steel Legion force in two OK
+  the other forces are drawn as before 0.16; a row of two weights has no mechanised force OK
+  MechanisedFromGame: none before the regiment's mounted squads (Cadians 6 games, Krieg 8, Steel Legion 10); attacks can be mechanised OK
+  0.17 Primary_4=0,0,0,1: every Elysian force is air assault and no other; Secondary_4: rare artillery or light vehicles only OK
+  Secondary_3 sixth weight: one Cadian force in seven brings air assault support; the others are drawn as before 0.17; Krieg / Steel Legion never OK
+  AirAssaultFromGame: none before the regiment's Valkyrie squads (Elysians 10 games, Cadians 20); light vehicles follow MechanisedFromGame; attacks can be air assault OK
+  the user defends: cl_gar and its vars read 0, the export answers 0             OK
+  Garrisons=0: cl_gar 0, export 0, the other vars as before                      OK
+  a selected point the campaign does not have: no garrison                       OK
+  ScoutsPerTurn=1: one scout (the free one of the battle did not use it)         OK
+  scouting a known point uses no scout                                           OK
+  a scout reveals the point and is used up                                       OK
+  no scout left this turn: nothing revealed                                      OK
+  store: read back after a restart (two points, the scout used this turn)        OK
+  after a battle: a new scout                                                    OK
+  ScoutsPerTurn=2: one more this turn                                            OK
+  ScoutsPerTurn=0: no scouts, what is known stays known                          OK
+  ScoutsPerTurn=-1: every garrison is known                                      OK
+  an airfield battle lost: no scout                                              OK
+  an airfield battle won: one scout banked (AirfieldScouts=1)                    OK
+  the same turn's battle won again (an older save): nothing more                 OK
+  a won battle on another reward (ammodepot): no scout                           OK
+  a won defence of an airfield counts too; AirfieldScouts=2: two scouts          OK
+  a new turn: its own scout and the three banked ones                            OK
+  the turn's own scout is spent first                                            OK
+  then a banked one                                                              OK
+  store: the bank and the paid turns are read back after a restart               OK
+  mission requests: cl_add_scouts 2 + cl_win_add_scouts 1 on a win, the lose one dropped, all three set back to 0 OK
+  a negative request empties the bank, never below 0                             OK
+  the bank is capped                                                             OK
+  ScoutsPerTurn=0: banked scouts are the only ones                               OK
+  ScoutsPerTurn=-1 (everything known): an airfield banks nothing                 OK
+  AirfieldScouts=0: off                                                          OK
+  the garrison patch not written: no scouts either                               OK
+  17 points: two air and two artillery assets, at the start in the enemy's half of the columns OK
+  the walk: an asset stays or moves one link a turn (80 turns, 4 assets: both seen often) OK
+  SupportMove=0: the assets never leave their start points                       OK
+  200 turns, the front at column 1 and at column 5: every asset is on an enemy point OK
+  the enemy holds only his headquarters: every asset is there                    OK
+  the enemy holds nothing: no assets                                             OK
+  same campaign, same turn: the same places after a restart                      OK
+  the order of the points in the session does not move the assets                OK
+  later turns: the assets have moved                                             OK
+  SupportRange 0: only the point an asset sits on; 1: that point and its neighbours, for every point of the map OK
+  AirAssets=0, ArtilleryAssets=5                                                 OK
+  a silly number is capped                                                       OK
+  sup_here: only the point an asset sits on, for every point of the map          OK
+  battle vars: cl_sup_air_base / cl_sup_arty_base = the assets based on the fought world OK
+  a lost attack on an asset's world destroys nothing                             OK
+  a won attack on an asset's world: every asset based there is destroyed, the others are not OK
+  the map's bottom line names them for the turn after the battle only            OK
+  asked again: nothing is destroyed twice                                        OK
+  kept in the store (dead=<games>=<kind>=<asset>)                                OK
+  destroyed for the rest of the campaign                                         OK
+  an older save (the played-games count of that battle or lower): the assets are back OK
+  played on from the older save: what was destroyed after it is forgotten        OK
+  (in the store too)                                                             OK
+  a cut off world handed over after the battle: its assets are destroyed as well OK
+  (only at the played-games count after the battle)                              OK
+  AssetCapture=0: a taken world pushes its assets back as before                 OK
+  battle vars on an attack: cl_sup_air / cl_sup_arty = the assets in reach of the attacked point OK
+  battle vars on a defence: the enemy assets beside the attacked point, cl_gar still 0 OK
+  Garrisons=0: cl_sup_air / cl_sup_arty read 0                                   OK
+  a defence: the base of an asset in reach of the attacked world is marked, scouted or not OK
+  AssetBasesDefence=2: only when that world is scouted                           OK
+  AssetBasesDefence=0: no base marks on a defence                                OK
+  a defence: an asset out of reach of the attacked world is not marked, scouted or not OK
+  a defence with no attacked world found: no base marks                          OK
+  an attack, AssetBases=2: the base mark on scouted worlds only                  OK
+  AssetBases=1: on every enemy world                                             OK
+  AssetBases=0: never                                                            OK
+  support assets on the map: the session's own links and columns                 OK
+  a battle's session (no links, no columns): the assets sit where the map showed them, by the neighbour names OK
+  the same with no neighbour names either: by the campaign's lane list           OK
+  links and columns back: the session's own are used again                       OK
+  another campaign of the same name: the old file is not read                    OK
+  (and is written over at its first scouting)                                    OK
+  (the first campaign then starts from nothing: the file is the other one's)     OK
+  no store folder: scouting still works for this run                             OK
+  ini number lists                                                               OK
+  map layout: large from 2280 x 1390, medium from 1700 x 1050, else the game's own (no window = the game's own) OK
+  MapLayout=1 / 2 / 3: that layout whatever the window                           OK
+  layout hook, no window: the game's own DynamicCampaignMap.xml                  OK
+  layout hook, MapLayout=3 / 2: DynamicCampaignMaL.xml / DynamicCampaignMaM.xml, the same length OK
+  layout hook: any other path is handed on untouched                             OK
+  layout hook: MapUI=0 or Enabled=0 = the game's own layout                      OK
+  symbols of a scouted garrison: primary with its strength, secondary, air / artillery in reach, the enemy's colour OK
+  not scouted: "?" on a point that can be attacked, nothing on the others (and never its support) OK
+  the user's own points get nothing; out-of-range forces and strengths are clamped or left out OK
+  symbol names fit; an engine path is 0x28 bytes                                 OK
+  0.18 hints: an asset's own world says how to destroy it, scouted or not; a world only in reach keeps the warning OK
+  0.18 symbols: the base mark on an asset's own world, scouted or not; in reach only: the old mark, on scouted worlds OK
+  0.22 links: a support symbol to the regiment's symbol, to its world when no regiment symbol shows, none without it OK
+  0.23 scout counter: the scouts left on an attack turn, 0 shown too, nothing on a defence or with scouting off OK
+  hints: the unit by its size mark (I company, II battalion, III regiment) with its support, no regiment = the unit alone OK
+  garrison text: unit, support, every word with a capital                        OK
+  0.16: a mechanised force has its own symbol and names                          OK
+  0.17: air assault and light vehicles have their own symbols and names          OK
+worlds
+  Types=: type:maps pairs, odd entries left out, numbers clamped                 OK
+  Names_<type>=: split at commas, blanks inside a name kept; doubles, long names, '=', unknown types left out OK
+  system lists: split at '|'; empty systems and doubled points left out          OK
+  a type per system: never more worlds than maps, every type on the map, many layouts from 60 seeds OK
+  too few maps for the worlds: no layout; one type with maps: every world that type OK
+  new campaign: one world type per system, written with the engine's name functions before the maps are dealt OK
+  other seeds: other layouts, each of them valid                                 OK
+  Shuffle=0 or Enabled=0: the dealer runs on the types as they are               OK
+  no system list with exactly the campaign's points: nothing is changed          OK
+  (the same seed gives the same layout)                                          OK
+  planet picture: sector/world/<the world's type>/map_point_<reward>_<army>      OK
+  0.8 reward badge: <reward>_<army> of the widget's picture; none for a headquarters, the user's own world, an odd name OK
+  a headquarters picture, no widget, Planets=0, an odd type word: the game's own path OK
+  a world type the mod has no pictures for: the game's own path (the mod is asked once) OK
+  17 world names: each from the pool of its world's type, no name twice, drawn once OK
+  the names come back from the store file and stay when the ini's pools change   OK
+  without the store file the same names are drawn again (campaign key + point name) OK
+  pools used up: names of the other pools, then the point's own number; never a name twice OK
+  cl_world_name: a point's name, the selected point's; nothing for an unknown point or with Names=0 OK
+  the battle record: the world of every fought battle, kept in the store; an older save played on drops the later battles OK
+  battle start: cl_world = the fought world's type (1 agri, 2 forge, 3 hive)     OK
+  Chance=20, weights 1,1: about one world in five has a condition, half of them fortified; never a headquarters; the same at every call OK
+  Chance=0: no conditions                                                        OK
+  Chance=100, Fortified=0: a supply cache                                        OK
+  Chance=100, SupplyCache=0: fortified                                           OK
+  Conditions=0: none                                                             OK
+  battle start: cl_cond 1 on a fortified world                                   OK
+  battle start: cl_cond 2 on a supply cache                                      OK
+  supply cache: a lost battle leaves it, the first won battle pays CacheMP 300 (+ the engine's 100), a second win nothing OK
+  the taken cache is kept in the store: after a reload cl_cond is 0 on that world OK
+  the condition's line on the map                                                OK
+  the map shows a condition on the user's own worlds and on scouted enemy worlds only; the battle uses it either way OK
+  Chance=0: never a storm                                                        OK
+  Chance=100, 2 battles, Gap=1, FirstBattle=3: storms over battles 3-4, 6-7, 9-10 ... OK
+  the ini's default: a few storms a campaign, 2-3 battles each, none in the first two battles, a pause between two OK
+  a storm on an enemy world: it cannot be attacked; its links are untouched      OK
+  it stays for its battles, then the world is open again                         OK
+  a storm on a user world: nothing can be attacked out of it (worlds with another way in stay open) OK
+  a storm that would leave nothing to attack is not applied that turn            OK
+  the storm's world: drawn on the front, never a headquarters, the same for the whole storm (kept in the store), drawn anew for the next OK
+  defence, a storm on the only enemy world beside a user world: the enemy attacks another world (40 draws) OK
+  defence, a storm on a user world: it is not attacked (40 draws)                OK
+  defence, nothing else the enemy could attack: the storm is not applied         OK
+  Storms=0: no storm                                                             OK
+ALL OK
+D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms.exe:
+  battle start call exe+0x431FFE -> loader exe+0xDC980 | research getter exe+0xE4020
+  battle end call exe+0x43345D -> session.finish exe+0xF8720 | addUnlocked exe+0xF8830
+  Lua GetVar registration exe+0x53109C | GetVar exe+0x543520 SetVar exe+0x5435A0
+  patches: written | thunks -4464638 bytes away | DefDoctrine's signatures still match: yes | second patch refused: research load call changed (patched by another dll?)  OK
+  free map: availability call exe+0xF8462 -> exe+0xFA560 | link function exe+0xF8300 | new exe+0x373650 delete exe+0x373680
+  free map patch: written | second patch refused  OK
+  garrisons: risk / reward jump exe+0xF8474 -> exe+0xFACA0 | session name +0x80 army +0xA0 enemy army +0x100
+  garrisons patch: written | second patch refused  OK
+  map screen: eCampaignMap vtable exe+0x1028270 show exe+0xDA5D0 Notify exe+0xDA720 | point widget vtable exe+0x1027C88 hover panel exe+0x102A6D0 text exe+0x105E568 menu button exe+0x1072F08
+  view: campaign view +0x1D0, session in it +0x1D8, widgets +0x248, selected +0x1E0 | widget: point +0x1F8, hover +0x1F0 | dialog: notify list +0xC8, text +0x78 | FindChild exe+0xABD890 AddNotifyMapping exe+0xAC2C50 SetText exe+0xD4240 | localization exe+0x485CD0 / exe+0x506DF0
+  map screen finder: everything found  OK
+  map layout: path call exe+0xD9BA3 -> assign exe+0xA6400 normalise exe+0x6874C0 | pictures: class exe+0x10279B0 image +0x148 SetImage exe+0xAC5800 path destructor exe+0x686D30 picture check exe+0x63F3B0
+  map layout patch: written | pictures: found | second patch refused  OK
+  world shuffle: map deal call exe+0xF987A -> dealer exe+0xF99A0 | name object: ctor exe+0x564F30 assign exe+0x565020 dtor exe+0x565010
+  world shuffle patch: written | second patch refused  OK
+  planet pictures: picture path call exe+0xEBD78 (widget set-up exe+0xEBBF0) -> assign exe+0xA6400, stub mov r9,rdi ; jmp
+  planet pictures patch: written | second patch refused  OK
+  popup and hints: location found, hint found | location +0x98 size +0xA0 parent +0xF0 moved slot 14 | hint +0xA8 slot 17  OK
+  map sounds: found | play exe+0x4DC070 ctor exe+0x686CD0 assign exe+0xA6400 finish exe+0x6874C0 dtor exe+0x686D30, 4 sites  OK
+D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_server.exe:
+  battle start call exe+0x283C7E -> loader exe+0xA43F0 | research getter exe+0x28E700
+  battle end call exe+0x284E3D -> session.finish exe+0xAD140 | addUnlocked exe+0xAD250
+  Lua GetVar registration exe+0x34922C | GetVar exe+0x35B8A0 SetVar exe+0x35B920
+  patches: written | thunks -2702462 bytes away | DefDoctrine's signatures still match: yes | second patch refused: research load call changed (patched by another dll?)  OK
+  free map: availability call exe+0xACE82 -> exe+0xAEF80 | link function exe+0xACD20 | new exe+0x1D5350 delete exe+0x1D5380
+  free map patch: written | second patch refused  OK
+  garrisons: risk / reward jump exe+0xACE94 -> exe+0xAF6C0 | session name +0x80 army +0xA0 enemy army +0x100
+  garrisons patch: written | second patch refused  OK
+  map screen: no campaign map screen in this exe  OK
+  map layout: the map layout's name is not in this exe  OK
+  world shuffle: map deal call exe+0xAE29A -> dealer exe+0xAE3C0 | name object: ctor exe+0x37D5A0 assign exe+0x37D690 dtor exe+0x37D680
+  world shuffle patch: written | second patch refused  OK
+  planet pictures: the path functions are not known  OK
+  popup and hints: location found, hint the string assign is not known | location +0x98 size +0xA0 parent +0xF0 moved slot 14 | hint +0x0 slot 0  OK
+  map sounds: fewer than two call sites build a sound name | play exe+0xFFFFFFFEC0000000 ctor exe+0xFFFFFFFEC0000000 assign exe+0xFFFFFFFEC0000000 finish exe+0xFFFFFFFEC0000000 dtor exe+0xFFFFFFFEC0000000, 1 sites  OK
+D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_ed.exe: research load call not found (no conquest code in this exe)
+src\gem_campaignlink.ini: Lanes=1 | short 16 lanes / 10 points normal 26 lanes / 17 points long 30 lanes / 21 points verylong 45 lanes / 28 points unlimited 18 lanes / 12 points  OK
+  Worlds: Shuffle=1 Planets=1 Names=1 | types: agri 15 maps / 24 names forge 10 maps / 24 names hive 8 maps / 24 names | short 10 points in 7 systems normal 17 points in 9 systems long 21 points in 9 systems verylong 28 points in 11 systems unlimited 12 points in 4 systems | Storms=1 Chance=12 2-3 battles FirstBattle=2 Gap=2 | Conditions=1 Chance=20 Fortified=1 SupplyCache=1 CacheMP=300  OK

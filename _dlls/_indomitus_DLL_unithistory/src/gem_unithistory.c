@@ -1,0 +1,3303 @@
+/*
+ * GEM UnitHistory 0.6  -  Call to Arms: Gates of Hell (GEM 2, game 1.069), Dynamic Campaign ("Conquest")
+ *
+ * A unit history panel on the Conquest army page, for the unit selected in Veterans or in a stage:
+ *   battles fought, infantry kills, vehicle kills, most expensive kill.
+ *
+ * Where the numbers come from
+ *   Kills            the engine's own per-unit counters (InfantryKills / TankKills, saved in the army file and
+ *                    carried from battle to battle). Nothing is tracked here; old campaigns show their kills at once.
+ *   Battles fought   entity tag "uh_b_<n>". A conquest trigger (dcg_indomitus.inc "dcg/unit_history") tags every unit
+ *                    the player has on the map with "uh_dep"; the next time the army page is open this dll turns
+ *                    the marker into n + 1. Counts from the first battle played with the trigger and the dll.
+ *   Most expensive   entity tag "uh_k_<cost>_<h|v>_<name>" on the killer, written by a hook on the engine's kill credit
+ *   kill             (eActor vt[63], the function that bumps the two kill counters). Cost = the victim's price in the
+ *                    loaded unit sets: ConfigLookup(Tag(breed path | def name)) -> Multiplayer::eUnit -> GetCost.
+ *                    Only units that carry the conquest tag "_user" (the player's units on the map) are tracked, and
+ *                    a victim that carries it (own unit) is ignored.
+ *   A squad shows the sum of its members' kills and the best "battles" / "kill" among them. Tags live on the men and
+ *   vehicles, so a man's history dies with him.
+ *
+ * Mod side: interface/layout/views/DynamicCampaignOverview.xml ("btn_unit_history", "unit_history" + "uh_*" texts,
+ * both hidden in the XML: without this dll nothing shows), the trigger above, localization keys
+ * main_menu2/dynamic_campaign/gem_uh_*.
+ *
+ * Game exe only (the campaign page and a single-player conquest battle both run there). In the editor and the
+ * dedicated server it stays inert, so a battle simulated by a server process records no "most expensive kill".
+ *
+ * Engine facts (game 1.069 call_to_arms.exe, timestamp 6AFC6D57; every address / offset is re-derived at startup from
+ * RTTI, vtable slots and byte patterns, and a part that is not recognised stays OFF with a log line):
+ *   eActor vt[63] exe+0x805FB0 (killer, victim): victim flags +0x30 (2 actor, 4 human, 8 vehicle);
+ *     stats = [killer+0x1178]: +4 infantry kills, +8 vehicle kills. eHuman shares the slot.
+ *   entity def name std::string +0xF0 (getter exe+0x716D20), eHuman breed path std::string +0x1370.
+ *   Tags: entity TagContainer +0x1D0 (self pointers +0x308/+0x310, vector<Tag 0x60> +0x318/+0x320, text +0x40 of a
+ *     Tag); ctor / copy / add_all / remove_all / FromString / Entity::SetTags / dtor from the {tags} action
+ *     (same derivation as GEM TeamTags, which is live on 1.069).
+ *   Unit sets: Tag(std::string) exe+0x564F30, ConfigLookup(Tag) exe+0xD50D20 -> eUnit*, ~Tag exe+0x565010,
+ *     eUnit::GetCost(unit, squad = NULL) exe+0xD50820 (float).
+ *   Campaign page: eGUI_DynamicCampaignView vt[69] Bind, vt[34] Notify, vt[20] Update; selected portrait view+0x9E0
+ *     (SelectPortrait exe+0x112990); eGUI_VeteransPortrait / eGUI_StagePortrait squad id +0x2F4; the squad inspector
+ *     exe+0x17F9F0 gives the eCampaignSquads object exe+0x1551688 (vector +0x18/+0x20 of 0x108-byte records, id +0,
+ *     member entity ids vector<uint32> +0x90/+0x98, -1 = empty), EntityById exe+0xA7E740. The veterans / stage /
+ *     reinforcement panels' Notify (vt[34]) select portraits without going through the view's Notify; their view is
+ *     panel+0x1E8.
+ *   GUI2: eDialog flags +0x48 bit1 = visible (+ vt[5]), FindChild vt[60], SetText vt[25] (text std::string +0x78),
+ *     AddNotifyMapping(button, view, 7 = click, code), LocEntry / LocText.
+ *
+ * Hooks are vtable slot swaps only (chained with whatever another dll put in the slot); no code is patched.
+ * Build: build.bat   Offline finder + logic test: build.bat test <binaries\x64>
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <time.h>
+
+#define UH_VERSION "0.23"
+#define UH_NAME    "GEM UnitHistory"
+#define UH_SECT    "UnitHistory"
+
+/* ------------------------------------------------------------------------------------ */
+/* config / log                                                                         */
+/* ------------------------------------------------------------------------------------ */
+static int  cfg_enabled = 1, cfg_page = 1, cfg_battles = 1, cfg_bestkill = 1, cfg_open = 0, cfg_log = 1, cfg_record = 1, cfg_colour = 1, cfg_hidemain = 1,
+            cfg_portraits = 1, cfg_select = 1, cfg_layout = 0, cfg_flyin = 0, cfg_names = 1;   /* 0.6: pictures, squad pick on the page, 0 auto / 1 wide / 2 compact */
+static char cfg_usertag[32] = "_user", cfg_marker[32] = "uh_dep";
+#define SPAWNERS_DEF "*_barrage*,*_spawner*,spawner_*,*_reinforcements,transport_chaos_*,transport_ig_ogryn,conq_summon_*,bot_spawn_*,sm_deepstrike_*,kinetic_projectile_*,build_ig*,conquest_blank,*ammo_crate*,*ammo_trailer*,inf_crate_*,*supply_crate*,*infernus_trailer*"
+static char cfg_emptag[32] = "cannon";          /* 0.16: entity tag of an emplacement (the mod's "cannon" props set it on spawn) */
+#define NOTEMP_DEF "*ammo_crate*,*ammo_trailer*,inf_crate_*,*supply_crate*,*infernus_trailer*"
+static char cfg_posstag[32] = "possessed";      /* 0.18: vehicle tag set by dcg/possession_activate: turned on the player, no unit of his any more */
+static char cfg_posscrew[32] = "possessed_talk"; /* 0.18: tag the possession handler puts on the crew */
+static char cfg_notemp[300] = NOTEMP_DEF;       /* 0.17: carry the emplacement tag but are supply, not guns: counted as vehicles */
+static char cfg_spawners[600] = SPAWNERS_DEF;   /* 0.16: unit set entries / defs that are call-ins, not vehicles ("*" = any run of characters) */
+static char cfg_button[48] = "btn_unit_history", cfg_panel[48] = "unit_history", cfg_main[48] = "cm_main";
+
+static char  g_logpath[MAX_PATH];
+static FILE *g_log;
+static int   g_lines;
+
+static void logf_(const char *fmt, ...)
+{
+    if (g_lines > 4000) return;
+#ifndef UH_TEST
+    if (!g_log && g_logpath[0]) g_log = fopen(g_logpath, "w");
+    if (!g_log) return;
+    FILE *out = g_log;
+    SYSTEMTIME st; GetLocalTime(&st);
+    fprintf(out, "%02d:%02d:%02d.%03d [" UH_NAME "] ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+#else
+    FILE *out = stdout;
+#endif
+    va_list ap; va_start(ap, fmt);
+    vfprintf(out, fmt, ap); fputc('\n', out); fflush(out);
+    va_end(ap);
+    g_lines++;
+}
+#define LOG_CAPPED(max, ...) do { static int n_; if (n_ < (max)) { n_++; logf_(__VA_ARGS__); } } while (0)
+#define VLOG(max, ...)       do { if (cfg_log) LOG_CAPPED(max, __VA_ARGS__); } while (0)
+
+/* ------------------------------------------------------------------------------------ */
+/* PE / pattern helpers                                                                 */
+/* ------------------------------------------------------------------------------------ */
+typedef struct { uint8_t *p; size_t n; } Sec;
+static Sec g_text, g_rdata, g_data;
+static uint8_t *g_base;
+static uint32_t g_timestamp;
+#define EXE_OFF(p) ((unsigned long long)((const uint8_t *)(p) - g_base))
+
+static int get_sections(uint8_t *base)
+{
+    g_base = base; g_text.p = g_rdata.p = g_data.p = NULL;
+    IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    g_timestamp = nt->FileHeader.TimeDateStamp;
+    IMAGE_SECTION_HEADER *sh = IMAGE_FIRST_SECTION(nt);
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+        Sec s = { base + sh[i].VirtualAddress, sh[i].Misc.VirtualSize };
+        if (!strncmp((char *)sh[i].Name, ".text", 8)) g_text = s;
+        else if (!strncmp((char *)sh[i].Name, ".rdata", 8)) g_rdata = s;
+        else if (!strncmp((char *)sh[i].Name, ".data", 8)) g_data = s;
+    }
+    return g_text.p && g_rdata.p && g_data.p;
+}
+
+static int in_text(const void *a)  { return (const uint8_t *)a >= g_text.p  && (const uint8_t *)a < g_text.p + g_text.n; }
+static int in_rdata(const void *a) { return (const uint8_t *)a >= g_rdata.p && (const uint8_t *)a < g_rdata.p + g_rdata.n; }
+static int in_data(const void *a)  { return (const uint8_t *)a >= g_data.p  && (const uint8_t *)a < g_data.p + g_data.n; }
+
+static uint8_t *find_bytes(uint8_t *p, size_t n, const void *pat, size_t m)
+{
+    const uint8_t *q = pat;
+    if (m > n) return NULL;
+    for (size_t i = 0; i + m <= n; i++)
+        if (p[i] == q[0] && !memcmp(p + i, q, m)) return p + i;
+    return NULL;
+}
+
+/* masked byte pattern: "48 8B ?? 05" */
+typedef struct { uint8_t b[160], m[160]; int n; } Sig;
+
+static int sig_parse(const char *s, Sig *o)
+{
+    o->n = 0;
+    while (*s) {
+        while (*s == ' ') s++;
+        if (!*s) break;
+        if (o->n >= (int)sizeof o->b) return 0;
+        if (s[0] == '?') { o->b[o->n] = 0; o->m[o->n] = 0; s += (s[1] == '?') ? 2 : 1; }
+        else {
+            char h[3] = { s[0], s[1], 0 }; char *e;
+            unsigned long v = strtoul(h, &e, 16);
+            if (e != h + 2) return 0;
+            o->b[o->n] = (uint8_t)v; o->m[o->n] = 0xFF; s += 2;
+        }
+        o->n++;
+    }
+    return o->n > 0;
+}
+
+static int sig_match(const uint8_t *p, const Sig *s)
+{
+    for (int i = 0; i < s->n; i++) if ((p[i] & s->m[i]) != s->b[i]) return 0;
+    return 1;
+}
+
+/* first match of pat inside [from, from+n); *count (optional) = number of matches */
+static uint8_t *scan(const void *from, size_t n, const char *pat, int *count)
+{
+    Sig s; if (!sig_parse(pat, &s)) return NULL;
+    uint8_t *p = (uint8_t *)from, *first = NULL; int c = 0;
+    if (in_text(p) && p + n > g_text.p + g_text.n) n = (size_t)(g_text.p + g_text.n - p);
+    if ((size_t)s.n > n) return NULL;
+    for (size_t i = 0; i + s.n <= n; i++)
+        if (sig_match(p + i, &s)) { if (!first) first = p + i; c++; if (!count) break; }
+    if (count) *count = c;
+    return first;
+}
+
+static uint8_t *sig_unique(const char *pat, const char *what)
+{
+    int c = 0; uint8_t *p = scan(g_text.p, g_text.n, pat, &c);
+    if (c != 1) { logf_("  %s: pattern matched %d times (need exactly 1)", what, c); return NULL; }
+    return p;
+}
+
+static int fn_is(const void *f, const char *pat, const char *what)
+{
+    Sig s;
+    if (!f || !in_text(f) || !sig_parse(pat, &s) || !sig_match((const uint8_t *)f, &s)) {
+        logf_("  %s: code at %s0x%llX not recognised", what, f && in_text(f) ? "exe+" : "", f && in_text(f) ? EXE_OFF(f) : (unsigned long long)(uintptr_t)f);
+        return 0;
+    }
+    return 1;
+}
+
+static uint32_t rd32(const void *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static uint8_t *rel32_target(const uint8_t *ins, int disp_at, int ins_len) { return (uint8_t *)ins + ins_len + (int32_t)rd32(ins + disp_at); }
+
+/* next E8 call within window whose target is in .text */
+static uint8_t *next_call(uint8_t *p, size_t window, uint8_t **site)
+{
+    for (size_t i = 0; i < window; i++)
+        if (p[i] == 0xE8) {
+            uint8_t *t = rel32_target(p + i, 1, 5);
+            if (in_text(t)) { if (site) *site = p + i; return t; }
+        }
+    return NULL;
+}
+
+/* RTTI: primary vtable of a class by its decorated name */
+static void **find_vtable_rtti(const char *decorated)
+{
+    size_t m = strlen(decorated) + 1;
+    uint8_t *td = NULL;
+    for (uint8_t *p = g_data.p; (p = find_bytes(p, g_data.p + g_data.n - p, decorated, m)); p++)
+        if (p == g_data.p || p[-1] == 0) { td = p - 16; break; }
+    if (!td) return NULL;
+    uint32_t tdRva = (uint32_t)(td - g_base);
+    for (size_t i = 0; i + 24 <= g_rdata.n; i += 4) {
+        uint8_t *col = g_rdata.p + i;
+        if (rd32(col) != 1 || rd32(col + 12) != tdRva || rd32(col + 4) != 0) continue;
+        if (g_base + rd32(col + 20) != col) continue;
+        for (size_t j = 0; j + 8 <= g_rdata.n; j += 8)
+            if (*(uint8_t **)(g_rdata.p + j) == col) return (void **)(g_rdata.p + j + 8);
+    }
+    return NULL;
+}
+
+static uint8_t *find_cstr(const char *s)
+{
+    size_t m = strlen(s) + 1;
+    for (uint8_t *p = g_rdata.p; (p = find_bytes(p, g_rdata.p + g_rdata.n - p, s, m)); p++)
+        if (p == g_rdata.p || p[-1] == 0) return p;
+    return NULL;
+}
+
+/* "name" -> static Tag initialiser (lea rdx,[str] ; lea rcx,[tag] ; call Tag::Tag ; lea rcx,[thunk] ; jmp atexit),
+   thunk: lea rcx,[tag] ; jmp ~Tag   -> returns ~Tag */
+static uint8_t *find_tag_dtor_via(const char *name)
+{
+    uint8_t *s = find_cstr(name);
+    if (!s) return NULL;
+    for (size_t i = 0; i + 26 <= g_text.n; i++) {
+        uint8_t *q = g_text.p + i;
+        if (q[0] != 0x48 || q[1] != 0x8D || q[2] != 0x15 || rel32_target(q, 3, 7) != s) continue;
+        if (q[7] != 0x48 || q[8] != 0x8D || q[9] != 0x0D || q[14] != 0xE8) continue;
+        uint8_t *tag = rel32_target(q + 7, 3, 7), *t = q + 19;
+        if (t[0] != 0x48 || t[1] != 0x8D || t[2] != 0x0D) continue;
+        uint8_t *thunk = rel32_target(t, 3, 7);
+        if (!in_text(thunk) || thunk[0] != 0x48 || thunk[1] != 0x8D || thunk[2] != 0x0D || thunk[7] != 0xE9) continue;
+        if (rel32_target(thunk, 3, 7) != tag) continue;
+        return rel32_target(thunk + 7, 1, 5);
+    }
+    return NULL;
+}
+
+/* ------------------------------------------------------------------------------------ */
+/* engine types                                                                         */
+/* ------------------------------------------------------------------------------------ */
+typedef struct { union { char buf[16]; const char *ptr; } u; size_t size, cap; } MsString;   /* MSVC std::string */
+
+/* read-only std::string view of a C string (the engine only reads / copies it) */
+static void ms_view(MsString *s, const char *c)
+{
+    size_t n = strlen(c);
+    memset(s, 0, sizeof *s);
+    if (n < 16) { memcpy(s->u.buf, c, n); s->cap = 15; }
+    else { s->u.ptr = c; s->cap = n; }
+    s->size = n;
+}
+/* text of an engine string, NULL when it does not look like one */
+static const char *ms_text(const MsString *s, size_t maxlen)
+{
+    if (s->size > maxlen || s->cap < s->size || s->cap < 15) return NULL;
+    const char *t = s->cap > 15 ? s->u.ptr : s->u.buf;
+    return t;
+}
+
+#define VT(o)        (*(void ***)(o))
+#define PTR(o, off)  (*(uint8_t **)((uint8_t *)(o) + (off)))
+#define U32(o, off)  (*(uint32_t *)((uint8_t *)(o) + (off)))
+#define I32(o, off)  (*(int32_t *)((uint8_t *)(o) + (off)))
+#define U8(o, off)   (*(uint8_t *)((uint8_t *)(o) + (off)))
+
+typedef void *(*AnyFn)(void *, void *, void *, void *);   /* pass-through: all four argument registers + rax */
+typedef void *(*FindChildFn)(void *dlg, const MsString *name);
+typedef void  (*NotifyMapFn)(void *src, void *dst, int cmd, int code);
+typedef void  (*ThisFn)(void *self);
+typedef void  (*SetTextFn)(void *dlg, const MsString *s);
+typedef void *(*LocEntryFn)(const char *key);
+typedef const MsString *(*LocTextFn)(void *entry);
+typedef void *(*EntityByIdFn)(const uint32_t *id);
+typedef void *(*ConfigLookupFn)(const void *tag);
+typedef void  (*TagFromStrFn)(void *tag, const MsString *s);
+typedef void  (*TagDtorFn)(void *tag);
+typedef float (*GetCostFn)(void *unit, void *squad);
+typedef void *(*TcCtorFn)(void *c);
+typedef void *(*TcCopyFn)(void *dst, const void *src);
+typedef void  (*TcAllFn)(void *dst, const void *src);
+typedef void  (*TcFromStrFn)(void *c, const MsString *s, char sep);
+typedef void  (*SetTagsFn)(void *e, const void *c);
+typedef void  (*TcDtorFn)(void *c);
+/* 0.6 */
+typedef void  (*SetImageFn)(void *layers, int layer, const void *path, int flags);
+typedef void *(*PathAssignFn)(void *path, const char *text, size_t len);
+typedef void  (*PathFn)(void *path);
+typedef unsigned char (*PathExistsFn)(const void *path);
+typedef void *(*SquadPicFn)(void *unused, void *outPath, const void *entry);
+typedef void  (*SelectPortraitFn)(void *view, void *portrait, int select);
+typedef void  (*ShowSquadFn)(void *inspector, const int32_t *squadId);
+
+enum { SL_VISCHANGED = 5, SL_VIEW_UPDATE = 20, SL_SETTEXT = 25, SL_NOTIFY = 34, SL_FINDCHILD = 60, SL_BIND = 69, SL_PANEL_DROP = 72 };
+enum { EV_ID = 0x08 };
+enum { NOTIFY_ON_CLICK = 7 };
+enum { O_DLG_FLAGS = 0x48 };                            /* fixed: the visibility pattern hard-codes it */
+enum { ENT_ACTOR = 2, ENT_HUMAN = 4, ENT_VEHICLE = 8 }; /* entity flag byte */
+enum { STAT_INF = 4, STAT_VEH = 8 };                    /* kill counters in the stats object (kill credit pattern) */
+enum { SQ_VEC = 0x18 };                                 /* eCampaignSquads record vector (lookup pattern) */
+#define UH_CODE 0x47480001                              /* our notification code: 'GH' 1 (engine codes are small) */
+#define UH_CODE_PREV 0x47480002                         /* 0.4: squad table, previous / next page */
+#define UH_CODE_NEXT 0x47480003
+#define UH_CODE_BPREV 0x47480004                        /* 0.5: battle log, the fallen, close */
+#define UH_CODE_BNEXT 0x47480005
+#define UH_CODE_FPREV 0x47480006
+#define UH_CODE_FNEXT 0x47480007
+#define UH_CODE_CLOSE 0x47480008
+#define UH_CODE_SORT  0x47480009                        /* 0.8: squad cards, next sort order */
+#define UH_CODE_FSORT 0x4748000A                        /* 0.23: the fallen, next sort order */
+#define UH_CODE_SEL   0x47480100                        /* 0.6: + card index on the page: select that squad */
+#define CM_MAXCARDS   32                                /* cards / rows a layout variant may have */
+
+/* TagContainer layout (GEM TeamTags / BreedTags) */
+#define TC_SELF_A  0x308
+#define TC_SELF_B  0x310
+#define TC_VEC_BEG 0x318
+#define TC_VEC_END 0x320
+#define TC_SIZE    0x330
+#define TAG_SIZE   0x60
+#define TAG_STR    0x40
+
+/* vtables */
+static void **V_VIEW, **V_FBTN, **V_STEXT, **V_VETP, **V_STAGEP, **V_PUP, **V_PANELVET, **V_PANELSTAGE, **V_PANELR[3];
+static void **V_SQUADS, **V_ACTOR, **V_HUMAN, **V_ITEMID, **V_INSP;
+static void **V_PIC, **V_BREED;
+static void **V_REINP;                                  /* 0.11: eGUI_ReinforcementsPortrait (buy list cards) */
+static int g_flySlot = -1, O_PORT_ANIM, g_okFly, g_flyClasses;
+static uint8_t *g_portInit;
+static uint32_t O_SES_RES; static int g_okRes;         /* 0.13: the campaign's resources level (0 low, 1 standard, 2 high, 3 very high) */
+static void **V_CPIC;                                   /* eClickablePictureDialog: a picture whose click is notify 7, as a button's (0.8) */                         /* 0.6: ePictureDialog, Human::eBreed */
+/* is this vtable ePictureDialog's or that of a class built on it (single inheritance, the picture at offset 0)?
+   Read from the class's RTTI base list; the last answer is remembered. */
+static int vt_is_picture(void **vt)
+{
+    static void **last; static int lastOk;
+    if (!V_PIC || !vt) return 0;
+    if (vt == V_PIC) return 1;
+    if (vt == last) return lastOk;
+    int ok = 0;
+    if (in_rdata(vt - 1)) {
+        const uint8_t *col = (const uint8_t *)vt[-1], *pcol = (const uint8_t *)V_PIC[-1];
+        if (in_rdata(col) && in_rdata(col + 20) && rd32(col) == 1 && rd32(col + 4) == 0) {
+            uint32_t want = rd32(pcol + 12);
+            const uint8_t *chd = g_base + rd32(col + 16);
+            if (in_rdata(chd) && in_rdata(chd + 12)) {
+                uint32_t n = rd32(chd + 8);
+                const uint8_t *arr = g_base + rd32(chd + 12);
+                if (n <= 64 && in_rdata(arr) && in_rdata(arr + 4 * n))
+                    for (uint32_t i = 0; i < n && !ok; i++) {
+                        const uint8_t *bcd = g_base + rd32(arr + 4 * i);
+                        if (!in_rdata(bcd) || !in_rdata(bcd + 16)) break;
+                        ok = rd32(bcd) == want && rd32(bcd + 8) == 0 && rd32(bcd + 12) == 0xFFFFFFFFu;
+                    }
+            }
+        }
+    }
+    last = vt; lastOk = ok;
+    return ok;
+}
+
+/* offsets (re-derived) */
+static uint32_t O_DLG_NOTIFY, O_DLG_TEXT, O_FBTN_FRAME, O_VIEW_SEL, O_PORTRAIT_SQUAD, O_PANEL_OWNER;
+static uint32_t O_REC_SIZE, O_REC_MEMB, O_ENT_FLAGS, O_ENT_NAME, O_HUMAN_BREED, O_STATS, o_tags;
+static uint32_t O_VIEW_INSP, O_INSP_LIST, O_LB_ITEMS, O_LB_SEL, O_ITEM_ID, O_ITEM_LABEL;
+static int      g_killSlot = -1;
+/* 0.4: the campaign session embedded in the view, its counters and map points; the squad record's stage and unit set entry */
+static uint32_t O_VIEW_SESSION, O_SES_WON, O_SES_GAMES, O_SES_POINTS, O_PT_SIZE, O_PT_OWNER, O_REC_STAGE, O_REC_UNIT, O_UNIT_NAME;
+static uint32_t O_SES_ATTACK; static int g_okAttack;       /* 0.23: the session's "attacking" flag (a byte): the user attacks in the chosen battle */
+static uint32_t O_SES_NAME, O_SES_ARMY, O_SES_ENEMY, O_SES_DIFF;   /* 0.5: campaign name (std::string), army / enemy / difficulty name objects */
+static uint32_t O_PIC_IMG, O_DLG_KIDS, O_HUMAN_BREEDOBJ, O_BREED_PIC;   /* 0.6: picture layers, dialog children, human -> breed object -> portrait name */
+enum { NAMEOBJ_STR = 0x40 };                            /* std::string of an engine name object (GEM CampaignLink, live on 1.069) */
+
+/* engine functions / objects */
+static FindChildFn    g_findChild;
+static NotifyMapFn    g_notifyMap;
+static SetTextFn      g_setText;
+static LocEntryFn     g_locEntry;
+static LocTextFn      g_locText;
+static EntityByIdFn   g_entityById;
+static ConfigLookupFn g_configLookup;
+static TagFromStrFn   g_tagFromStr;
+static TagDtorFn      g_tagDtor;
+static GetCostFn      g_getCost;
+static TcCtorFn       f_tcctor;
+static TcCopyFn       f_tccopy;
+static TcAllFn        f_addall, f_rmall;
+static TcFromStrFn    f_fromstr;
+static SetTagsFn      f_settags;
+static TcDtorFn       f_tcdtor;
+static uint8_t       *g_squads, *g_selectPortrait, *g_showSquad, *g_killFn;
+static SetImageFn     g_setImage;
+static PathAssignFn   g_pathAssign;
+static PathFn         g_pathNorm, g_pathDtor;
+static PathExistsFn   g_pathExists;
+static SquadPicFn     g_squadPic;
+
+static int g_okUi, g_okPanels, g_okSquads, g_okTags, g_okStats, g_okKill, g_okCost, g_okMember, g_okSession, g_okRec, g_okFields;
+static int g_okPics, g_okKids, g_okBreedPic;
+
+/* eActor has exactly one derived class, eHuman (RTTI, 1.069): anything else is not read as a unit */
+static int is_unit(const void *e) { return e && (VT(e) == V_ACTOR || VT(e) == V_HUMAN); }
+
+/* ------------------------------------------------------------------------------------ */
+/* finders                                                                              */
+/* ------------------------------------------------------------------------------------ */
+/* the {tags add|remove} action (table entry {"tags", ctor} in .data): TagContainer functions, Entity::SetTags and the
+   entity's container offset. Same derivation as GEM TeamTags. */
+static const char *find_tags(void)
+{
+    uint8_t *ctor = NULL; int hits = 0;
+    for (size_t i = 0; i + 16 <= g_data.n; i += 8) {
+        uint8_t *str = *(uint8_t **)(g_data.p + i), *fn = *(uint8_t **)(g_data.p + i + 8);
+        if (!in_rdata(str) || !in_text(fn)) continue;
+        if (memcmp(str, "tags", 5) || str[-1] != 0) continue;
+        ctor = fn; hits++;
+    }
+    if (hits != 1) return hits ? "tags action entry ambiguous" : "tags action entry not found";
+    uint8_t *vt = NULL, *after = NULL;
+    for (uint8_t *p = ctor; p < ctor + 0x80; p++)
+        if ((p[0] == 0x48 || p[0] == 0x4C) && p[1] == 0x8D && (p[2] & 0xC7) == 0x05 && in_rdata(rel32_target(p, 3, 7))) { vt = rel32_target(p, 3, 7); after = p + 7; break; }
+    if (!vt) return "tags action vtable not found";
+    static const uint8_t ctor_sig[] = { 0xC6, 0x81, 0x00, 0x03, 0x00, 0x00, 0x00 };            /* mov byte [rcx+0x300],0 */
+    uint8_t *cc = next_call(after, 0x20, NULL);
+    if (!cc || !find_bytes(cc, 0x20, ctor_sig, sizeof ctor_sig)) return "TagContainer ctor not recognised";
+    f_tcctor = (TcCtorFn)cc;
+
+    uint8_t *ev = ((uint8_t **)vt)[1], *p = NULL, *site = NULL;
+    if (!in_text(ev)) return "tags action execute not in .text";
+    for (uint8_t *q = ev; q < ev + 0x100; q++)
+        if (q[0] == 0x48 && q[1] == 0x81 && q[2] == 0xC2) { o_tags = rd32(q + 3); p = q + 7; break; }
+    if (!p || o_tags < 0x100 || o_tags > 0x400) return "entity tag container offset not found";
+    uint8_t *cp = next_call(p, 0x20, &site);
+    if (!cp || !find_bytes(cp, 0x40, ctor_sig, sizeof ctor_sig)) return "TagContainer copy not recognised";
+    f_tccopy = (TcCopyFn)cp;
+    uint8_t *rmv = NULL; p = NULL;
+    for (uint8_t *q = site; q < ev + 0x200 && !p; q++)
+        if (q[0] == 0x80 && (q[1] & 0xF8) == 0xB8 && q[6] == 0x00)
+            for (uint8_t *j = q + 7; j < q + 0x20; j++)
+                if (j[0] == 0x74) { p = j + 2; rmv = j + 2 + (int8_t)j[1]; break; }
+    if (!p) return "tags add/remove switch not found";
+    static const uint8_t aa_sig[] = { 0x48, 0x8B, 0x9A, 0x18, 0x03, 0x00, 0x00 };             /* mov rbx,[rdx+0x318] */
+    uint8_t *aa = next_call(p, 0x10, &site);
+    if (!aa || !find_bytes(aa, 0x20, aa_sig, sizeof aa_sig)) return "add_all not recognised";
+    f_addall = (TcAllFn)aa;
+    uint8_t *ra = (rmv && in_text(rmv) && rmv[0] == 0xE8) ? rel32_target(rmv, 1, 5) : NULL;
+    if (!ra || ra == aa || !in_text(ra) || !find_bytes(ra, 0x20, aa_sig, sizeof aa_sig)) return "remove_all not recognised";
+    f_rmall = (TcAllFn)ra;
+    static const uint8_t lea_rdx[] = { 0x48, 0x8D, 0x54, 0x24, 0x20 }, lea_rcx[] = { 0x48, 0x8D, 0x4C, 0x24, 0x20 };
+    p = find_bytes(site + 5, 0x80, lea_rdx, sizeof lea_rdx);
+    uint8_t *st = p ? next_call(p + 5, 0x10, &site) : NULL;
+    static const uint8_t st_sig[] = { 0xE8, 0x04, 0x00, 0x00 };                                /* [rcx+0x4e8] */
+    if (!st || !find_bytes(st, 0x30, st_sig, sizeof st_sig)) return "SetTags not recognised";
+    f_settags = (SetTagsFn)st;
+    p = find_bytes(site + 5, 0x40, lea_rcx, sizeof lea_rcx);
+    uint8_t *dt = p ? next_call(p + 5, 0x10, NULL) : NULL;
+    static const uint8_t dt_sig[] = { 0x48, 0x81, 0xC1, 0x10, 0x03, 0x00, 0x00 };             /* add rcx,0x310 */
+    if (!dt || memcmp(dt, dt_sig, sizeof dt_sig)) return "TagContainer dtor not recognised";
+    f_tcdtor = (TcDtorFn)dt;
+
+    uint8_t *ps = ((uint8_t **)vt)[5], *fs = NULL;
+    if (!in_text(ps)) return "tags action parse not in .text";
+    for (uint8_t *q = ps; q < ps + 0x180 && !fs; q++)
+        if (q[0] == 0x41 && q[1] == 0xB0 && q[2] == 0x20) fs = next_call(q + 3, 0x10, NULL);
+    if (!fs) return "FromString not found";
+    int clears = 0;
+    for (uint8_t *q = fs; q < fs + 0x40; q++)
+        if ((q[0] & 0xFB) == 0x48 && q[1] == 0x8B && (q[2] & 0xC7) == 0x81 && rd32(q + 3) == TC_VEC_BEG) clears = 1;
+    if (!clears) return "FromString not recognised";
+    f_fromstr = (TcFromStrFn)fs;
+    return NULL;
+}
+
+/* kill credit = the eActor virtual that bumps the two kill counters:
+   movzx eax,[rdx+FLAGS] ; ... test al,8 ; je ; mov rax,[rcx+STATS] ; inc [rax+8] ; jmp ; test al,4 ; je ; mov rax,[rcx+STATS] ; inc [rax+4] */
+#define KILL_SIG "48 89 74 24 20 57 48 83 EC 20 0F B6 42 ?? 48 8B F2 48 8B F9 A8 08 74 ?? 48 8B 81 ?? ?? ?? ?? FF 40 08 EB ?? A8 04 74 ?? 48 8B 81 ?? ?? ?? ?? FF 40 04"
+/* the function itself, found by its code (not through a vtable slot: another dll may have hooked the slot): gives the
+   entity flag byte and the kill counters, which the page needs too */
+static const char *find_stats(void)
+{
+    g_killFn = NULL;
+    uint8_t *kf = sig_unique(KILL_SIG, "kill credit");
+    if (!kf) return "kill credit function not found";
+    O_ENT_FLAGS = kf[13];
+    O_STATS = rd32(kf + 27);
+    if (rd32(kf + 43) != O_STATS || O_STATS < 0x400 || O_STATS > 0x4000 || O_ENT_FLAGS < 0x10) return "kill counters not recognised";
+    g_killFn = kf;
+    return NULL;
+}
+
+/* its virtual slot (eActor and eHuman share the function; a slot another dll hooked is found through the other class)
+   and the entity def name */
+static const char *find_kill(void)
+{
+    g_killSlot = -1;
+    if (!g_killFn) return "no kill credit function";
+    for (int i = 8; i < 200 && g_killSlot < 0; i++)
+        if ((uint8_t *)V_ACTOR[i] == g_killFn || (uint8_t *)V_HUMAN[i] == g_killFn) g_killSlot = i;
+    if (g_killSlot < 0) return "kill credit is in neither the eActor nor the eHuman vtable (hooked by another dll?)";
+    /* entity def name: test rdx,rdx ; je ; add rdx,NAME ; cmp qword [rdx+18],0F ; ... lea rdx,["NULL!"] */
+    uint8_t *nm = sig_unique("40 53 48 83 EC 20 48 8B D9 48 85 D2 74 13 48 81 C2 ?? ?? ?? ?? 48 83 7A 18 0F 76 0C 48 8B 12 EB 07 48 8D 15", "entity name getter");
+    if (!nm) return "entity name getter not found";
+    uint8_t *nul = rel32_target(nm + 33, 3, 7);
+    if (!in_rdata(nul) || memcmp(nul, "NULL!", 6)) return "entity name getter not recognised";
+    O_ENT_NAME = rd32(nm + 17);
+    return NULL;
+}
+
+/* unit sets: Tag(std::string) -> ConfigLookup(Tag) -> eUnit ; eUnit::GetCost(unit, squad) */
+static const char *find_cost(void)
+{
+    uint8_t *ts = sig_unique("48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 33 ED 48 8D 41 08 48 89 29 0F 57 C0 40 88 69 28 48 8B FA", "Tag(std::string)");
+    uint8_t *lk = sig_unique("48 83 EC 68 48 83 79 58 0F 48 8D 51 40 76 03 48 8B 12 4C 8B 41 50 0F 57 C0", "ConfigLookup(Tag)");
+    uint8_t *td = find_tag_dtor_via("bandage");
+    if (!ts || !lk) return "Tag / ConfigLookup not found";
+    if (!td || !fn_is(td, "48 83 C1 38 E9", "Tag::~Tag")) return "~Tag not found";
+    /* GetCost(unit, squad): squad == NULL -> [rcx+C+4] + [rcx+C] + [rcx+C-4] */
+    uint8_t *gc = sig_unique("48 89 5C 24 08 57 48 83 EC 20 48 8B FA 48 8B D9 48 85 D2 74 ?? 48 83 C2 08 48 83 C1 08 E8 ?? ?? ?? ?? F3 0F 10 83 ?? ?? ?? ?? 84 C0 74 ?? F3 0F 58 83 ?? ?? ?? ?? 48 8B 5C 24 30 48 83 C4 20 5F C3 F3 0F 59 87", "eUnit::GetCost");
+    if (!gc) return "eUnit::GetCost not found";
+    uint32_t c = rd32(gc + 38);
+    uint8_t *tail = scan(gc + 60, 0x40, "F3 0F 10 81 ?? ?? ?? ?? F3 0F 58 81 ?? ?? ?? ??", NULL);
+    if (!tail || rd32(tail + 4) != c + 4 || rd32(tail + 12) != c) return "eUnit::GetCost not recognised";
+    g_tagFromStr = (TagFromStrFn)ts; g_configLookup = (ConfigLookupFn)lk; g_tagDtor = (TagDtorFn)td; g_getCost = (GetCostFn)gc;
+    return NULL;
+}
+
+/* campaign page: dialog basics, the selected portrait, the squad inspector's data access */
+static const char *find_ui(void)
+{
+    static const struct { void ***vt; const char *name; } classes[] = {
+        { &V_VIEW, ".?AVeGUI_DynamicCampaignView@GUI2@@" }, { &V_FBTN, ".?AVeFrameButton@GUI2@@" },
+        { &V_STEXT, ".?AVeStaticText@@" }, { &V_VETP, ".?AVeGUI_VeteransPortrait@GUI2@@" },
+        { &V_STAGEP, ".?AVeGUI_StagePortrait@GUI2@@" }, { &V_PUP, ".?AVeGUI_PurchasedUnitPortrait@GUI2@@" },
+        { &V_PANELVET, ".?AVeCampaignVeteransPanel@GUI2@@" }, { &V_PANELSTAGE, ".?AVeCampaignStagePanel@GUI2@@" },
+        { &V_PANELR[0], ".?AVeCampaignReinforcementsPanel@GUI2@@" }, { &V_PANELR[1], ".?AVeCampaignAirstrikesPanel@GUI2@@" },
+        { &V_PANELR[2], ".?AVeCampaignEmplacementsPanel@GUI2@@" }, { &V_SQUADS, ".?AVeCampaignSquads@@" },
+        { &V_ACTOR, ".?AVeActor@@" }, { &V_HUMAN, ".?AVeHuman@@" },
+    };
+    for (size_t i = 0; i < sizeof classes / sizeof classes[0]; i++)
+        if (!(*classes[i].vt = find_vtable_rtti(classes[i].name))) return i ? "a campaign UI class is missing" : "no campaign view";
+    /* FindChild(dlg, name) = vt[60]: mov r8d,-1 ; jmp FindChild(dlg, name, depth) */
+    if (!fn_is(V_VIEW[SL_FINDCHILD], "41 B8 FF FF FF FF E9", "eDialog::FindChild")) return "FindChild not recognised";
+    g_findChild = (FindChildFn)V_VIEW[SL_FINDCHILD];
+    /* the engine shows dialogs inline: mov eax,[rbx+48] ; test al,2 ; jne ; or eax,2 ; mov rcx,rbx ; mov [rbx+48],eax ; mov rax,[rbx] ; call [rax+28] */
+    if (!scan(g_text.p, g_text.n, "8B 43 48 A8 02 75 ?? 83 C8 02 48 8B CB 89 43 48 48 8B 03 FF 50 28", NULL)) return "visibility convention not seen";
+    /* AddNotifyMapping(src, dst, cmd, code) */
+    uint8_t *nm = sig_unique("48 89 5C 24 10 44 89 4C 24 20 44 89 44 24 18 55 56 57 41 56 41 57 48 8D 6C 24 ?? 48 81 EC ?? ?? ?? ?? 4C 8B 91 ?? ?? ?? ?? 48 8B FA 4C 8B F9 49 8B 02 49 3B C2", "AddNotifyMapping");
+    if (!nm) return "AddNotifyMapping not found";
+    if (!scan(nm, 0x70, "48 8B 50 20 48 8D 58 20 48 85 D2 74 ?? 48 3B D7 75 ?? 49 63 C8 48 39 48 10 75 ?? 44 3B 48 18", NULL)) return "notify mapping list not recognised";
+    O_DLG_NOTIFY = rd32(nm + 37);
+    g_notifyMap = (NotifyMapFn)nm;
+    /* frame buttons are bound as: or byte [rax+FRAME],1 ; ... call AddNotifyMapping. Counted over the whole exe (the view's
+       Bind slot may already hold another dll's hook): 1.069 has 10 stores at +0x180 in the two campaign views and one
+       other class at +0x189. The clear majority wins and, when the Bind slot is still engine code, must be what Bind uses. */
+    uint32_t fo[8]; int fc[8], fk = 0;
+    for (uint8_t *p = g_text.p; (p = scan(p, g_text.p + g_text.n - p, "80 88 ?? ?? ?? ?? 01", NULL)); p++) {
+        int hit = 0, j;
+        for (uint8_t *q = p + 7; q < p + 0x28 && !hit; q++)
+            if (*q == 0xE8 && rel32_target(q, 1, 5) == nm) hit = 1;
+        if (!hit) continue;
+        uint32_t v = rd32(p + 2);
+        for (j = 0; j < fk && fo[j] != v; j++) ;
+        if (j == fk) { if (fk == 8) return "button frame flag ambiguous"; fo[fk] = v; fc[fk++] = 0; }
+        fc[j]++;
+    }
+    int best = -1, second = 0;
+    for (int j = 0; j < fk; j++) if (best < 0 || fc[j] > fc[best]) best = j;
+    for (int j = 0; j < fk; j++) if (j != best && fc[j] > second) second = fc[j];
+    if (best < 0 || fc[best] < 3 || second * 3 > fc[best] || fo[best] > 0x1000) return "button frame flag not found";
+    O_FBTN_FRAME = fo[best];
+    uint8_t *bind = (uint8_t *)V_VIEW[SL_BIND];
+    if (in_text(bind)) {
+        uint8_t *o = scan(bind, 0x2000, "80 88 ?? ?? ?? ?? 01", NULL);
+        if (!o || rd32(o + 2) != O_FBTN_FRAME) return "button frame flag: the view's Bind uses another offset";
+    }
+    /* SetText(const std::string&) of a static text: cmp qword [rdx+18],0F ; lea rdi,[rcx+TEXT] */
+    uint8_t *stx = (uint8_t *)V_STEXT[SL_SETTEXT];
+    if (!fn_is(stx, "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 41 56 48 83 EC 20 48 83 7A 18 0F 48 8D 79", "eStaticText::SetText")) return "SetText not recognised";
+    O_DLG_TEXT = stx[29];
+    g_setText = (SetTextFn)stx;
+    /* localized texts (optional): lea rcx,[key] ; call LocEntry ; mov rcx,rax ; call LocText ; mov rdx,rax */
+    uint8_t *cr = find_cstr("main_menu2/dynamic_campaign/clearResearch");
+    for (uint8_t *p = g_text.p; cr && (p = scan(p, g_text.p + g_text.n - p, "48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B C8 E8 ?? ?? ?? ?? 48 8B D0", NULL)); p++) {
+        if (rel32_target(p, 3, 7) != cr) continue;
+        uint8_t *le = rel32_target(p + 7, 1, 5), *lt = rel32_target(p + 15, 1, 5);
+        if (fn_is(le, "40 53 48 81 EC A0 00 00 00", "Localization::Entry") && fn_is(lt, "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B 43 50 48 83 C4 20 5B C3", "Localization::Text"))
+            { g_locEntry = (LocEntryFn)le; g_locText = (LocTextFn)lt; }
+        break;
+    }
+    if (!g_locEntry) logf_("  localized texts not found: unit names are shown as written in the files");
+    /* SelectPortrait(view, portrait, flag): mov rbx,rcx ; mov rdi,rdx ; mov rcx,[rcx+SELECTED] */
+    uint8_t *sp = sig_unique("48 89 5C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 30 48 8B D9 48 8B FA 48 8B 89 ?? ?? ?? ?? 48 85 C9", "DynamicCampaignView::SelectPortrait");
+    if (!sp) return "SelectPortrait not found";
+    O_VIEW_SEL = rd32(sp + 30); g_selectPortrait = sp;
+    /* ... mov ecx,[rax+SQUAD] ; lea rdx,[rsp+X] ; mov [rsp+X],ecx ; mov rcx,[rbx+INSPECTOR] ; call ShowSquad */
+    uint8_t *sq = scan(sp, 0x150, "8B 88 ?? ?? ?? ?? 48 8D 54 24 ?? 89 4C 24 ?? 48 8B 8B ?? ?? ?? ?? E8", NULL);
+    if (!sq) return "purchased portrait squad id not found";
+    O_PORTRAIT_SQUAD = rd32(sq + 2); O_VIEW_INSP = rd32(sq + 18);
+    uint8_t *ss = rel32_target(sq + 22, 1, 5);
+    if (!in_text(ss) || O_PORTRAIT_SQUAD > 0x1000) return "squad inspector not found";
+    g_showSquad = ss;
+    return NULL;
+}
+
+/* the squad inspector's own data access: squads object + lookup, member ids, EntityById, breed path */
+static const char *find_squads(void)
+{
+    uint8_t *ss = g_showSquad; size_t span = 0xD00;
+    /* mov rdx,rsi ; lea rcx,[squads] ; call Lookup(squads, &id) */
+    uint8_t *lk = scan(ss, span, "48 8B D6 48 8D 0D ?? ?? ?? ?? E8", NULL);
+    if (!lk) return "squads object not found";
+    g_squads = rel32_target(lk + 3, 3, 7);
+    uint8_t *lf = rel32_target(lk + 10, 1, 5);
+    /* mov r8,[rcx+20] ; mov rax,[rcx+18] ; cmp rax,r8 ; je ; mov ecx,[rdx] ; nop ; cmp [rax],ecx ; je ; add rax,REC ; cmp rax,r8 ; jne ; ret */
+    if (!in_data(g_squads) || !fn_is(lf, "4C 8B 41 20 48 8B 41 18 49 3B C0 74 ?? 8B 0A 90 39 08 74 ?? 48 05 ?? ?? ?? ?? 49 3B C0 75 ?? C3", "CampaignSquads::Find")) return "squad lookup not recognised";
+    O_REC_SIZE = rd32(lf + 22);
+    if (O_REC_SIZE < 0xA0 || O_REC_SIZE > 0x400) return "squad record size not plausible";
+    /* mov rax,[r14+MEMB+8] ; mov r12,[r14+MEMB] */
+    uint8_t *mb = scan(ss, span, "49 8B 86 ?? ?? ?? ?? 4D 8B A6 ?? ?? ?? ??", NULL);
+    if (!mb || rd32(mb + 3) != rd32(mb + 10) + 8 || rd32(mb + 10) + 16 > O_REC_SIZE) return "squad member list not recognised";
+    O_REC_MEMB = rd32(mb + 10);
+    /* cmp dword [r12],-1 ; je ; mov rcx,r12 ; call EntityById ; ... test byte [rax+FLAGS],2 */
+    uint8_t *eb = scan(mb, 0x80, "41 83 3C 24 FF 0F 84 ?? ?? ?? ?? 49 8B CC E8", NULL);
+    if (!eb) return "EntityById call not found";
+    uint8_t *ef = rel32_target(eb + 14, 1, 5);
+    if (!fn_is(ef, "4C 8B 05 ?? ?? ?? ?? 49 8B D0 49 8B 40 08 80 78 19 00 75 ?? 44 8B 09 44 39 48 20", "EntityById")) return "EntityById not recognised";
+    g_entityById = (EntityByIdFn)ef;
+    /* lea rdx,[r8+BREED] ; cmp qword [rdx+18],0F ; jbe ; mov rdx,[rdx] ; mov r8,[r8+BREED+10] */
+    uint8_t *bp = scan(ss, span, "49 8D 90 ?? ?? ?? ?? 48 83 7A 18 0F 76 03 48 8B 12 4D 8B 80 ?? ?? ?? ??", NULL);
+    if (!bp || rd32(bp + 20) != rd32(bp + 3) + 0x10) return "human breed path not recognised";
+    O_HUMAN_BREED = rd32(bp + 3);
+    return NULL;
+}
+
+/* the inspector's member list (0.2): a list box of rows, one per squad member, each row holding the member's entity id */
+static const char *find_member(void)
+{
+    uint8_t *ss = g_showSquad; size_t span = 0xD00;
+    V_ITEMID = find_vtable_rtti(".?AV?$eTypedListboxItem@V?$eObjectId@I$0PPPPPPPP@$00@@@@");
+    V_INSP = find_vtable_rtti(".?AVeGUI_MultiplayerLibrary@GUI2@@");
+    if (!V_ITEMID || !V_INSP) return "member row / inspector class not found";
+    /* mov dword [r15+ID],-1 (row constructed) */
+    uint8_t *id = scan(ss, span, "41 C7 87 ?? ?? ?? ?? FF FF FF FF", NULL);
+    /* mov rcx,[r13+LIST] ; mov r8d,-1 ; mov rdx,r15 ; call ListBox::Add */
+    uint8_t *ad = scan(ss, span, "49 8B 8D ?? ?? ?? ?? 41 B8 FF FF FF FF 49 8B D7 E8", NULL);
+    /* lea rcx,[r15+LABEL] ; lea rax,[rsp+X] ; cmp rcx,rax */
+    uint8_t *lb = scan(ss, span, "49 8D 4F ?? 48 8D 44 24 ?? 48 3B C8", NULL);
+    if (!id || !ad || !lb) return "member rows not recognised";
+    /* ListBox::Select(list, index, notify): movsxd rcx,[rcx+SEL] ; ... mov rdx,[rbx+ITEMS] */
+    uint8_t *sl = sig_unique("40 53 48 83 EC 20 48 89 6C 24 30 48 8B D9 48 63 89 ?? ?? ?? ?? 41 0F B6 E8 48 89 7C 24 40 48 63 FA 3B CF 0F 84 ?? ?? ?? ?? 48 8B 93 ?? ?? ?? ??", "ListBox::Select");
+    if (!sl) return "list box selection not found";
+    O_ITEM_ID = rd32(id + 3); O_INSP_LIST = rd32(ad + 3); O_ITEM_LABEL = lb[3]; O_LB_SEL = rd32(sl + 17); O_LB_ITEMS = rd32(sl + 44);
+    if (O_ITEM_ID > 0x400 || O_INSP_LIST > 0x1000 || O_LB_SEL > 0x1000 || O_LB_ITEMS > 0x1000 || O_VIEW_INSP > 0x2000 || O_ITEM_LABEL + 0x20 > O_ITEM_ID)
+        return "member list offsets not plausible";
+    return NULL;
+}
+
+/* the veterans / stage panels keep their view at +OWNER: vt[72] (portrait dropped): mov rcx,[rbx+OWNER] ; call view fn */
+static const char *find_panels(void)
+{
+    uint32_t off[2] = { 0, 0 };
+    void **vts[2] = { V_PANELVET, V_PANELSTAGE };
+    for (int i = 0; i < 2; i++) {
+        uint8_t *f = (uint8_t *)vts[i][SL_PANEL_DROP];
+        if (!in_text(f)) return "panel drop handler is not engine code";
+        uint8_t *p = scan(f, 0x100, "48 8B 8B ?? ?? ?? ?? E8", NULL);
+        if (!p) return "panel owner not found";
+        off[i] = rd32(p + 3);
+    }
+    if (off[0] != off[1] || off[0] < 0x100 || off[0] > 0x800) return "panel owner offset not plausible";
+    O_PANEL_OWNER = off[0];
+    return NULL;
+}
+
+/* 0.4: the campaign session is embedded in the campaign view. Found through the view's research buy
+   (view, cost, name): lea rdx,[rcx+RES] ; ... lea rcx,[rbx+RES] ; call subtract ; lea rcx,[rbx+SESSION] ; mov rdx,rbp ; call addUnlocked
+   and the session's own functions: finish(session, won) (won / played counters, the point's owner) and point-by-name
+   (points vector, point size). */
+static const char *find_session(void)
+{
+    uint8_t *rb = sig_unique("48 8D 72 04 48 8B D9 48 8D 91 ?? ?? ?? ?? 49 8B E8 48 8B CE E8 ?? ?? ?? ?? 84 C0 74 ?? 48 8B D6 48 8D 8B ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8D 8B ?? ?? ?? ?? 48 8B D5 E8", "campaign view research buy");
+    if (!rb) return "session inside the view not found";
+    uint32_t res = rd32(rb + 10), ses = rd32(rb + 47);
+    if (rd32(rb + 35) != res || res <= ses || res - ses > 0x400 || ses < 0x100 || ses > 0x1000) return "session offset not plausible";
+    /* test sil,sil ; je ; inc [rdi+WON] ; inc [rdi+GAMES] ; mov ebx,[rbp+RISK] */
+    uint8_t *fi = sig_unique("40 84 F6 74 06 FF 87 ?? ?? ?? ?? FF 87 ?? ?? ?? ?? 8B 9D ?? ?? ?? ?? E8", "session finish counters");
+    if (!fi) return "won / played counters not found";
+    /* lea rcx,[rbp+OWNER] ; call assign   (just before, in the same function) */
+    uint8_t *ow = NULL;
+    for (uint8_t *q = fi - 0x40; q < fi && !ow; q++) if (q[0] == 0x48 && q[1] == 0x8D && q[2] == 0x8D && q[7] == 0xE8) ow = q;
+    if (!ow) return "map point owner not found";
+    /* mov rbx,[rcx+POINTS] ; mov rdi,rdx ; mov rsi,[rcx+POINTS+8] ; cmp rbx,rsi ; je ... add rbx,SIZE ; cmp rbx,rsi ; jne */
+    uint8_t *pf = sig_unique("48 89 5C 24 18 48 89 74 24 20 57 48 83 EC 20 48 8B 99 ?? ?? ?? ?? 48 8B FA 48 8B B1 ?? ?? ?? ?? 48 3B DE 74", "session point by name");
+    uint8_t *ps = pf ? scan(pf, 0xA0, "48 81 C3 ?? ?? ?? ?? 48 3B DE 75", NULL) : NULL;
+    if (!ps || rd32(pf + 28) != rd32(pf + 18) + 8) return "map points not recognised";
+    O_VIEW_SESSION = ses; O_SES_WON = rd32(fi + 7); O_SES_GAMES = rd32(fi + 13);
+    O_SES_POINTS = rd32(pf + 18); O_PT_SIZE = rd32(ps + 3); O_PT_OWNER = rd32(ow + 3);
+    if (O_SES_GAMES != O_SES_WON + 4 || O_SES_WON > 0x1000 || O_SES_POINTS > 0x1000 || O_PT_SIZE < 0x100 || O_PT_SIZE > 0x800 || O_PT_OWNER + NAMEOBJ_STR + 0x20 > O_PT_SIZE)
+        return "session layout not plausible";
+    return NULL;
+}
+
+/* 0.5: campaign name, army, enemy, difficulty: the campaign status writer loads each field's address (lea r,[r15+X]) just
+   before the lea of its name. "enemyArmy" has one reference in the exe; the three name objects are 0x60 apart and the
+   name std::string sits 0x20 before the first: all four displacements must be seen around that reference. */
+static const char *find_fields(void)
+{
+    uint8_t *str = find_cstr("enemyArmy"), *site = NULL; int n = 0;
+    if (!str) return "status field names not found";
+    for (uint8_t *p = g_text.p; p + 7 <= g_text.p + g_text.n; p++)
+        if (p[0] == 0x48 && p[1] == 0x8D && p[2] == 0x15 && rel32_target(p, 3, 7) == str) { site = p; n++; }
+    if (n != 1) return "status writer not found";
+    if (site - 0x400 < g_text.p || site + 0x400 > g_text.p + g_text.n) return "status writer not found";
+    uint32_t enemy = 0;
+    for (uint8_t *q = site - 7; q > site - 0x60 && !enemy; q--)                    /* nearest lea r,[r15+disp32] before it */
+        if ((q[0] == 0x49 || q[0] == 0x4D) && q[1] == 0x8D && (q[2] & 0xC7) == 0x87) enemy = rd32(q + 3);
+    if (enemy < 0xC0 || enemy > 0x400) return "enemyArmy field not recognised";
+    int seen = 0;
+    for (uint8_t *q = site - 0x400; q < site + 0x400; q++)
+        if ((q[0] == 0x49 || q[0] == 0x4D) && q[1] == 0x8D && (q[2] & 0xC7) == 0x87) {
+            uint32_t d = rd32(q + 3);
+            if (d == enemy - 0x60) seen |= 1; else if (d == enemy + 0x60) seen |= 2; else if (d == enemy - 0x80) seen |= 4;
+        }
+    if (seen != 7) return "campaign name / army / difficulty fields not recognised";
+    O_SES_ENEMY = enemy; O_SES_ARMY = enemy - 0x60; O_SES_DIFF = enemy + 0x60; O_SES_NAME = enemy - 0x80;
+    return NULL;
+}
+
+/* 0.23: the "attacking" flag, from the status reader / writer: lea rcx,[r15+ATTACK] ... cmp byte [rcx],r12b ... lea rdx,["attacking"].
+   It sits a little under the won / played counters. Saves written as a battle ended: {attacking 0} after a defence, {attacking} after an attack. */
+static const char *find_attack(void)
+{
+    uint8_t *str = find_cstr("attacking"); uint32_t off = 0; int n = 0;
+    if (!str) return "keyword not found";
+    for (uint8_t *p = g_text.p + 0x100; p + 7 <= g_text.p + g_text.n; p++) {
+        if (!(p[0] == 0x48 && p[1] == 0x8D && p[2] == 0x15 && rel32_target(p, 3, 7) == str)) continue;
+        for (uint8_t *q = p - 7; q > p - 0x100; q--)                              /* nearest lea r,[r15+disp32] before it */
+            if ((q[0] == 0x49 || q[0] == 0x4D) && q[1] == 0x8D && (q[2] & 0xC7) == 0x87) {
+                uint32_t dd = rd32(q + 3);
+                if (dd < O_SES_WON && dd + 0x80 > O_SES_WON) { off = dd; n++; }
+                break;
+            }
+    }
+    if (n != 1) return "field not recognised";
+    O_SES_ATTACK = off;
+    return NULL;
+}
+
+/* 0.4: the squad record's stage and unit set entry, from the army writer ({"<entry>" "stage_N" ids}):
+   mov eax,[rbp+STAGE] ; test eax,eax ; je ; cmp eax,1 ; jne ; lea rdx,["stage_1"] ... mov rdx,[rbp+UNIT] ; add rdx,NAME ; cmp qword [rdx+18],0F */
+static const char *find_rec(void)
+{
+    uint8_t *s1 = find_cstr("stage_1"), *hit = NULL; int n = 0;
+    if (!s1) return "stage names not found";
+    for (uint8_t *p = g_text.p; (p = scan(p, g_text.p + g_text.n - p, "8B 45 ?? 85 C0 0F 84 ?? ?? ?? ?? 83 F8 01 75 ?? 48 8D 15 ?? ?? ?? ??", NULL)); p++)
+        if (rel32_target(p + 16, 3, 7) == s1) { hit = p; n++; }
+    if (n != 1) return "army writer not found";
+    uint8_t *nm = scan(hit, 0x140, "48 8B 55 ?? 48 83 C2 ?? 48 83 7A 18 0F 76 03 48 8B 12", NULL);
+    if (!nm) return "squad entry name not found";
+    O_REC_STAGE = hit[2]; O_REC_UNIT = nm[3]; O_UNIT_NAME = nm[7];
+    if (!O_REC_SIZE || O_REC_STAGE + 4 > O_REC_SIZE || O_REC_UNIT + 8 > O_REC_SIZE || O_REC_STAGE < 8 || O_REC_UNIT < 8) return "squad record fields not plausible";
+    return NULL;
+}
+
+/* 0.6: pictures, the dialog tree, a soldier's portrait.
+   - eDialog children: FindChild's walk pushes [node+KIDS .. node+KIDS+8) (vector of dialog pointers).
+   - a soldier's portrait name: the HUD's path getter, mov rcx,[human+BREED] ; ... call PortraitPath(breed, out), which reads
+     the std::string at breed+PORTRAIT ("/interface/scene/portrait/" + name).
+   - SetImage(picture + IMG, 0, &path, 0): path = std::string + a cached wide copy (0x28 bytes). 59 of the 60 callers in
+     1.069 pass picture + 0x148 (the campaign view's flag, the squad portraits, the HUD portrait).
+   - SquadPortraitPath(_, out, unit set entry): ".../portrait_squad/<entry name>", or ".../placeholder" when the game has no
+     such picture. Its code also gives the path helpers (assign, normalise, exists, destroy). */
+/* 0.19: a soldier's own name. eHumanNamer: GetName(human, std::string *out) = first + " " + last from his nationality's lists
+   (localization names/<nationality>/first|last), picked by the two NameId ints kept on the human; -1 = no name */
+typedef void *(*HumanNameFn)(const uint8_t *human, MsString *out);
+typedef void (*OpDeleteFn)(void *p, size_t n);
+static HumanNameFn g_humanName; static OpDeleteFn g_opDelete; static uint32_t O_HUMAN_NAMEID; static int g_okPName;
+static const char *find_pname(void)
+{
+    g_okPName = 0;
+    uint8_t *f = sig_unique("4C 8B DC 55 56 41 57 49 8D 6B ?? 48 81 EC ?? ?? 00 00 F2 0F 10 81 ?? ?? 00 00 48 8B F2 F2 0F 11 44 24 ?? 83 7C 24 ?? FF 0F 84", "soldier name");
+    if (!f) return "name function not found";
+    uint32_t o = rd32(f + 22);
+    if (o < 0x100 || o >= 0x4000) return "name id offset out of range";
+    uint8_t *dl = scan(f, 0x400, "48 83 F8 1F 0F 87 ?? ?? ?? ?? E8", NULL);                /* the sized delete of a std::string buffer */
+    uint8_t *del = dl ? rel32_target(dl + 10, 1, 5) : NULL;
+    if (!del || !in_text(del)) return "string free not found";
+    O_HUMAN_NAMEID = o; g_humanName = (HumanNameFn)f; g_opDelete = (OpDeleteFn)del; g_okPName = 1;
+    return NULL;
+}
+
+static const char *find_pics(void)
+{
+    g_okKids = g_okBreedPic = 0;
+    uint8_t *fc = (uint8_t *)V_VIEW[SL_FINDCHILD];
+    fc = rel32_target(fc + 6, 1, 5);
+    uint8_t *kd = in_text(fc) ? scan(fc, 0x400, "4C 8B 85 ?? ?? ?? ?? 4C 3B 85 ?? ?? ?? ?? 74", NULL) : NULL;
+    if (kd && rd32(kd + 10) == rd32(kd + 3) + 8 && rd32(kd + 3) >= 0x40 && rd32(kd + 3) < 0x400) { O_DLG_KIDS = rd32(kd + 3); g_okKids = 1; }
+    else logf_("  dialog child list not found: a squad picked on the combat log page is shown without its portrait being selected");
+
+    V_BREED = find_vtable_rtti(".?AVeBreed@Human@@");
+    uint8_t *hp = sig_unique("40 53 48 83 EC 50 48 8B 89 ?? ?? ?? ?? 48 8B DA 48 85 C9 74 ?? 48 8D 54 24 20 E8", "human portrait path");
+    uint8_t *pp = hp ? rel32_target(hp + 26, 1, 5) : NULL;
+    uint8_t *ps = (pp && in_text(pp)) ? scan(pp, 0x100, "48 8D 97 ?? ?? ?? ?? 48 83 BF ?? ?? ?? ?? 0F", NULL) : NULL;
+    if (V_BREED && ps && rd32(ps + 10) == rd32(ps + 3) + 0x18 && rd32(ps + 3) < 0x2000 && rd32(hp + 9) >= 0x100 && rd32(hp + 9) < 0x4000) {
+        O_HUMAN_BREEDOBJ = rd32(hp + 9); O_BREED_PIC = rd32(ps + 3); g_okBreedPic = 1;
+    } else logf_("  soldier portrait name not found: the fallen and the selected man are shown without their own portrait");
+
+    if (!(V_PIC = find_vtable_rtti(".?AVePictureDialog@@"))) return "picture class not found";
+    V_CPIC = find_vtable_rtti(".?AVeClickablePictureDialog@@");            /* optional: without it the portraits are not clickable */
+    /* its click handler (slot 46) must be "mov edx, 7 ; jmp Notify": the notify the page buttons send */
+    if (V_CPIC && (!in_text(V_CPIC[46]) || memcmp(V_CPIC[46], "\xBA\x07\x00\x00\x00\xE9", 6))) V_CPIC = NULL;
+    uint8_t *si = sig_unique("48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 50 41 8B F9 49 8B E8 44 8B F2 48 8B F1 41 0F BA E1 17", "picture SetImage");
+    if (!si) return "SetImage not found";
+    /* callers: add rcx,IMG | lea rcx,[rbx+IMG] ; xor r9d,r9d ; xor edx,edx ; call SetImage */
+    static const char *forms[2] = { "48 81 C1 ?? ?? ?? ?? 45 33 C9 33 D2 E8", "48 8D 8B ?? ?? ?? ?? 45 33 C9 33 D2 E8" };
+    uint32_t off[8]; int cnt[8], k = 0;
+    for (int f = 0; f < 2; f++)
+        for (uint8_t *p = g_text.p; (p = scan(p, g_text.p + g_text.n - p, forms[f], NULL)); p++) {
+            if (rel32_target(p + 12, 1, 5) != si) continue;
+            uint32_t v = rd32(p + 3); int j;
+            for (j = 0; j < k && off[j] != v; j++) ;
+            if (j == k) { if (k == 8) return "picture image member ambiguous"; off[k] = v; cnt[k++] = 0; }
+            cnt[j]++;
+        }
+    int best = -1, second = 0;
+    for (int j = 0; j < k; j++) if (best < 0 || cnt[j] > cnt[best]) best = j;
+    for (int j = 0; j < k; j++) if (j != best && cnt[j] > second) second = cnt[j];
+    if (best < 0 || cnt[best] < 10 || second * 5 > cnt[best] || off[best] < 0x40 || off[best] > 0x800) return "picture image member not found";
+
+    if (!g_okRec) return "squad records not known";
+    uint8_t *ph = find_cstr("/interface/scene/portrait_squad/placeholder"), *site = NULL; int n = 0;
+    if (!ph) return "placeholder portrait name not found";
+    for (uint8_t *p = g_text.p + 8; p + 24 <= g_text.p + g_text.n; p++)
+        if (p[0] == 0x48 && p[1] == 0x8D && p[2] == 0x15 && rel32_target(p, 3, 7) == ph) { site = p; n++; }
+    if (n != 1 || site - 0x400 < g_text.p) return "squad portrait function not found";
+    /* mov r8d,2B ; lea rdx,[placeholder] ; mov rcx,rbx ; call assign ; mov rcx,rbx ; call normalise */
+    static const uint8_t pre[] = { 0x41, 0xB8, 0x2B, 0x00, 0x00, 0x00 }, mid[] = { 0x48, 0x8B, 0xCB, 0xE8 };
+    if (memcmp(site - 6, pre, 6) || memcmp(site + 7, mid, 4) || memcmp(site + 15, mid, 4)) return "squad portrait function not recognised";
+    uint8_t *as = rel32_target(site + 10, 1, 5), *nr = rel32_target(site + 18, 1, 5);
+    if (!fn_is(as, "48 89 5C 24 10 48 89 6C 24 18 56 57 41 57 48 83 EC 20 48 8B 69 18 49 8B F0 4C 8B FA 48 8B D9 4C 3B C5 77", "string assign") ||
+        !fn_is(nr, "40 53 48 81 EC 20 04 00 00 48 8B 41 18 48 8B D9 48 83 F8 0F", "path normalise")) return "path functions not recognised";
+    /* its start: ... mov rbx,rdx ; test r8,r8 ; je ; cmp qword [r8+NAME+18],0F ; lea rdx,[r8+NAME] */
+    int c = 0;
+    uint8_t *fn = scan(site - 0x400, 0x400, "48 89 5C 24 08 55 48 8D 6C 24 ?? 48 81 EC ?? ?? ?? ?? 48 8B DA 4D 85 C0 0F 84 ?? ?? ?? ?? 49 83 78 ?? 0F 49 8D 50 ??", &c);
+    if (!fn || c != 1 || fn[38] != O_UNIT_NAME || fn[33] != O_UNIT_NAME + 0x18) return "squad portrait function start not recognised";
+    /* lea rcx,[path] ; call Exists ; test al,al ; je */
+    uint8_t *ex = scan(fn, (size_t)(site - fn), "48 8D 4D ?? E8 ?? ?? ?? ?? 84 C0 74", &c);
+    uint8_t *ef = (ex && c == 1) ? rel32_target(ex + 4, 1, 5) : NULL;
+    if (!ef || !fn_is(ef, "45 33 C0 33 D2 E9", "resource exists")) return "resource check not recognised";
+    /* lea rcx,[path] ; call ~Path ; jmp ; lea rcx,[path] ; call ~Path */
+    uint8_t *dd = scan(fn, (size_t)(site - fn), "48 8D 4D ?? E8 ?? ?? ?? ?? EB ?? 48 8D 4D ?? E8 ?? ?? ?? ??", &c);
+    uint8_t *dt = (dd && c == 1) ? rel32_target(dd + 4, 1, 5) : NULL;
+    if (!dt || dt != rel32_target(dd + 15, 1, 5) ||
+        !fn_is(dt, "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B 79 20 33 F6 48 8B D9 48 85 FF 74", "path destructor")) return "path destructor not recognised";
+    O_PIC_IMG = off[best];
+    g_setImage = (SetImageFn)si; g_pathAssign = (PathAssignFn)as; g_pathNorm = (PathFn)nr; g_pathDtor = (PathFn)dt;
+    g_pathExists = (PathExistsFn)ef; g_squadPic = (SquadPicFn)fn;
+    return NULL;
+}
+
+/* 0.13: the session's resources level. The loader of /set/dynamic_campaign/resources_<level>.set is called with it:
+   sub rsp,38 ; mov r8,rdx ; lea rax,[rdx+X] ; add rdx,DIFFICULTY ; mov [rsp+20],rax ; mov r9d,[r8+DURATION] ; mov r8d,[r8+RESOURCES] ; call
+   (its switch: 0 low, 1 standard, 2 high, 3 very_high) */
+static const char *find_res(void)
+{
+    uint8_t *p = sig_unique("48 83 EC 38 4C 8B C2 48 8D 82 ?? ?? ?? ?? 48 81 C2 ?? ?? ?? ?? 48 89 44 24 20 45 8B 88 ?? ?? ?? ?? 45 8B 80 ?? ?? ?? ?? E8", "resources level");
+    if (!p) return "the read of the resources level was not found";
+    uint32_t dur = rd32(p + 29), res = rd32(p + 36), diff = rd32(p + 17);
+    if (res != dur + 4 || res > 0x1000 || (g_okFields && diff != O_SES_DIFF)) return "odd offsets";
+    O_SES_RES = res;
+    return NULL;
+}
+
+/* 0.11: the cards of the army page (buy lists, veterans, stage) are dealt in one at a time: the portrait's init asks its
+   own virtual "do I fly in" (1 -> state 0 = hidden until the wrap panel starts its slide, 0 -> state 2 = shown) and the
+   wrap panel starts the next card only when the one before has landed. Answering 0 shows every card at once.
+   init: ... call base ; mov rax,[rbx] ; mov rcx,rbx ; call [rax+SLOT*8] ; xor edx,edx ; mov ecx,2 ; test al,al ; cmove edx,ecx ; mov [rbx+STATE],edx */
+static char hk_no_flyin(void *self) { (void)self; return 0; }
+
+static int fly_engine(void **vt)       /* the class still answers with engine code "mov al,1 ; ret" */
+{
+    return vt && g_flySlot >= 0 && in_text(vt[g_flySlot]) && !memcmp(vt[g_flySlot], "\xB0\x01\xC3", 3);
+}
+
+static const char *find_flyin(void)
+{
+    g_flySlot = -1; g_flyClasses = 0;
+    V_REINP = find_vtable_rtti(".?AVeGUI_ReinforcementsPortrait@GUI2@@");
+    if (!V_REINP) return "buy list card class not found";
+    uint8_t *f = sig_unique("40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B 03 48 8B CB FF 90 ?? ?? ?? ?? 33 D2 B9 02 00 00 00 84 C0 0F 44 D1 89 93 ?? ?? ?? ?? 48 83 C4 20 5B C3",
+                            "card init");
+    if (!f) return "card init not found";
+    uint32_t disp = rd32(f + 22), st = rd32(f + 40);
+    if ((disp & 7) || disp < 0x200 || disp > 0x400 || st < 0x100 || st > 0x1000) return "card init: odd slot / state offset";
+    int own = 0;                                        /* the init must be a virtual of these classes (a slot another dll swapped does not count against it) */
+    void **vts[3] = { V_REINP, V_VETP, V_STAGEP };
+    for (int c = 0; c < 3; c++) for (int i = 0; i < 64; i++) if (vts[c][i] == (void *)f) { own++; break; }
+    if (!own) return "card init is not a virtual of the card classes";
+    g_portInit = f; g_flySlot = (int)(disp / 8); O_PORT_ANIM = (int)st;
+    for (int c = 0; c < 3; c++) if (fly_engine(vts[c])) g_flyClasses |= 1 << c;
+    if (!g_flyClasses) return "no card class answers with the known code";
+    return NULL;
+}
+
+static int find_all(uint8_t *base)
+{
+    const char *e;
+    if (!get_sections(base)) { logf_("not a PE I understand"); return 0; }
+    g_okUi = g_okPanels = g_okSquads = g_okTags = g_okStats = g_okKill = g_okCost = g_okMember = g_okSession = g_okRec = g_okFields = g_okPics = g_okKids = g_okBreedPic = g_okFly = 0;
+    g_okAttack = 0;
+    if ((e = find_ui())) { logf_("campaign page: %s", e); return 0; }
+    g_okUi = 1;
+    if ((e = find_stats())) logf_("kill counters: %s", e); else g_okStats = 1;
+    if ((e = find_squads())) logf_("campaign squads: %s", e); else g_okSquads = 1;
+    if (g_okSquads) { if ((e = find_member())) logf_("member list: %s (the panel then shows the whole squad only)", e); else g_okMember = 1; }
+    if ((e = find_session())) logf_("campaign session: %s (the page then shows no campaign totals)", e); else g_okSession = 1;
+    if (g_okSession) { if ((e = find_fields())) logf_("campaign name: %s (the page then shows no campaign name and keeps one record for every campaign)", e); else g_okFields = 1; }
+    if (g_okSession) { if ((e = find_attack())) logf_("attack / defence: %s (the battle log then shows no mission type)", e); else g_okAttack = 1; }
+    if (g_okSquads) { if ((e = find_rec())) logf_("squad records: %s (the page then shows no squad names / slots)", e); else g_okRec = 1; }
+    if ((e = find_pics())) logf_("pictures: %s (the page then shows no portraits or flags)", e); else g_okPics = 1;
+    if ((e = find_panels())) logf_("campaign panels: %s (the panel then follows the selection only on page events)", e); else g_okPanels = 1;
+    if ((e = find_tags())) logf_("entity tags: %s", e); else g_okTags = 1;
+    if ((e = find_kill())) logf_("kill credit: %s", e); else g_okKill = 1;
+    if ((e = find_cost())) logf_("unit costs: %s", e); else g_okCost = 1;
+    g_okRes = 0;
+    if ((e = find_res())) logf_("resources level: %s (the page then shows no tithe grade)", e); else g_okRes = 1;
+    if ((e = find_flyin())) logf_("card fly-in: %s (the cards are then dealt in one at a time, as the game does)", e); else g_okFly = 1;
+    if ((e = find_pname())) logf_("soldier names: %s (the fallen are then shown without their own name)", e);
+    return 1;
+}
+
+/* ------------------------------------------------------------------------------------ */
+/* history tags                                                                         */
+/* ------------------------------------------------------------------------------------ */
+#define NAME_MAX_ 96
+typedef struct {
+    int  battles, marked;
+    int  kcost; char ktype; char kname[NAME_MAX_];   /* best kill: cost, 'h' / 'v', breed path / def name */
+    char rm[512];                                    /* every history tag found on the unit, space separated */
+} Hist;
+
+static int all_digits(const char *s, size_t n) { if (!n || n > 8) return 0; for (size_t i = 0; i < n; i++) if (s[i] < '0' || s[i] > '9') return 0; return 1; }
+static int to_int(const char *s, size_t n) { int v = 0; for (size_t i = 0; i < n; i++) v = v * 10 + (s[i] - '0'); return v; }
+
+/* name <-> tag text: '/' is written as '+' (both seen in vanilla tags: "+mobilegun", "_no-recrew") */
+static int name_encode(const char *name, char *out, size_t cap)
+{
+    size_t n = strlen(name);
+    if (!n || n >= cap || n >= NAME_MAX_) return 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = name[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (c == '/') c = '+';
+        else if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.')) return 0;
+        out[i] = c;
+    }
+    out[n] = 0;
+    return 1;
+}
+static void name_decode(const char *enc, size_t n, char *out)
+{
+    if (n >= NAME_MAX_) n = NAME_MAX_ - 1;
+    for (size_t i = 0; i < n; i++) out[i] = enc[i] == '+' ? '/' : enc[i];
+    out[n] = 0;
+}
+
+static void hist_add_rm(Hist *h, const char *t, size_t n)
+{
+    size_t l = strlen(h->rm);
+    if (l + n + 2 > sizeof h->rm) return;
+    if (l) h->rm[l++] = ' ';
+    memcpy(h->rm + l, t, n); h->rm[l + n] = 0;
+}
+
+/* one tag text into the history */
+static void hist_tag(Hist *h, const char *t, size_t n)
+{
+    size_t ml = strlen(cfg_marker);
+    if (n == ml && !memcmp(t, cfg_marker, ml)) { h->marked = 1; hist_add_rm(h, t, n); return; }
+    if (n > 5 && !memcmp(t, "uh_b_", 5) && all_digits(t + 5, n - 5)) {
+        int v = to_int(t + 5, n - 5);
+        if (v > h->battles) h->battles = v;
+        hist_add_rm(h, t, n);
+        return;
+    }
+    if (n > 9 && !memcmp(t, "uh_k_", 5)) {
+        size_t i = 5;
+        while (i < n && t[i] >= '0' && t[i] <= '9') i++;
+        if (!all_digits(t + 5, i - 5) || i + 3 >= n || t[i] != '_' || (t[i + 1] != 'h' && t[i + 1] != 'v') || t[i + 2] != '_') return;
+        hist_add_rm(h, t, n);
+        int c = to_int(t + 5, i - 5);
+        if (c > h->kcost) { h->kcost = c; h->ktype = t[i + 1]; name_decode(t + i + 3, n - i - 3, h->kname); }
+    }
+}
+
+static int container_ok(const uint8_t *c) { return *(const uint8_t *const *)(c + TC_SELF_A) == c && *(const uint8_t *const *)(c + TC_SELF_B) == c; }
+
+/* walks a TagContainer; *has (optional) = it holds the tag `want` */
+static void container_hist(const uint8_t *c, Hist *h, const char *want, int *has)
+{
+    if (h) memset(h, 0, sizeof *h);
+    if (has) *has = 0;
+    if (!container_ok(c)) return;
+    const uint8_t *b = *(uint8_t *const *)(c + TC_VEC_BEG), *e = *(uint8_t *const *)(c + TC_VEC_END);
+    if (!b || e < b || (size_t)(e - b) > 4096 * TAG_SIZE || (size_t)(e - b) % TAG_SIZE) return;
+    size_t wl = want ? strlen(want) : 0;
+    for (const uint8_t *t = b; t < e; t += TAG_SIZE) {
+        const MsString *s = (const MsString *)(t + TAG_STR);
+        const char *txt = ms_text(s, 200);
+        if (!txt) continue;
+        if (has && s->size == wl && !memcmp(txt, want, wl)) *has = 1;
+        if (h) hist_tag(h, txt, s->size);
+    }
+}
+
+/* 0.16: a unit carries this entity tag */
+static int has_tag(const uint8_t *unit, const char *tag)
+{
+    int has = 0;
+    if (g_okTags && unit && tag[0]) container_hist(unit + o_tags, NULL, tag, &has);
+    return has;
+}
+
+static size_t tag_count(const uint8_t *c) { return (size_t)(*(uint8_t *const *)(c + TC_VEC_END) - *(uint8_t *const *)(c + TC_VEC_BEG)) / TAG_SIZE; }
+
+/* out := the tags of list (space separated) that are best-kill tags (kills = 1) or the others (kills = 0) */
+static void pick_tags(const char *list, int kills, char *out, size_t cap)
+{
+    out[0] = 0;
+    size_t l = 0;
+    for (const char *t = list; *t; ) {
+        while (*t == ' ') t++;
+        size_t n = strcspn(t, " ");
+        if (!n) break;
+        int isKill = n > 5 && !memcmp(t, "uh_k_", 5);
+        if (isKill == (kills != 0) && l + n + 2 <= cap) {
+            if (l) out[l++] = ' ';
+            memcpy(out + l, t, n); l += n; out[l] = 0;
+        }
+        t += n;
+    }
+}
+
+#ifndef UH_TEST
+static volatile LONG g_tagsBroken;
+
+/* entity tags := tags - remove + add (both space separated, either may be empty); the engine's own {tags} sequence */
+static int tags_replace(uint8_t *e, const char *remove, const char *add, size_t addCount)
+{
+    if (g_tagsBroken || !g_okTags) return 0;
+    uint8_t *c = e + o_tags;
+    if (!container_ok(c)) return 0;
+    _Alignas(16) uint8_t tmp[TC_SIZE + 16], one[TC_SIZE + 16];
+    MsString s;
+    f_tccopy(tmp, c);
+    if (remove && remove[0]) {
+        ms_view(&s, remove);
+        f_tcctor(one); f_fromstr(one, &s, ' ');
+        if (container_ok(one)) f_rmall(tmp, one);
+        f_tcdtor(one);
+    }
+    int ok = 1;
+    if (add && add[0]) {
+        ms_view(&s, add);
+        f_tcctor(one); f_fromstr(one, &s, ' ');
+        if (container_ok(one) && tag_count(one) == addCount) f_addall(tmp, one);
+        else { ok = 0; InterlockedExchange(&g_tagsBroken, 1); logf_("tags: built \"%.60s\" has %zu tags, expected %zu - history writing disabled", add, tag_count(one), addCount); }
+        f_tcdtor(one);
+    }
+    if (ok) f_settags(e, tmp);
+    f_tcdtor(tmp);
+    return ok;
+}
+#endif
+
+/* 0.16 (Alex, Dec 10 2026): call-ins sit in the army as vehicles (a barrage = a crewless Basilisk, a strike = a spawner entity).
+   They are no vehicles of the army and no losses: names matching the Spawners list are left out of both. */
+static int glob_ci(const char *p, const char *s)
+{
+    const char *star = NULL, *ss = NULL;
+#define LC_(c) (((c) >= 'A' && (c) <= 'Z') ? (c) + 32 : (c))
+    while (*s) {
+        if (*p == '*') { star = p++; ss = s; }
+        else if (*p && LC_(*p) == LC_(*s)) { p++; s++; }
+        else if (star) { p = star + 1; s = ++ss; }
+        else return 0;
+    }
+#undef LC_
+    while (*p == '*') p++;
+    return !*p;
+}
+static int in_list(const char *list, const char *name)
+{
+    if (!name || !name[0] || !strcmp(name, "-")) return 0;
+    char pat[64];
+    for (const char *c = list; *c; ) {
+        while (*c == ' ' || *c == ',') c++;
+        size_t n = strcspn(c, ",");
+        size_t m = n;
+        while (m && c[m - 1] == ' ') m--;
+        if (m && m < sizeof pat) { memcpy(pat, c, m); pat[m] = 0; if (glob_ci(pat, name)) return 1; }
+        c += n;
+    }
+    return 0;
+}
+static int is_spawner(const char *name) { return in_list(cfg_spawners, name); }
+/* 0.17 (Alex, Dec 10 2026): ammo crates and ammo trailers are no emplacements, whatever tag they carry */
+static int not_emp(const char *name) { return in_list(cfg_notemp, name); }
+
+/* ------------------------------------------------------------------------------------ */
+/* 0.5: battle record. The engine keeps no history, so the dll keeps one file per campaign */
+/* ------------------------------------------------------------------------------------ */
+#define MAX_BAT  256
+#define MAX_FALL 1024
+#define ACC_FALL 160
+#define WORLD_MAX_ 48
+typedef struct { int n, won, check, men0, men1, veh0, veh1, kinf, kveh, ground0, ground1, bestCost; char bestType; char bestName[NAME_MAX_]; long long at;
+                 char world[WORLD_MAX_]; int fm, fv, fe; char kind; } Battle;   /* 0.23: kind = 'a' the user attacked, 'd' defended, 0 not known */
+/* 0.10: the world it was fought on ("" = not known); 0.16: men / vehicles / emplacements lost by the kill log (-1 = not on file: count the f lines) */
+#define PNAME_MAX_ 64                                        /* 0.19: a soldier's own name ("" = not known) */
+typedef struct { int n, kills, battles; char type, ktype; char name[NAME_MAX_], killer[NAME_MAX_];
+                 char squad[NAME_MAX_], pic[64], pname[PNAME_MAX_]; uint32_t mid; } Fallen;   /* 0.21: mid = a lost vehicle's member id in its squad while the army has not been looked at since (0 = settled) */
+/* 0.6: squad = unit set entry of his squad, pic = his breed's portrait name ("-" = not known) */
+typedef struct { int valid, games, won, men, veh, ground, points, kinf, kveh; char name[64];
+                 int squads, unres, emp; char kind; } Snap;      /* 0.23: kind = 'a' / 'd' from the session's attacking flag, 0 not known */
+/* Snap: the army and campaign as last seen on the page; 0.15: squads, and members listed whose unit is not there (yet); neither is kept in the file */
+typedef struct { int calls, kinf, kveh, bestCost; char bestType; char bestName[NAME_MAX_]; int nf; Fallen f[ACC_FALL];
+                 char owner[64]; int lm, lv, le; } Acc;                      /* collected by the kill hook during a battle; 0.15: owner = the campaign it was fought in */
+
+static Battle g_bat[MAX_BAT];   static int g_nbat;
+static Fallen g_fall[MAX_FALL]; static int g_nfall;
+static Snap   g_last;
+static Acc    g_acc;
+static CRITICAL_SECTION g_accLock;
+static char   g_storeDir[MAX_PATH];
+static char   g_storeName[64];                              /* the campaign whose record is loaded; written under g_accLock */
+
+/* a name as one token of a record line ("-" when it is empty or holds white space) */
+static void tok_cap(const char *in, char *out, size_t cap)
+{
+    size_t n = in ? strlen(in) : 0;
+    if (!n || n >= cap || strpbrk(in, " \t\r\n")) { strcpy(out, "-"); return; }
+    memcpy(out, in, n + 1);
+}
+static void tok_name(const char *in, char *out) { tok_cap(in, out, NAME_MAX_); }
+/* 0.10: a world's name as one token of a record line: white space as '~', "-" when there is none */
+static void world_tok(const char *in, char *out)
+{
+    size_t n = in ? strlen(in) : 0;
+    if (!n || n >= WORLD_MAX_) { strcpy(out, "-"); return; }
+    for (size_t i = 0; i <= n; i++) out[i] = (in[i] == ' ' || in[i] == '\t' || in[i] == '\r' || in[i] == '\n') ? '~' : in[i];
+}
+static void world_untok(const char *in, char *out)
+{
+    size_t n = strlen(in);
+    if (!n || n >= WORLD_MAX_ || !strcmp(in, "-")) { out[0] = 0; return; }
+    for (size_t i = 0; i <= n; i++) out[i] = in[i] == '~' ? ' ' : in[i];
+}
+/* 0.19: a soldier's name as one token of a record line: white space as '~', "-" when there is none */
+static void pname_tok(const char *in, char *out)
+{
+    size_t n = in ? strlen(in) : 0;
+    if (!n || n >= PNAME_MAX_) { strcpy(out, "-"); return; }
+    for (size_t i = 0; i <= n; i++) out[i] = (in[i] == ' ' || in[i] == '\t' || in[i] == '\r' || in[i] == '\n') ? '~' : in[i];
+}
+static void pname_untok(const char *in, char *out)
+{
+    size_t n = strlen(in);
+    if (!n || n >= PNAME_MAX_ || !strcmp(in, "-")) { out[0] = 0; return; }
+    for (size_t i = 0; i <= n; i++) out[i] = in[i] == '~' ? ' ' : in[i];
+}
+static void store_path(const char *campaign, char *out, size_t cap)
+{
+    char nm[64]; size_t o = 0;
+    for (const char *p = campaign; *p && o + 1 < sizeof nm; p++) {
+        char c = *p;
+        nm[o++] = ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == ' ') ? c : '_';
+    }
+    while (o && nm[o - 1] == ' ') o--;
+    nm[o] = 0;
+    snprintf(out, cap, "%s\\%s.txt", g_storeDir, o ? nm : "campaign");
+}
+static void bat_push(const Battle *b)
+{
+    if (g_nbat == MAX_BAT) { memmove(g_bat, g_bat + 1, sizeof g_bat[0] * (MAX_BAT - 1)); g_nbat--; }
+    g_bat[g_nbat++] = *b;
+}
+static void fall_push(const Fallen *f)
+{
+    if (g_nfall == MAX_FALL) { memmove(g_fall, g_fall + 1, sizeof g_fall[0] * (MAX_FALL - 1)); g_nfall--; }
+    g_fall[g_nfall++] = *f;
+}
+/* the campaign's record: battles, the fallen and the army as last seen; an unreadable line is skipped */
+static void store_load(const char *campaign)
+{
+    char path[MAX_PATH + 80], line[512];
+    g_nbat = g_nfall = 0; memset(&g_last, 0, sizeof g_last);
+    store_path(campaign, path, sizeof path);
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    while (fgets(line, sizeof line, f)) {
+        Battle b; Fallen fl; Snap sn; char wtok[WORLD_MAX_];
+        memset(&b, 0, sizeof b); memset(&fl, 0, sizeof fl); memset(&sn, 0, sizeof sn); wtok[0] = 0; b.fm = b.fv = b.fe = -1;
+        if (line[0] == 's' && sscanf(line, "s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d", &sn.games, &sn.won, &sn.men, &sn.veh, &sn.ground, &sn.points, &sn.kinf, &sn.kveh) == 8) {
+            sn.valid = 1; strncpy(sn.name, campaign, sizeof sn.name - 1); g_last = sn;
+        } else if (line[0] == 'b' && sscanf(line, "b\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%lld\t%d\t%c\t%95s\t%47s\t%d\t%d\t%d\t%c", &b.n, &b.won, &b.check, &b.men0, &b.men1, &b.veh0,
+                   &b.veh1, &b.kinf, &b.kveh, &b.ground0, &b.ground1, &b.at, &b.bestCost, &b.bestType, b.bestName, wtok, &b.fm, &b.fv, &b.fe, &b.kind) >= 15) {
+            if (b.kind != 'a' && b.kind != 'd') b.kind = 0;                /* lines up to 0.22 end after the losses */
+            world_untok(wtok, b.world);                                   /* lines up to 0.9 end after the best kill, up to 0.15 after the world */
+            if (b.fm < 0 || b.fv < 0 || b.fe < 0) b.fm = b.fv = b.fe = -1;
+            bat_push(&b);
+        } else if (line[0] == 'f') {                                      /* 0.5 lines end after the killer */
+            char ptok[PNAME_MAX_]; ptok[0] = 0;                           /* lines up to 0.18 end after the portrait */
+            strcpy(fl.squad, "-"); strcpy(fl.pic, "-");
+            if (sscanf(line, "f\t%d\t%c\t%95s\t%d\t%d\t%c\t%95s\t%95s\t%63s\t%63s\t%x", &fl.n, &fl.type, fl.name, &fl.kills, &fl.battles, &fl.ktype, fl.killer, fl.squad, fl.pic, ptok, &fl.mid) >= 7) {
+                if (fl.type == 'h') fl.mid = 0;
+                pname_untok(ptok, fl.pname);
+                fall_push(&fl);
+            }
+        }
+    }
+    fclose(f);
+}
+static int store_save(const char *campaign)
+{
+    char path[MAX_PATH + 80], tmp[MAX_PATH + 88], a[NAME_MAX_], b2[NAME_MAX_], c3[NAME_MAX_], d4[64], w5[WORLD_MAX_];
+    CreateDirectoryA(g_storeDir, NULL);
+    store_path(campaign, path, sizeof path);
+    snprintf(tmp, sizeof tmp, "%s.new", path);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return 0;
+    fprintf(f, "v\t1\t" UH_NAME " " UH_VERSION " battle record: s = the army as last seen, b = a battle, f = a man or vehicle lost\n");
+    fprintf(f, "s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", g_last.games, g_last.won, g_last.men, g_last.veh, g_last.ground, g_last.points, g_last.kinf, g_last.kveh);
+    for (int i = 0; i < g_nbat; i++) {
+        const Battle *b = &g_bat[i];
+        tok_name(b->bestName, a); world_tok(b->world, w5);
+        fprintf(f, "b\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%lld\t%d\t%c\t%s\t%s", b->n, b->won, b->check, b->men0, b->men1, b->veh0, b->veh1, b->kinf, b->kveh,
+                b->ground0, b->ground1, b->at, b->bestCost, (b->bestType == 'h' || b->bestType == 'v') ? b->bestType : '-', a, w5);
+        int counted = b->fm >= 0 && b->fv >= 0 && b->fe >= 0;
+        if (counted || b->kind) fprintf(f, "\t%d\t%d\t%d", counted ? b->fm : -1, counted ? b->fv : -1, counted ? b->fe : -1);
+        if (b->kind) fprintf(f, "\t%c", b->kind);
+        fputc('\n', f);
+    }
+    for (int i = 0; i < g_nfall; i++) {
+        const Fallen *fl = &g_fall[i];
+        tok_name(fl->name, a); tok_name(fl->killer, b2); tok_name(fl->squad, c3); tok_cap(fl->pic, d4, sizeof d4);
+        char p6[PNAME_MAX_]; pname_tok(fl->pname, p6);
+        fprintf(f, "f\t%d\t%c\t%s\t%d\t%d\t%c\t%s\t%s\t%s\t%s", fl->n, (fl->type == 'v' || fl->type == 'e') ? fl->type : 'h', a, fl->kills, fl->battles,
+                (fl->ktype == 'h' || fl->ktype == 'v') ? fl->ktype : '-', b2, c3, d4, p6);
+        if (fl->mid) fprintf(f, "\t%x", fl->mid);                        /* 0.21: only while the hull check is still to come */
+        fputc('\n', f);
+    }
+    int ok = !ferror(f);
+    fclose(f);
+    if (ok) ok = MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING) != 0;
+    return ok;
+}
+
+/* kill hook side. 0.15: what it collects belongs to the campaign open when the battle began; data left from another one is dropped here,
+   not when the page looks at a campaign (that look threw a whole battle's losses away: the page comes back from a battle with an
+   empty session first) */
+static void acc_begin(void)                                               /* g_accLock held */
+{
+    if (g_acc.calls && !strcmp(g_acc.owner, g_storeName)) return;
+    memset(&g_acc, 0, sizeof g_acc);
+    memcpy(g_acc.owner, g_storeName, sizeof g_acc.owner);
+}
+static void acc_kill(char type, int cost, const char *name)
+{
+    EnterCriticalSection(&g_accLock);
+    acc_begin();
+    g_acc.calls++;
+    if (type == 'v') g_acc.kveh++; else if (type == 'h') g_acc.kinf++;
+    if (cost > g_acc.bestCost) { g_acc.bestCost = cost; g_acc.bestType = type; strncpy(g_acc.bestName, name, NAME_MAX_ - 1); g_acc.bestName[NAME_MAX_ - 1] = 0; }
+    LeaveCriticalSection(&g_accLock);
+}
+static void acc_seen(void) { EnterCriticalSection(&g_accLock); acc_begin(); g_acc.calls++; LeaveCriticalSection(&g_accLock); }
+static void acc_fallen_n(char type, const char *name, int kills, int battles, char ktype, const char *killer, const char *squad, const char *pic, const char *pname, uint32_t mid)
+{
+    EnterCriticalSection(&g_accLock);
+    acc_begin();
+    g_acc.calls++;
+    if (type == 'h') mid = 0;
+    for (int i = 0; mid && i < g_acc.nf; i++)                             /* 0.21: one hull is one loss, however often it is killed in a battle */
+        if (g_acc.f[i].mid == mid) { LeaveCriticalSection(&g_accLock); return; }
+    if (type == 'v') g_acc.lv++; else if (type == 'e') g_acc.le++; else g_acc.lm++;                         /* 0.16: counted past the cap of the cards */
+    if (g_acc.nf < ACC_FALL) {
+        Fallen *f = &g_acc.f[g_acc.nf++];
+        memset(f, 0, sizeof *f);
+        f->type = type; f->kills = kills; f->battles = battles; f->ktype = ktype;
+        strncpy(f->name, name, NAME_MAX_ - 1); strncpy(f->killer, killer, NAME_MAX_ - 1);
+        strncpy(f->squad, squad, NAME_MAX_ - 1); strncpy(f->pic, pic, sizeof f->pic - 1); strncpy(f->pname, pname, sizeof f->pname - 1);
+        f->mid = mid;
+    }
+    LeaveCriticalSection(&g_accLock);
+}
+static void acc_fallen(char type, const char *name, int kills, int battles, char ktype, const char *killer, const char *squad, const char *pic)
+{
+    acc_fallen_n(type, name, kills, battles, ktype, killer, squad, pic, "", 0);
+}
+
+/* the page side: compares the army / campaign now with the last look. Returns 0 = nothing new, 1 = the record changed,
+   3 = a battle was added, 4 = kill hook data of a battle left without a result was dropped (page bound again, same battle count).
+   atBind: the page was just (re)bound. */
+static int observe_core(const Snap *cur, long long now, int atBind)
+{
+    int ch = 0;
+    if (!g_last.valid) ch = 1;                                            /* first look at this campaign: the baseline */
+    else if (cur->games < g_last.games) {                                 /* an older save or a restart under the same name */
+        int k = 0;
+        for (int i = 0; i < g_nbat; i++) if (g_bat[i].n <= cur->games) g_bat[k++] = g_bat[i];
+        g_nbat = k; k = 0;
+        for (int i = 0; i < g_nfall; i++) if (g_fall[i].n <= cur->games) g_fall[k++] = g_fall[i];
+        g_nfall = k; ch = 1;
+    } else if (cur->games > g_last.games) {
+        static Acc a;                                                     /* page side only (one thread) */
+        EnterCriticalSection(&g_accLock); a = g_acc; memset(&g_acc, 0, sizeof g_acc); LeaveCriticalSection(&g_accLock);
+        if (strcmp(a.owner, cur->name)) memset(&a, 0, sizeof a);          /* 0.15: collected in another campaign */
+        Battle b; memset(&b, 0, sizeof b);
+        b.n = cur->games; b.won = cur->won > g_last.won; b.at = now; b.kind = cur->kind;
+        b.men0 = g_last.men; b.men1 = cur->men; b.veh0 = g_last.veh; b.veh1 = cur->veh; b.ground0 = g_last.ground; b.ground1 = cur->ground;
+        b.check = a.calls ? 2 : 4;                                        /* 2 = seen live by the kill hook, 4 = worked out from the counters */
+        b.kinf = a.calls ? a.kinf : (cur->kinf > g_last.kinf ? cur->kinf - g_last.kinf : 0);
+        b.kveh = a.calls ? a.kveh : (cur->kveh > g_last.kveh ? cur->kveh - g_last.kveh : 0);
+        b.bestCost = a.bestCost; b.bestType = a.bestType; memcpy(b.bestName, a.bestName, NAME_MAX_);
+        b.fm = a.lm; b.fv = a.lv; b.fe = a.le;                                         /* 0.16: the losses are the kill log's, nothing else */
+        bat_push(&b);
+        for (int i = 0; i < a.nf; i++) { a.f[i].n = b.n; fall_push(&a.f[i]); }
+        ch = 3;
+    } else if (atBind) {
+        EnterCriticalSection(&g_accLock); if (g_acc.calls && !strcmp(g_acc.owner, cur->name)) { memset(&g_acc, 0, sizeof g_acc); ch = 4; } LeaveCriticalSection(&g_accLock);
+    }
+    if (!(ch & 1) && (cur->won != g_last.won || cur->men != g_last.men || cur->veh != g_last.veh || cur->ground != g_last.ground || cur->points != g_last.points ||
+                      cur->kinf != g_last.kinf || cur->kveh != g_last.kveh)) ch |= 1;
+    g_last = *cur; g_last.valid = 1;
+    return ch;
+}
+/* 0.16 (Alex, Dec 10 2026): a loss is a death in the kill log. A unit the army no longer has and the log does not hold was deleted
+   by script (a call-in used up, an aircraft back at base) and is no loss: the army's size before / after is not compared any more
+   (it also read wrong: the game refills the army on the way back). Battles written before 0.16 count their f lines. */
+static void lost_in(const Battle *b, int *men, int *veh, int *emp)
+{
+    if (b->fm >= 0 && b->fv >= 0 && b->fe >= 0) { *men = b->fm; *veh = b->fv; *emp = b->fe; return; }
+    *men = *veh = *emp = 0;
+    for (int k = 0; k < g_nfall; k++) if (g_fall[k].n == b->n) { if (g_fall[k].type == 'v') (*veh)++; else if (g_fall[k].type == 'e') (*emp)++; else (*men)++; }
+}
+static int lost_men(const Battle *b) { int m, v, e; lost_in(b, &m, &v, &e); return m; }
+static int lost_veh(const Battle *b) { int m, v, e; lost_in(b, &m, &v, &e); return v; }
+static int lost_emp(const Battle *b) { int m, v, e; lost_in(b, &m, &v, &e); return e; }
+static void lost_total(int *men, int *veh, int *emp)
+{
+    *men = *veh = *emp = 0;
+    for (int i = 0; i < g_nbat; i++) { int m, v, e; lost_in(&g_bat[i], &m, &v, &e); *men += m; *veh += v; *emp += e; }
+}
+
+/* 0.21 (Alex, Dec 11 2026): a vehicle or emplacement the kill log holds whose hull is still in the army after the battle is no loss
+   ("be taken off until its actually gone"): the engine brings knocked-out hulls back, crewless and broken. Seen in a save: of 5 vehicles
+   and a mortar killed in one battle, 4 hulls and the mortar were still in their squads, one squad was gone. A lost vehicle keeps its
+   member id until the army has been looked at once after its battle; army = the member ids of the vehicles in it now. */
+static int hull_pending(int games)
+{
+    for (int i = g_nfall - 1; i >= 0 && g_fall[i].n >= games; i--) if (g_fall[i].n == games && g_fall[i].mid) return 1;
+    return 0;
+}
+static int hulls_core(int n, const uint32_t *army, int narmy)
+{
+    Battle *b = NULL;
+    int k = 0, ch = 0, backV = 0, backE = 0, goneV = 0, goneE = 0;
+    for (int i = 0; i < g_nbat; i++) if (g_bat[i].n == n) b = &g_bat[i];
+    for (int i = 0; i < g_nfall; i++) {
+        Fallen *f = &g_fall[i];
+        if (f->n == n && f->mid) {
+            int back = 0;
+            for (int j = 0; j < narmy && !back; j++) back = army[j] == f->mid;
+            ch = 1;
+            if (back) {
+                if (f->type == 'e') { backE++; if (b && b->fe > 0) b->fe--; } else { backV++; if (b && b->fv > 0) b->fv--; }
+                logf_("record: battle %d: %s %s (squad %s, id 0x%x) is still in the army as a hull - taken off the fallen", n, f->type == 'e' ? "emplacement" : "vehicle", f->name, f->squad, f->mid);
+                continue;
+            }
+            if (f->type == 'e') goneE++; else goneV++;
+            f->mid = 0;
+        }
+        if (k != i) g_fall[k] = *f;
+        k++;
+    }
+    g_nfall = k;
+    if (ch) logf_("record: battle %d: hulls back in the army: %d vehicles, %d emplacements | gone for good: %d vehicles, %d emplacements", n, backV, backE, goneV, goneE);
+    return ch;
+}
+
+/* 0.15: a battle's result comes back before the army does. Seen Dec 9 2026: the page read "battle 25 fought" while the army still read
+   0 men and 0 vehicles, and the record took the whole army for lost. A new battle is written only when the army has read the same for
+   SETTLE_MS with every listed member there; an army that stays empty or incomplete is believed after SETTLE_MAX_MS. 1 = write it now. */
+#define SETTLE_MS     2000
+#define SETTLE_MAX_MS 15000
+typedef struct { Snap s; unsigned long long since, first; } Settle;
+static int settle_step(Settle *st, const Snap *cur, unsigned long long now)
+{
+    int same = st->s.valid && st->s.games == cur->games && st->s.men == cur->men && st->s.veh == cur->veh && st->s.squads == cur->squads &&
+               st->s.unres == cur->unres && st->s.kinf == cur->kinf && st->s.kveh == cur->kveh;
+    if (!st->s.valid || st->s.games != cur->games) st->first = now;
+    if (!same) { st->s = *cur; st->s.valid = 1; st->since = now; return 0; }
+    if (now - st->since < SETTLE_MS) return 0;
+    if ((cur->unres || !cur->squads) && now - st->first < SETTLE_MAX_MS) return 0;
+    return 1;
+}
+
+/* 0.10: the world a battle was fought on. GEM CampaignLink 0.7+ names the campaign's worlds and keeps which one every
+   battle was fought on; its export gives the name by the played-games count as the battle began (= battle number - 1).
+   The name is copied into the record, so it stays when that dll's own store is lost. Without that dll, with an older
+   one, or for a battle it has no record of (fought before CampaignLink 0.7), the World cell shows "-". */
+typedef int (*ClBattleWorld)(const uint8_t *session, int game, char *out, int cap, int *won);
+static ClBattleWorld g_clWorld;
+static int g_clTried;
+typedef int (*ClWorldName)(const uint8_t *session, const char *point, char *out, int cap);   /* 0.12: point NULL = the point chosen on the map */
+static ClWorldName g_clName;
+#ifdef UH_TEST
+static int t_cl_world(const uint8_t *session, int game, char *out, int cap, int *won)
+{
+    (void)session; (void)won;
+    if (game != 3) { out[0] = 0; return 0; }
+    snprintf(out, (size_t)cap, "Saint Orla");
+    return (int)strlen(out);
+}
+#endif
+/* names the battles of the record that have no world yet; returns how many got one */
+static int worlds_fill(const uint8_t *ses)
+{
+    if (!g_clTried) {
+        HMODULE m = GetModuleHandleA("gem_campaignlink.dll");
+        g_clWorld = m ? (ClBattleWorld)(void *)GetProcAddress(m, "cl_battle_world") : NULL;
+        g_clName = m ? (ClWorldName)(void *)GetProcAddress(m, "cl_world_name") : NULL;
+        g_clTried = 1;
+        logf_("worlds: %s", g_clWorld ? "GEM CampaignLink's cl_battle_world found - the battle log names the world of each battle"
+                          : m ? "this GEM CampaignLink has no cl_battle_world (older than 0.7) - the World column stays empty"
+                              : "GEM CampaignLink is not loaded - the World column stays empty");
+    }
+    int n = 0;
+    if (!g_clWorld || !ses) return 0;
+    for (int i = 0; i < g_nbat; i++) {
+        char w[WORLD_MAX_];
+        if (g_bat[i].world[0] || g_bat[i].n < 1) continue;
+        w[0] = 0;
+        if (g_clWorld(ses, g_bat[i].n - 1, w, (int)sizeof w, NULL) > 0 && w[0]) { w[WORLD_MAX_ - 1] = 0; strcpy(g_bat[i].world, w); n++; }
+    }
+    return n;
+}
+
+/* 0.15: the day the battle was fought as month.day.year of M42: "12.09.2026.M42" (Alex, Dec 9 2026; it was the Combat Monitor's
+   "check number, year fraction, year" date before) */
+static void battle_date(long long at, char *out, size_t cap)
+{
+    time_t t = (time_t)at; struct tm *tm = at > 0 ? localtime(&t) : NULL;
+    if (!tm) { snprintf(out, cap, "-"); return; }
+    snprintf(out, cap, "%02d.%02d.%04d.M42", tm->tm_mon + 1, tm->tm_mday, tm->tm_year + 1900);
+}
+/* the campaign's theatre of war, named from its name (the same name gives the same world) */
+static void world_of(const char *campaign, char *world, size_t wcap, char *sector, size_t scap, char *grade, size_t gcap)
+{
+    static const char *a[] = { "Varn", "Kor", "Thess", "Hadr", "Mor", "Cael", "Drav", "Ost", "Vel", "Sarn", "Tyr", "Aqu", "Bren", "Ghal", "Nov", "Orr" };
+    static const char *b[] = { "ax", "ion", "eth", "ara", "um", "is", "or", "ane" };
+    static const char *o[] = { "Prime", "Secundus", "Tertius", "Quartus", "Quintus", "Minor", "Majoris", "IX" };
+    static const char *c[] = { "Hive World", "Forge World", "Agri World", "Fortress World", "Mining World", "Feudal World", "Shrine World", "Civilised World" };
+    static const char *se[] = { "Kallex Sector", "Orvane Reach", "Thelemar Sector", "Drusk Expanse", "Halcyr Sector", "Vostrane Marches", "Cinder Stars", "Morrow Gulf" };
+    static const char *sg[] = { "Segmentum Obscurus", "Segmentum Pacificus", "Segmentum Tempestus", "Ultima Segmentum", "Segmentum Solar" };
+    static const char *g[] = { "Exactis Prima", "Exactis Secundus", "Exactis Tertius", "Decuma Prima", "Decuma Tertius", "Solutio Extremis" };
+    uint32_t h = 2166136261u;
+    for (const char *p = campaign; *p; p++) { h ^= (uint8_t)*p; h *= 16777619u; }
+    h ^= h >> 15;
+    snprintf(world, wcap, "%s%s %s, %s", a[h % 16], b[(h >> 4) % 8], o[(h >> 7) % 8], c[(h >> 10) % 8]);
+    snprintf(sector, scap, "%s, %s", se[(h >> 13) % 8], sg[(h >> 16) % 5]);
+    snprintf(grade, gcap, "%s", g[(h >> 19) % 6]);
+}
+
+/* 0.12: the THEATRE box names a real world of the campaign (GEM CampaignLink 0.7+ names every map point's world; the
+   point's "landscape" is its type) instead of one made up from the campaign's name. */
+static const char *land_text(const char *land)
+{
+    if (!_stricmp(land, "agri")) return "Agri World";
+    if (!_stricmp(land, "forge")) return "Forge World";
+    if (!_stricmp(land, "hive")) return "Hive World";
+    return NULL;                                        /* a type this dll has no words for: the name alone */
+}
+static void theatre_text(const char *name, const char *land, char *out, size_t cap)
+{
+    const char *lt = land && land[0] ? land_text(land) : NULL;
+    if (!name || !name[0]) snprintf(out, cap, "-");
+    else if (lt) snprintf(out, cap, "%s, %s", name, lt);
+    else snprintf(out, cap, "%s", name);
+}
+/* the player's headquarters among n points ("point_<column>_<row>"): the point he owns in the first or the last
+   column (the two headquarters never change hands, so only one of the two can be his); -1 = none */
+static int hq_index(int n, const int *col, const char *mine)
+{
+    int lo = 0, hi = 0;
+    for (int i = 0; i < n; i++) { if (!i || col[i] < lo) lo = col[i]; if (!i || col[i] > hi) hi = col[i]; }
+    if (n < 2 || lo == hi) return -1;
+    for (int i = 0; i < n; i++) if (mine[i] && col[i] == lo) return i;
+    for (int i = 0; i < n; i++) if (mine[i] && col[i] == hi) return i;
+    return -1;
+}
+
+/* 0.13: the tithe grade IS the economy level the player set for the campaign (Alex, Dec 8 2026): the richer the
+   campaign, the heavier the tithe. level = the game's own word for it ("Rich"), may be NULL.
+   0.14: the game's word leads, the lore grade is the aside (Alex, Dec 9 2026: readable without the lore). */
+static void tithe_text(int res, const char *level, char *out, size_t cap)
+{
+    static const char *const g[] = { "Solutio Tertius", "Decuma Secundus", "Exactis Tertius", "Exactis Extremis" };
+    if (res < 0 || res > 3) snprintf(out, cap, "-");
+    else if (level && level[0]) snprintf(out, cap, "%s (%s)", level, g[res]);
+    else snprintf(out, cap, "%s", g[res]);
+}
+
+/* ------------------------------------------------------------------------------------ */
+/* most expensive kill (simulation side)                                                */
+/* ------------------------------------------------------------------------------------ */
+#define COST_SLOTS 512
+static struct { char name[NAME_MAX_]; int cost; } g_costs[COST_SLOTS];   /* cost -1 = no entry in the unit sets */
+
+static uint32_t str_hash(const char *s) { uint32_t h = 2166136261u; for (; *s; s++) { h ^= (uint8_t)*s; h *= 16777619u; } return h; }
+
+/* slot of name in the cost cache (found or free), -1 when the cache is full */
+static int cost_slot(const char *name)
+{
+    uint32_t i = str_hash(name) % COST_SLOTS;
+    for (int k = 0; k < COST_SLOTS; k++, i = (i + 1) % COST_SLOTS) {
+        if (!g_costs[i].name[0] || !strcmp(g_costs[i].name, name)) return (int)i;
+    }
+    return -1;
+}
+
+#ifndef UH_TEST
+/* price of a unit set entry (breed path / def name), 0 when there is none */
+static int unit_cost(const char *name)
+{
+    int i = cost_slot(name);
+    if (i >= 0 && g_costs[i].name[0]) return g_costs[i].cost > 0 ? g_costs[i].cost : 0;
+    _Alignas(16) uint8_t tag[0x80];
+    MsString s; ms_view(&s, name);
+    memset(tag, 0, sizeof tag);
+    g_tagFromStr(tag, &s);
+    void *u = g_configLookup(tag);
+    g_tagDtor(tag);
+    int cost = -1;
+    if (u) {
+        float c = g_getCost(u, NULL);
+        if (c >= 0.5f && c < 1.0e7f) cost = (int)(c + 0.5f);
+    }
+    if (i >= 0) { strncpy(g_costs[i].name, name, NAME_MAX_ - 1); g_costs[i].cost = cost; }
+    if (cost < 0) VLOG(60, "kill: \"%s\" has no priced entry in the unit sets - not counted as an expensive kill", name);
+    return cost > 0 ? cost : 0;
+}
+
+/* def / breed name of a unit as a record token ("-" when it has none) */
+static void unit_token(const uint8_t *e, char *type, char *out)
+{
+    *type = (U8(e, O_ENT_FLAGS) & ENT_HUMAN) ? 'h' : 'v';
+    const char *name = ms_text((const MsString *)(e + (*type == 'h' ? O_HUMAN_BREED : O_ENT_NAME)), NAME_MAX_ - 1);
+    char enc[NAME_MAX_];
+    if (name && name_encode(name, enc, sizeof enc)) name_decode(enc, strlen(enc), out); else strcpy(out, "-");
+}
+
+/* 0.6: portrait name of a soldier's breed ("-" when not known): plain file-name characters only */
+static void breed_pic(const uint8_t *human, char *out, size_t cap)
+{
+    strcpy(out, "-");
+    if (!g_okBreedPic || VT(human) != V_HUMAN) return;
+    const uint8_t *br = PTR(human, O_HUMAN_BREEDOBJ);
+    if (!br || IsBadReadPtr(br, O_BREED_PIC + sizeof(MsString)) || VT(br) != V_BREED) return;
+    const MsString *ms = (const MsString *)(br + O_BREED_PIC);
+    const char *t = ms_text(ms, cap - 1);
+    if (!t || !ms->size || (ms->cap > 15 && IsBadReadPtr(t, ms->size + 1))) return;
+    for (size_t i = 0; i < ms->size; i++) {
+        char c = t[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '/')) return;
+    }
+    memcpy(out, t, ms->size); out[ms->size] = 0;
+}
+static void squad_token_of(const uint8_t *unit, char *out, size_t cap, uint32_t *mid);
+/* 0.19: the soldier's own name through the engine ("" when he has none): plain text, no control characters, cut at a whole character */
+static void soldier_name(const uint8_t *human, char *out, size_t cap)
+{
+    out[0] = 0;
+    if (!g_okPName || !cfg_names || VT(human) != V_HUMAN) return;
+    int32_t a = I32(human, O_HUMAN_NAMEID), b = I32(human, O_HUMAN_NAMEID + 4);
+    if (a < 0 || b < 0 || a > 100000 || b > 100000) return;               /* -1 = no name assigned */
+    MsString s; memset(&s, 0, sizeof s); s.cap = 15;
+    g_humanName(human, &s);
+    const char *t = s.cap > 15 ? s.u.ptr : s.u.buf;
+    if (t && s.size && s.size < 200 && !(s.cap > 15 && IsBadReadPtr(t, s.size + 1))) {
+        size_t o = 0, i = 0;
+        while (i < s.size && (uint8_t)t[i] <= ' ') i++;
+        while (i < s.size) {
+            uint8_t c = (uint8_t)t[i];
+            size_t l = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+            if (i + l > s.size || o + l + 1 > cap) break;
+            if (c < ' ' || c == '<' || c == '>' || c == '~') { out[o++] = ' '; i++; continue; }
+            memcpy(out + o, t + i, l); o += l; i += l;
+        }
+        while (o && out[o - 1] == ' ') o--;
+        out[o] = 0;
+    }
+    if (s.cap > 15 && s.cap < 0xFF0 && s.u.ptr && !IsBadReadPtr(s.u.ptr, 1)) g_opDelete((void *)s.u.ptr, s.cap + 1);
+}
+static int squad_possessed(const uint8_t *unit);
+
+static void on_kill(uint8_t *killer, uint8_t *victim)
+{
+    if (!is_unit(killer) || !is_unit(victim)) return;
+    uint8_t vf = U8(victim, O_ENT_FLAGS);
+    if (!(vf & (ENT_HUMAN | ENT_VEHICLE))) return;
+    if (((vf & ENT_HUMAN) != 0) != (VT(victim) == V_HUMAN)) return;        /* flag and class must agree */
+    Hist h, vh; int mine = 0, own = 0;
+    container_hist(killer + o_tags, &h, cfg_usertag, &mine);
+    container_hist(victim + o_tags, &vh, cfg_usertag, &own);
+    VLOG(16, "kill credit: killer %s, victim %s %s", mine ? "player's" : "other", own ? "player's" : "other", (vf & ENT_HUMAN) ? "man" : "vehicle");
+    char type, low[NAME_MAX_];
+    unit_token(victim, &type, low);
+    /* 0.18 (Alex, Dec 10 2026): a possessed vehicle and its crew are off the page: no loss; killing them is a kill like any other */
+    if (own && cfg_posstag[0] && ((vf & ENT_VEHICLE) ? has_tag(victim, cfg_posstag) : (has_tag(victim, cfg_posscrew) || squad_possessed(victim)))) {
+        VLOG(60, "possessed: %s %s is not counted as a loss", (vf & ENT_HUMAN) ? "man" : "vehicle", low);
+        own = 0;
+    }
+    if (own) {                                                            /* one of the player's units went down */
+        if (cfg_record) {
+            char kt, kn[NAME_MAX_], sq[NAME_MAX_], pic[64];
+            unit_token(killer, &kt, kn);
+            breed_pic(victim, pic, sizeof pic);
+            uint32_t mid = 0;
+            squad_token_of(victim, sq, sizeof sq, &mid);
+            if (type == 'v' && (is_spawner(low) || is_spawner(sq))) {     /* 0.16: a call-in, not a vehicle */
+                acc_seen();
+                VLOG(60, "loss: %s (squad %s) is a spawner - not counted", low, sq);
+                return;
+            }
+            if (type == 'v' && has_tag(victim, cfg_emptag) && !not_emp(low) && !not_emp(sq)) type = 'e';    /* 0.16: a gun, mortar or weapon stand; 0.17: not a crate / trailer */
+            const uint8_t *st = PTR(victim, O_STATS);
+            char pn[PNAME_MAX_]; pn[0] = 0;
+            if (type == 'h') soldier_name(victim, pn, sizeof pn);
+            acc_fallen_n(type, low, st ? I32(st, STAT_INF) + I32(st, STAT_VEH) : 0, vh.battles, kt, kn, sq, pic, pn, mid);
+            VLOG(200, "loss: %s %s \"%s\" (squad %s, portrait %s), killed by %s", type == 'h' ? "man" : type == 'e' ? "emplacement" : "vehicle", low, pn, sq, pic, kn);
+        }
+        return;
+    }
+    if (!mine) { if (cfg_record) acc_seen(); return; }                    /* not one of the player's units on the map */
+    if (!strcmp(low, "-")) { if (cfg_record) acc_kill(type, 0, ""); return; }
+    int cost = unit_cost(low);
+    if (cfg_record) acc_kill(type, cost, low);
+    if (!cfg_bestkill || cost <= h.kcost) return;
+    char enc[NAME_MAX_], rm[512], add[160];
+    if (!name_encode(low, enc, sizeof enc)) return;
+    pick_tags(h.rm, 1, rm, sizeof rm);                                    /* old best-kill tags only: battles / marker stay */
+    snprintf(add, sizeof add, "uh_k_%d_%c_%s", cost, type, enc);
+    if (tags_replace(killer, rm, add, 1))
+        VLOG(200, "kill: unit %p best kill -> %s (%d), was %d", (void *)killer, low, cost, h.kcost);
+}
+
+static AnyFn o_killActor, o_killHuman;
+static void *hk_kill_actor(void *killer, void *victim, void *a3, void *a4)
+{
+    void *r = o_killActor(killer, victim, a3, a4);
+    if (killer && victim) on_kill(killer, victim);
+    return r;
+}
+static void *hk_kill_human(void *killer, void *victim, void *a3, void *a4)
+{
+    void *r = o_killHuman(killer, victim, a3, a4);
+    if (killer && victim) on_kill(killer, victim);
+    return r;
+}
+#endif
+
+/* ------------------------------------------------------------------------------------ */
+/* campaign page                                                                        */
+/* ------------------------------------------------------------------------------------ */
+typedef struct { int members, alive, inf, veh, battles, kcost; char ktype; char kname[NAME_MAX_]; } SquadHist;
+
+/* shown name of a kill without localization: last path part, '_' -> ' ' */
+static void plain_name(const char *name, char *out, size_t cap)
+{
+    const char *p = strrchr(name, '/'); p = p ? p + 1 : name;
+    size_t n = strlen(p); if (n >= cap) n = cap - 1;
+    for (size_t i = 0; i < n; i++) out[i] = p[i] == '_' ? ' ' : p[i];
+    out[n] = 0;
+}
+
+/* ---- 0.4: the combat log page (campaign totals, army totals, squad table) ---- */
+#define CM_ROWS 16
+#define BL_ROWS 8
+#define FL_ROWS 8
+#define CM_MAXSQ 256
+typedef struct { const uint8_t *rec; int id, stage, order, places, men, veh, inf, vk, battles, emp; } CmRow;
+
+/* stage enum of a squad record (engine: 0 none, 1-5 stage_N, 6 specials, 7 emplacements) */
+static const char *slot_label(int stage)
+{
+    static const char *n[] = { "VET", "I", "II", "III", "IV", "V", "SP", "EMP" };
+    return (stage >= 0 && stage < 8) ? n[stage] : "?";
+}
+static int g_sort;                                      /* 0.8: 0 army order, 1 most kills, 2 most battles, 3 under strength first */
+/* 0.23 (Alex, Dec 12 2026): the fallen sorted: 0 newest first, 1 most kills, 2 most battles; ties newest first */
+static int g_fsort;
+static int g_ford[MAX_FALL];
+static int fl_cmp(const void *a, const void *b)
+{
+    int x = *(const int *)a, y = *(const int *)b;
+    int d = g_fsort == 1 ? g_fall[y].kills - g_fall[x].kills : g_fsort == 2 ? g_fall[y].battles - g_fall[x].battles : 0;
+    return d ? d : y - x;
+}
+static int cm_cmp(const void *a, const void *b)
+{
+    const CmRow *x = a, *y = b;
+    int d = g_sort == 1 ? (y->inf + y->vk) - (x->inf + x->vk) : g_sort == 2 ? y->battles - x->battles
+          : g_sort == 3 ? (y->places - y->men) - (x->places - x->men) : 0;
+    if (d) return d;
+    int sx = x->stage > 0 ? x->stage : 99, sy = y->stage > 0 ? y->stage : 99;      /* stages first, veterans last */
+    return sx != sy ? sx - sy : x->order - y->order;
+}
+/* shown text of a localized unit name: colour / style tags and a leading "(1)" marker dropped, cut to maxc characters
+   (UTF-8 aware; "..." when cut) */
+static void clean_name(const char *in, char *out, size_t cap, size_t maxc)
+{
+    size_t o = 0, chars = 0; int cut = 0;
+    if (in[0] == '(') { const char *q = in + 1; while ((*q >= '0' && *q <= '9') || *q == '+') q++; if (q > in + 1 && *q == ')') { in = q + 1; while (*in == ' ') in++; } }
+    for (const char *p = in; *p; ) {
+        if (*p == '<') { const char *q = strchr(p, '>'); if (q) { p = q + 1; continue; } }
+        size_t l = ((uint8_t)*p >= 0xF0) ? 4 : ((uint8_t)*p >= 0xE0) ? 3 : ((uint8_t)*p >= 0xC0) ? 2 : 1;
+        if (chars >= maxc) { cut = 1; break; }
+        if (o + l + 4 >= cap) { cut = 1; break; }
+        for (size_t i = 0; i < l && *p; i++) out[o++] = *p++;
+        chars++;
+    }
+    while (o && out[o - 1] == ' ') o--;
+    if (cut && o + 4 <= cap) { memcpy(out + o, "...", 3); o += 3; }
+    out[o] = 0;
+}
+static int pg_pages(int rows, int per) { return rows > 0 ? (rows + per - 1) / per : 1; }
+static int pg_clamp(int page, int rows, int per) { int n = pg_pages(rows, per); return page < 0 ? 0 : page >= n ? n - 1 : page; }
+static int cm_pages(int rows) { return pg_pages(rows, CM_ROWS); }
+static int cm_clamp(int page, int rows) { return pg_clamp(page, rows, CM_ROWS); }
+
+#ifndef UH_TEST
+static int g_open = 0;
+
+static int dlg_visible(const void *d) { return (U32(d, O_DLG_FLAGS) >> 1) & 1u; }
+static void dlg_set_visible(void *d, int v)
+{
+    if (dlg_visible(d) == (v != 0)) return;
+    U32(d, O_DLG_FLAGS) = (U32(d, O_DLG_FLAGS) & ~2u) | (v ? 2u : 0u);
+    ((ThisFn)VT(d)[SL_VISCHANGED])(d);
+}
+static void *find_child(void *dlg, const char *name)
+{
+    MsString s; ms_view(&s, name);
+    return g_findChild(dlg, &s);
+}
+/* 0.6: the page root of the layout variant in use and its id suffix ("" wide, "_s" compact) */
+static void *g_page;
+static char g_sfx[4];
+/* children of the page by id, remembered (a page has some 900 dialogs and is filled with some 400 texts): the table is
+   dropped when the page root changes and at every bind */
+#define CHILD_SLOTS 2048
+static struct { char id[24]; void *d; } g_kids[CHILD_SLOTS];
+static void *g_kidsPage;
+static void *page_child(const char *id)
+{
+    char n[56];
+    if (!g_page) return NULL;
+    if (g_kidsPage != g_page) { memset(g_kids, 0, sizeof g_kids); g_kidsPage = g_page; }
+    uint32_t h = 2166136261u, i;
+    for (const char *p = id; *p; p++) { h ^= (uint8_t)*p; h *= 16777619u; }
+    i = h % CHILD_SLOTS;
+    for (int k = 0; k < CHILD_SLOTS && g_kids[i].id[0]; k++, i = (i + 1) % CHILD_SLOTS)
+        if (!strcmp(g_kids[i].id, id)) return g_kids[i].d;
+    snprintf(n, sizeof n, "%s%s", id, g_sfx);
+    void *d = find_child(g_page, n);
+    if (!g_kids[i].id[0] && strlen(id) < sizeof g_kids[i].id) { strcpy(g_kids[i].id, id); g_kids[i].d = d; }   /* a missing id is remembered too */
+    return d;
+}
+static void set_text(void *view, const char *child, const char *text)
+{
+    uint8_t *d = g_page ? page_child(child) : find_child(view, child);
+    if (!d || VT(d) != V_STEXT) return;
+    const MsString *cur = (const MsString *)(d + O_DLG_TEXT);
+    const char *ct = ms_text(cur, 4096);
+    if (ct && cur->size == strlen(text) && !memcmp(ct, text, cur->size)) return;      /* unchanged: no relayout */
+    MsString s; ms_view(&s, text);
+    g_setText(d, &s);
+}
+/* text of a localization key, NULL when the game has none */
+static const char *loc(const char *key)
+{
+    if (!g_locEntry) return NULL;
+    void *e = g_locEntry(key);
+    const MsString *t = e ? g_locText(e) : NULL;
+    const char *tc = t ? ms_text(t, 400) : NULL;
+    return (tc && t->size && strcmp(tc, key)) ? tc : NULL;
+}
+static const char *loc_or(const char *key, const char *fallback) { const char *t = loc(key); return t ? t : fallback; }
+
+static int squads_ready(void) { return g_okSquads && g_okStats && *(void ***)g_squads == V_SQUADS; }
+
+/* squad record by id, NULL when unknown */
+static uint8_t *squad_record(int32_t id)
+{
+    uint8_t *b = PTR(g_squads, SQ_VEC), *e = PTR(g_squads, SQ_VEC + 8);
+    if (!b || e < b || (size_t)(e - b) % O_REC_SIZE || (size_t)(e - b) / O_REC_SIZE > 4096) return NULL;
+    for (uint8_t *r = b; r < e; r += O_REC_SIZE) if (I32(r, 0) == id) return r;
+    return NULL;
+}
+static int members_of(uint8_t *rec, uint32_t **b, uint32_t **e)
+{
+    *b = (uint32_t *)PTR(rec, O_REC_MEMB); *e = (uint32_t *)PTR(rec, O_REC_MEMB + 8);
+    return *b && *e >= *b && (size_t)(*e - *b) <= 512;
+}
+static uint8_t *actor_by_id(const uint32_t *id)
+{
+    if (*id == 0xFFFFFFFFu) return NULL;
+    uint8_t *e = g_entityById(id);
+    return (is_unit(e) && (U8(e, O_ENT_FLAGS) & ENT_ACTOR)) ? e : NULL;
+}
+
+/* 0.16: unit set entry name of a squad record ("-" when not readable) */
+static void rec_unit_name(const uint8_t *r, char *out, size_t cap)
+{
+    strcpy(out, "-");
+    if (!g_okRec) return;
+    const uint8_t *u = PTR(r, O_REC_UNIT);
+    if (!u || IsBadReadPtr(u + O_UNIT_NAME, sizeof(MsString))) return;
+    const MsString *ns = (const MsString *)(u + O_UNIT_NAME);
+    const char *t = ms_text(ns, cap - 1);
+    if (t && ns->size && !(ns->cap > 15 && IsBadReadPtr(t, ns->size + 1)) && !memchr(t, ' ', ns->size)) { memcpy(out, t, ns->size); out[ns->size] = 0; }
+}
+
+/* 0.6: unit set entry name of the squad that holds this unit ("-" when none does): the squads' member ids are looked up
+   one by one, as the inspector does */
+static void squad_token_of(const uint8_t *unit, char *out, size_t cap, uint32_t *mid)
+{
+    strcpy(out, "-");
+    if (!g_okRec || !squads_ready()) return;
+    uint8_t *b = PTR(g_squads, SQ_VEC), *e = PTR(g_squads, SQ_VEC + 8);
+    if (!b || e < b || (size_t)(e - b) % O_REC_SIZE || (size_t)(e - b) / O_REC_SIZE > 4096) return;
+    for (uint8_t *r = b; r < e; r += O_REC_SIZE) {
+        uint32_t *mb, *me;
+        if (!members_of(r, &mb, &me)) continue;
+        for (uint32_t *id = mb; id < me; id++) {
+            if (*id == 0xFFFFFFFFu || (const uint8_t *)g_entityById(id) != unit) continue;
+            if (mid) *mid = *id;                                          /* 0.21 */
+            const uint8_t *u = PTR(r, O_REC_UNIT);
+            if (!u || IsBadReadPtr(u + O_UNIT_NAME, sizeof(MsString))) return;
+            const MsString *ns = (const MsString *)(u + O_UNIT_NAME);
+            const char *t = ms_text(ns, cap - 1);
+            if (t && ns->size && !(ns->cap > 15 && IsBadReadPtr(t, ns->size + 1)) && !memchr(t, ' ', ns->size)) { memcpy(out, t, ns->size); out[ns->size] = 0; }
+            return;
+        }
+    }
+}
+
+/* 0.18: is this man in a squad whose vehicle is possessed (the crew keep the player's tag for a while after the turn) */
+static int squad_possessed(const uint8_t *unit)
+{
+    if (!g_okRec || !g_okTags || !squads_ready()) return 0;
+    uint8_t *b = PTR(g_squads, SQ_VEC), *e = PTR(g_squads, SQ_VEC + 8);
+    if (!b || e < b || (size_t)(e - b) % O_REC_SIZE || (size_t)(e - b) / O_REC_SIZE > 4096) return 0;
+    for (uint8_t *r = b; r < e; r += O_REC_SIZE) {
+        uint32_t *mb, *me;
+        if (!members_of(r, &mb, &me)) continue;
+        int in = 0;
+        for (uint32_t *id = mb; id < me && !in; id++) if (*id != 0xFFFFFFFFu && (const uint8_t *)g_entityById(id) == unit) in = 1;
+        if (!in) continue;
+        for (uint32_t *id = mb; id < me; id++) {
+            uint8_t *a = actor_by_id(id);
+            if (a && (U8(a, O_ENT_FLAGS) & ENT_VEHICLE) && has_tag(a, cfg_posstag)) return 1;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+static void hist_add(uint8_t *a, SquadHist *sh)
+{
+    sh->alive++;
+    uint8_t *st = PTR(a, O_STATS);
+    if (st) { sh->inf += I32(st, STAT_INF); sh->veh += I32(st, STAT_VEH); }
+    if (!g_okTags) return;
+    Hist h; container_hist(a + o_tags, &h, NULL, NULL);
+    if (h.battles > sh->battles) sh->battles = h.battles;
+    if (h.kcost > sh->kcost) { sh->kcost = h.kcost; sh->ktype = h.ktype; memcpy(sh->kname, h.kname, NAME_MAX_); }
+}
+
+static void squad_hist(uint8_t *rec, SquadHist *sh)
+{
+    memset(sh, 0, sizeof *sh);
+    uint32_t *b, *e;
+    if (!members_of(rec, &b, &e)) return;
+    for (uint32_t *id = b; id < e; id++) {
+        sh->members++;
+        uint8_t *a = actor_by_id(id);
+        if (a) hist_add(a, sh);
+    }
+}
+
+/* the row selected in the inspector's member list: its entity id and text; 0 = no member row selected */
+static int selected_row(void *view, uint32_t *id, const char **label)
+{
+    if (!g_okMember) return 0;
+    uint8_t *insp = PTR(view, O_VIEW_INSP);
+    uint8_t *list = insp ? PTR(insp, O_INSP_LIST) : NULL;
+    if (!list) return 0;
+    uint8_t **b = (uint8_t **)PTR(list, O_LB_ITEMS), **e = (uint8_t **)PTR(list, O_LB_ITEMS + 8);
+    int32_t i = I32(list, O_LB_SEL);
+    if (!b || e < b || (size_t)(e - b) > 1024 || i < 0 || (size_t)i >= (size_t)(e - b)) return 0;
+    uint8_t *it = b[i];
+    if (!it || VT(it) != V_ITEMID || U32(it, O_ITEM_ID) == 0xFFFFFFFFu) return 0;
+    *id = U32(it, O_ITEM_ID);
+    *label = ms_text((const MsString *)(it + O_ITEM_LABEL), 200);
+    return 1;
+}
+
+/* "uh_dep" (deployed in the last battle) -> battles + 1, for every unit of the army */
+static void convert_battles(void)
+{
+    if (!cfg_battles || !g_okTags || g_tagsBroken || !squads_ready()) return;
+    uint8_t *b = PTR(g_squads, SQ_VEC), *e = PTR(g_squads, SQ_VEC + 8);
+    if (!b || e < b || (size_t)(e - b) % O_REC_SIZE || (size_t)(e - b) / O_REC_SIZE > 4096) return;
+    int done = 0;
+    for (uint8_t *r = b; r < e; r += O_REC_SIZE) {
+        uint32_t *mb, *me;
+        if (!members_of(r, &mb, &me)) continue;
+        for (uint32_t *id = mb; id < me; id++) {
+            uint8_t *a = actor_by_id(id);
+            if (!a) continue;
+            Hist h; container_hist(a + o_tags, &h, NULL, NULL);
+            if (!h.marked) continue;
+            char rm[512], add[24];
+            pick_tags(h.rm, 0, rm, sizeof rm);                             /* the marker and the old count go, the best kill stays */
+            snprintf(add, sizeof add, "uh_b_%d", h.battles + 1);
+            if (!tags_replace(a, rm, add, 1)) return;
+            done++;
+        }
+    }
+    if (done) VLOG(50, "battles: %d units were on the map in the last battle - battle count raised", done);
+}
+
+/* ---- 0.6: the page (two layout variants: wide, and compact "_s" for a 1080p screen) ---- */
+static int g_cmPage, g_blPage, g_flPage;
+static int g_sqRows = CM_ROWS, g_blRows = BL_ROWS, g_flRows = FL_ROWS;     /* cards / rows of the variant in use (counted at bind) */
+static CmRow g_rows[CM_MAXSQ]; static int g_nrows;
+static ULONGLONG g_observedAt;
+static void *g_layoutView; static int g_small;         /* the view the variant was chosen for; 1 = compact */
+static int g_pickSquad = -1;                           /* squad shown through the inspector alone (its portrait widget was not found) */
+
+static void set_int(void *view, const char *child, int v) { char b[24]; snprintf(b, sizeof b, "%d", v); set_text(view, child, b); }
+static void set_row(void *view, const char *prefix, int row, const char *text) { char id[24]; snprintf(id, sizeof id, "%s%02d", prefix, row); set_text(view, id, text); }
+/* text in a colour (the engine's own text tag); Colour=0 writes it plain */
+static const char *col(char *out, size_t cap, const char *hex, const char *text)
+{
+    if (cfg_colour) snprintf(out, cap, "<c(%s)>%s</c>", hex, text); else snprintf(out, cap, "%s", text);
+    return out;
+}
+#define C_RED    "FF5A4A"
+#define C_ORANGE "FFA040"
+#define C_YELLOW "E6E05A"
+#define C_PALE   "B8FFD8"
+#define LK "main_menu2/dynamic_campaign/"
+/* 0.7: marker bar of a squad card ("cm_sxNN"): bright on the selected squad's card, dim on the others */
+#define MARK_ON  "/interface/pages/main/dynamic_campaign/cm_mark_on"
+#define MARK_OFF "/interface/pages/main/dynamic_campaign/cm_mark_off"
+
+/* ---- pictures ---- */
+typedef struct { MsString s; void *wide; } GPath;      /* engine path: std::string + cached wide copy */
+#define PIC_SLOTS 128
+static struct { char id[24]; char path[160]; } g_picShown[PIC_SLOTS]; static int g_npic;
+static struct { const uint8_t *unit; char path[160]; } g_sqPic[96]; static int g_nsqPic;
+static void pics_forget(void) { g_npic = 0; g_nsqPic = 0; }
+static void path_zero(GPath *p) { memset(p, 0, sizeof *p); p->s.cap = 15; }
+
+/* image of a picture of the page: path (no extension, as the engine writes them), else the fallback, else none.
+   A path the game's files do not have is never handed to the picture. */
+static void set_pic(const char *id, const char *path, const char *fallback)
+{
+    if (!g_okPics || !cfg_portraits || !g_page) return;
+    if (!path) path = "";
+    int i;
+    for (i = 0; i < g_npic && strcmp(g_picShown[i].id, id); i++) ;
+    if (i < g_npic && !strcmp(g_picShown[i].path, path)) return;          /* shown already */
+    uint8_t *d = page_child(id);
+    if (!d) return;
+    if (!vt_is_picture(VT(d))) { LOG_CAPPED(3, "page: \"%s\" is not a picture - no image set", id); return; }
+    GPath p; path_zero(&p);
+    const char *use[2] = { path, fallback ? fallback : "" };
+    int shown = 0;
+    for (int k = 0; k < 2 && !shown; k++) {
+        if (!use[k][0] || strlen(use[k]) >= 160) continue;
+        g_pathAssign(&p, use[k], strlen(use[k])); g_pathNorm(&p);
+        if (g_pathExists(&p)) shown = 1;
+        else { VLOG(16, "page: no picture \"%s\" in the game's files", use[k]); g_pathDtor(&p); path_zero(&p); }
+    }
+    g_setImage(d + O_PIC_IMG, 0, &p, 0);                                  /* an empty path clears the picture */
+    g_pathDtor(&p);
+    if (strncmp(id, "cm_sx", 5)) VLOG(24, "page: picture %s%s = \"%s\"%s", id, g_sfx, path, shown ? "" : " (not shown)");
+    if (i == g_npic && g_npic < PIC_SLOTS) { snprintf(g_picShown[i].id, sizeof g_picShown[i].id, "%s", id); g_npic++; }
+    if (i < g_npic) snprintf(g_picShown[i].path, sizeof g_picShown[i].path, "%s", path);
+}
+
+/* the engine's own portrait path of a squad record's unit set entry (the placeholder when the mod has no picture for it) */
+static void squad_pic(const uint8_t *rec, char *out, size_t cap)
+{
+    out[0] = 0;
+    if (!g_okPics || !cfg_portraits || !g_okRec || !rec) return;
+    const uint8_t *unit = PTR(rec, O_REC_UNIT);
+    if (!unit || IsBadReadPtr(unit + O_UNIT_NAME, sizeof(MsString))) return;
+    for (int i = 0; i < g_nsqPic; i++) if (g_sqPic[i].unit == unit) { snprintf(out, cap, "%s", g_sqPic[i].path); return; }
+    GPath p; path_zero(&p);
+    g_squadPic(NULL, &p, unit);
+    const char *t = ms_text(&p.s, cap - 1);
+    if (t && (p.s.cap <= 15 || !IsBadReadPtr(t, p.s.size + 1))) { memcpy(out, t, p.s.size); out[p.s.size] = 0; }
+    g_pathDtor(&p);
+    if (g_nsqPic < 96) { g_sqPic[g_nsqPic].unit = unit; snprintf(g_sqPic[g_nsqPic].path, sizeof g_sqPic[0].path, "%s", out); g_nsqPic++; }
+}
+
+/* an army code as a file-name part ("ig" -> "ig"); 0 = not usable */
+static int pic_code(const char *in, char *out, size_t cap)
+{
+    size_t n = strlen(in);
+    if (!n || n >= cap) return 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = in[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return 0;
+        out[i] = c;
+    }
+    out[n] = 0;
+    return 1;
+}
+
+/* localized name of a unit set entry name (squad or vehicle), cut for the table */
+static void entry_text(const char *name, char *out, size_t cap, size_t maxc)
+{
+    char key[160], plain[NAME_MAX_];
+    const char *t;
+    snprintf(key, sizeof key, "desc/squad/%s", name);
+    if (!(t = loc(key))) { snprintf(key, sizeof key, "desc/entity/%s", name); t = loc(key); }
+    if (!t) { plain_name(name, plain, sizeof plain); t = plain; }
+    clean_name(t, out, cap, maxc);
+}
+static void entry_name(const uint8_t *rec, char *out, size_t cap, size_t maxc)
+{
+    out[0] = 0;
+    if (!g_okRec) return;
+    const uint8_t *unit = PTR(rec, O_REC_UNIT);
+    if (!unit || IsBadReadPtr(unit + O_UNIT_NAME, sizeof(MsString))) return;
+    const MsString *ns = (const MsString *)(unit + O_UNIT_NAME);
+    const char *name = ms_text(ns, NAME_MAX_ - 1);
+    if (!name || !ns->size || (ns->cap > 15 && IsBadReadPtr(name, ns->size + 1))) return;
+    entry_text(name, out, cap, maxc);
+}
+/* shown name of a recorded man / vehicle type */
+static void unit_text(char type, const char *name, char *out, size_t cap, size_t maxc)
+{
+    if (!name[0] || !strcmp(name, "-")) { snprintf(out, cap, "-"); return; }
+    char key[160], plain[NAME_MAX_];
+    snprintf(key, sizeof key, "%s%s", type == 'h' ? "desc/human/" : "desc/entity/", name);
+    plain_name(name, plain, sizeof plain);
+    clean_name(loc_or(key, plain), out, cap, maxc);
+}
+static const char *army_text(const char *code)
+{
+    static const struct { const char *c, *n; } a[] = { { "ig", "IMPERIAL GUARD" }, { "tg", "TRAITOR GUARD" }, { "sm", "SPACE MARINES" }, { "csm", "CHAOS SPACE MARINES" } };
+    for (size_t i = 0; i < sizeof a / sizeof a[0]; i++) if (!_stricmp(code, a[i].c)) return a[i].n;
+    return code[0] ? code : "-";
+}
+/* text of a session string, "" when it does not look like one */
+static void ses_text(const uint8_t *s, char *out, size_t cap)
+{
+    const MsString *m = (const MsString *)s;
+    const char *t = ms_text(m, cap - 1);
+    out[0] = 0;
+    if (!t || !m->size || m->size >= cap || (m->cap > 15 && IsBadReadPtr(t, m->size + 1))) return;
+    memcpy(out, t, m->size); out[m->size] = 0;
+}
+
+/* map point (exe 1.069; every read is checked: a name that is not "point_<c>_<r>" is not used) */
+#define O_PT_NAME 0x08                                  /* std::string */
+#define O_PT_LAND 0x28                                  /* name object: the world type */
+#define TH_MAXPTS 128
+static struct { const uint8_t *ses; int games, how; char name[WORLD_MAX_], text[96]; } g_th;
+
+/* The world the THEATRE box names: 1 the point chosen on the map (the world about to be fought over, or the last one),
+   2 the last battle on record, 3 the player's headquarters; 0 = GEM CampaignLink gives no names (the box shows "-").
+   The points are walked only when the answer changes. */
+static int theatre_world(const uint8_t *ses, int games, char *out, size_t cap)
+{
+    char w[WORLD_MAX_] = "", land[16] = "", nm[32], t[WORLD_MAX_];
+    int how = 0;
+    if (!g_clTried) worlds_fill(NULL);
+    snprintf(out, cap, "-");
+    if (!g_clName || !ses) return 0;
+    if (g_clName(ses, NULL, w, (int)sizeof w) > 0 && w[0]) how = 1;
+    else if (g_clWorld && g_clWorld(ses, -1, w, (int)sizeof w, NULL) > 0 && w[0]) how = 2;
+    else if (g_nbat > 0 && g_bat[g_nbat - 1].world[0]) { snprintf(w, sizeof w, "%s", g_bat[g_nbat - 1].world); how = 2; }
+    w[WORLD_MAX_ - 1] = 0;
+    if (g_th.ses == ses && g_th.how && ((how && g_th.how == how && !strcmp(g_th.name, w)) || (!how && g_th.how == 3 && g_th.games == games))) {
+        snprintf(out, cap, "%s", g_th.text);
+        return g_th.how;
+    }
+    const uint8_t *pb = PTR(ses, O_SES_POINTS), *pe = PTR(ses, O_SES_POINTS + 8), *at = NULL;
+    if (pb && pe >= pb && O_PT_SIZE && (size_t)(pe - pb) % O_PT_SIZE == 0 && (size_t)(pe - pb) <= 512 * (size_t)O_PT_SIZE) {
+        static int col[TH_MAXPTS]; static char mine[TH_MAXPTS]; static const uint8_t *pt[TH_MAXPTS];
+        int n = 0, row;
+        for (; pb < pe && n < TH_MAXPTS; pb += O_PT_SIZE) {
+            ses_text(pb + O_PT_NAME, nm, sizeof nm);
+            if (sscanf(nm, "point_%d_%d", &col[n], &row) != 2) continue;
+            if (how) {                                  /* which point carries that name */
+                t[0] = 0;
+                if (g_clName(ses, nm, t, (int)sizeof t) > 0 && !strcmp(t, w)) { at = pb; break; }
+                continue;
+            }
+            const MsString *o = (const MsString *)(pb + O_PT_OWNER + NAMEOBJ_STR);
+            const char *ot = ms_text(o, 64);
+            mine[n] = ot && o->size == 1 && ot[0] == 'a';
+            pt[n++] = pb;
+        }
+        if (!how) {
+            int h = hq_index(n, col, mine);
+            if (h >= 0) {
+                ses_text(pt[h] + O_PT_NAME, nm, sizeof nm);
+                if (g_clName(ses, nm, w, (int)sizeof w) > 0 && w[0]) { at = pt[h]; how = 3; }
+            }
+        }
+    }
+    if (!how) return 0;
+    if (at) {
+        ses_text(at + O_PT_LAND + NAMEOBJ_STR, land, sizeof land);
+        for (char *p = land; *p; p++) if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || *p == '_')) { land[0] = 0; break; }
+    }
+    g_th.ses = ses; g_th.games = games; g_th.how = how;
+    snprintf(g_th.name, sizeof g_th.name, "%s", w);
+    theatre_text(w, land, g_th.text, sizeof g_th.text);
+    logf_("page: theatre world \"%s\" (%s%s)", g_th.text, how == 1 ? "the point chosen on the map" : how == 2 ? "the last battle on record" : "the headquarters",
+          at ? "" : "; its map point was not found, no world type");
+    snprintf(out, cap, "%s", g_th.text);
+    return how;
+}
+
+/* the army and the campaign counters now; with rows = 1 also the squad table (g_rows) and the tag history. 0 = not readable yet */
+static int snap_now(void *view, Snap *sn, int rows, int *nrowsOut, int *squadsOut, int *emptyOut, int *bestCostOut, char *bestType, char *bestName)
+{
+    memset(sn, 0, sizeof *sn);
+    if (!g_okSession || !squads_ready()) return 0;
+    const uint8_t *ses = (const uint8_t *)view + O_VIEW_SESSION;
+    sn->games = I32(ses, O_SES_GAMES); sn->won = I32(ses, O_SES_WON);
+    sn->kind = g_okAttack ? (U8(ses, O_SES_ATTACK) ? 'a' : 'd') : 0;
+    if (sn->games < 0 || sn->games > 100000 || sn->won < 0 || sn->won > sn->games) return 0;
+    const uint8_t *pb = PTR(ses, O_SES_POINTS), *pe = PTR(ses, O_SES_POINTS + 8);
+    if (pb && pe >= pb && (size_t)(pe - pb) % O_PT_SIZE == 0 && (size_t)(pe - pb) <= 512 * (size_t)O_PT_SIZE)
+        for (; pb < pe; pb += O_PT_SIZE) {
+            const MsString *o = (const MsString *)(pb + O_PT_OWNER + NAMEOBJ_STR);
+            const char *ot = ms_text(o, 64);
+            sn->points++;
+            if (ot && o->size == 1 && ot[0] == 'a') sn->ground++;                    /* team "a" = the player */
+        }
+    if (!sn->points) return 0;                                            /* 0.15: no map yet = the empty session a page starts with, not a campaign */
+    if (g_okFields) { ses_text(ses + O_SES_NAME, sn->name, sizeof sn->name); if (!sn->name[0]) return 0; }
+    if (!sn->name[0]) strcpy(sn->name, "campaign");
+    int nrows = 0, squads = 0, empty = 0, bestCost = 0;
+    uint8_t *b = PTR(g_squads, SQ_VEC), *e = PTR(g_squads, SQ_VEC + 8);
+    if (!b || e < b || (size_t)(e - b) % O_REC_SIZE || (size_t)(e - b) / O_REC_SIZE > 4096) return 0;
+    for (uint8_t *r = b; r < e; r += O_REC_SIZE) {
+        uint32_t *mb, *me;
+        if (!members_of(r, &mb, &me)) continue;
+        CmRow row; memset(&row, 0, sizeof row);
+        row.rec = r; row.id = I32(r, 0); row.order = (int)((r - b) / O_REC_SIZE); row.stage = g_okRec ? I32(r, O_REC_STAGE) : 0;
+        int any = 0;
+        char un[NAME_MAX_]; rec_unit_name(r, un, sizeof un);
+        int ne = not_emp(un);                                             /* 0.17: an ammo crate / trailer is no emplacement */
+        for (uint32_t *m = mb; m < me; m++) {
+            if (*m == 0xFFFFFFFFu) { row.places++; continue; }             /* an empty place: a man lost and not replaced */
+            any = 1;
+            uint8_t *a = actor_by_id(m);
+            if (!a) { sn->unres++; continue; }
+            uint8_t f = U8(a, O_ENT_FLAGS);
+            if (f & ENT_VEHICLE) {
+                int em = !ne && has_tag(a, cfg_emptag);
+                char ty, nm[NAME_MAX_]; unit_token(a, &ty, nm);
+                if (em && not_emp(nm)) em = 0;
+                if (is_spawner(nm)) ;                                      /* 0.18: a crate / trailer / spawner body inside a real squad: not counted */
+                else if (em) row.emp++; else row.veh++;
+            } else if (f & ENT_HUMAN) row.men++;
+            uint8_t *st = PTR(a, O_STATS);
+            if (st) { row.inf += I32(st, STAT_INF); row.vk += I32(st, STAT_VEH); }
+            if (rows && g_okTags) {
+                Hist h; container_hist(a + o_tags, &h, NULL, NULL);
+                if (h.battles > row.battles) row.battles = h.battles;
+                if (h.kcost > bestCost) { bestCost = h.kcost; *bestType = h.ktype; memcpy(bestName, h.kname, NAME_MAX_); }
+            }
+        }
+        if (!any) continue;                                               /* an emptied record: the engine does not save it either */
+        empty += row.places;
+        row.places += row.men;                                            /* places for men = living men + empty places */
+        int sp = is_spawner(un);                                          /* 0.16: a call-in is no vehicle */
+        squads++; sn->men += row.men; sn->veh += sp ? 0 : row.veh; sn->emp += sp ? 0 : row.emp; sn->kinf += row.inf; sn->kveh += row.vk;
+        if (rows && nrows < CM_MAXSQ) g_rows[nrows++] = row;
+    }
+    if (rows) { *nrowsOut = nrows; *squadsOut = squads; *emptyOut = empty; *bestCostOut = bestCost; }
+    sn->squads = squads;
+    sn->valid = 1;
+    return 1;
+}
+
+/* 0.21: the member ids of the vehicles in the army now, against the lost vehicles of battle n. 1 = the record changed */
+static int hulls_back(int n)
+{
+    static uint32_t ids[4096];
+    int k = 0;
+    uint8_t *b = PTR(g_squads, SQ_VEC), *e = PTR(g_squads, SQ_VEC + 8);
+    if (!b || e < b || (size_t)(e - b) % O_REC_SIZE || (size_t)(e - b) / O_REC_SIZE > 4096) return 0;
+    for (uint8_t *r = b; r < e; r += O_REC_SIZE) {
+        uint32_t *mb, *me;
+        if (!members_of(r, &mb, &me)) continue;
+        for (uint32_t *m = mb; m < me; m++) {
+            uint8_t *a = actor_by_id(m);
+            if (a && (U8(a, O_ENT_FLAGS) & ENT_VEHICLE) && k < 4096) ids[k++] = *m;
+        }
+    }
+    return hulls_core(n, ids, k);
+}
+
+/* looks at the army on page events (at most 5 times a second): this is what notices a fought battle and writes the record */
+static Settle g_settle;
+static int g_bindSeen, g_armyOf;                           /* 0.20: g_armyOf = the battle whose army numbers are still to come */
+static Snap g_armyBase;
+static void observe(void *view, int atBind)
+{
+    Snap cur;
+    int loaded = 0;
+    ULONGLONG t = GetTickCount64();
+    if (atBind) g_bindSeen = 1;                                           /* 0.15: a page is bound before its campaign is loaded: the bind is remembered */
+    if (!cfg_record || (!atBind && t - g_observedAt < 200)) return;
+    g_observedAt = t;
+    if (!snap_now(view, &cur, 0, NULL, NULL, NULL, NULL, NULL, NULL)) return;
+    if (strcmp(cur.name, g_storeName)) {                                  /* another campaign (or the first look) */
+        store_load(cur.name);
+        EnterCriticalSection(&g_accLock);                                 /* 0.15: the kill hook's data stays: it knows its campaign */
+        memset(g_storeName, 0, sizeof g_storeName); strncpy(g_storeName, cur.name, sizeof g_storeName - 1);
+        LeaveCriticalSection(&g_accLock);
+        g_blPage = g_flPage = 0; loaded = 1; memset(&g_settle, 0, sizeof g_settle); g_armyOf = 0;
+        VLOG(20, "record: campaign \"%s\": %d battles and %d losses on file", cur.name, g_nbat, g_nfall);
+    }
+    if (g_last.valid && cur.games > g_last.games) {                       /* a battle is back */
+        /* 0.20: written at once. Its losses and kills are the kill hook's and need no army. Waiting for the army (0.15) lost a whole
+           battle when the player left the campaign before the page had looked again (Alex, Dec 11 2026). The army's numbers follow below. */
+        if (cur.unres || !cur.squads) logf_("record: battle %d is back before the army (it reads %d squads, %d men, %d vehicles, %d members not there yet) - written now, the army's numbers follow",
+                                            cur.games, cur.squads, cur.men, cur.veh, cur.unres);
+        g_armyOf = cur.games; g_armyBase = g_last; memset(&g_settle, 0, sizeof g_settle);
+    }
+    int ab = g_bindSeen;
+    g_bindSeen = 0;
+    int ch = observe_core(&cur, (long long)time(NULL), ab);
+    Battle *nb = g_nbat ? &g_bat[g_nbat - 1] : NULL;
+    if (g_armyOf && (!nb || nb->n != g_armyOf || cur.games != g_armyOf)) g_armyOf = 0;
+    int hp = hull_pending(cur.games);                                     /* 0.21: lost vehicles not yet checked against the army (also from an earlier session) */
+    if ((g_armyOf || hp) && settle_step(&g_settle, &cur, t)) {            /* the army has loaded and stands still */
+        if (hp && cur.squads && hulls_back(cur.games)) { ch |= 1; g_flPage = 0; }
+        if (g_armyOf) {                                                   /* 0.20: the newest battle's army */
+            int kinf = nb->kinf, kveh = nb->kveh;
+            if (nb->check == 4) {                                         /* a battle the kill hook did not see: its kills are the counters' */
+                kinf = cur.kinf > g_armyBase.kinf ? cur.kinf - g_armyBase.kinf : 0;
+                kveh = cur.kveh > g_armyBase.kveh ? cur.kveh - g_armyBase.kveh : 0;
+            }
+            if (nb->men1 != cur.men || nb->veh1 != cur.veh || nb->kinf != kinf || nb->kveh != kveh) { nb->men1 = cur.men; nb->veh1 = cur.veh; nb->kinf = kinf; nb->kveh = kveh; ch |= 1; }
+            VLOG(20, "record: battle %d: the army has loaded (men %d -> %d, vehicles %d -> %d)", nb->n, nb->men0, nb->men1, nb->veh0, nb->veh1);
+            g_armyOf = 0;
+        }
+    }
+    atBind = ab;
+    if (atBind || loaded || (ch & 3) == 3) {                              /* 0.10: battles without a world ask GEM CampaignLink */
+        int nw = worlds_fill((const uint8_t *)view + O_VIEW_SESSION);
+        if (nw) { ch |= 1; VLOG(40, "worlds: %d battle(s) of the record got their world from GEM CampaignLink", nw); }
+    }
+    if ((ch & 3) == 3) {
+        const Battle *b = &g_bat[g_nbat - 1];
+        int named = 0, withSquad = 0, withPic = 0;
+        for (int i = g_nfall - 1; i >= 0 && g_fall[i].n == b->n; i--) { named++; withSquad += strcmp(g_fall[i].squad, "-") != 0; withPic += strcmp(g_fall[i].pic, "-") != 0; }
+        logf_("record: battle %d %s | %s | world %s | lost by the kill log: %d men, %d vehicles, %d emplacements | army (not used for losses, spawners left out) men %d -> %d, vehicles %d -> %d | ground %d -> %d | kills %d / %d (from the %s) | %d cards of the fallen (%d with their squad, %d with a portrait)",
+              b->n, b->won ? "won" : "lost", b->kind == 'a' ? "attack" : b->kind == 'd' ? "defence" : "attack / defence not known", b->world[0] ? b->world : "not known", lost_men(b), lost_veh(b), lost_emp(b), b->men0, b->men1, b->veh0, b->veh1, b->ground0, b->ground1, b->kinf, b->kveh,
+              b->check == 2 ? "kill hook" : "counters", named, withSquad, withPic);
+        g_blPage = g_flPage = 0;
+    }
+    if (ch & 4) VLOG(20, "record: kill hook data dropped - the page came back with no new battle result");
+    if ((ch & 1) && !store_save(cur.name)) LOG_CAPPED(3, "record: could not write the record file in %s", g_storeDir);
+}
+
+/* ---- layout variant ---- */
+static BOOL CALLBACK enum_win(HWND w, LPARAM lp)
+{
+    DWORD pid = 0; RECT r; int *best = (int *)lp;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(w) || !GetClientRect(w, &r)) return TRUE;
+    int cw = r.right - r.left, ch = r.bottom - r.top;
+    if ((long long)cw * ch > (long long)best[0] * best[1]) { best[0] = cw; best[1] = ch; }
+    return TRUE;
+}
+/* the wide page needs the campaign view of a 2560 x 1440 screen (about 2510 x 765); anything smaller gets the compact one,
+   made for 1920 x 1080 (about 1870 x 550) */
+static void choose_layout(void *view)
+{
+    char small[56]; snprintf(small, sizeof small, "%s_s", cfg_panel);
+    uint8_t *wide = find_child(view, cfg_panel), *cmp = find_child(view, small);
+    int sz[2] = { 0, 0 };
+    EnumWindows(enum_win, (LPARAM)sz);
+    int useSmall = cfg_layout == 2 || (cfg_layout != 1 && sz[0] > 0 && (sz[0] < 2480 || sz[1] < 1390));
+    if (useSmall && !cmp) useSmall = 0;
+    if (!useSmall && !wide && cmp) useSmall = 1;
+    g_layoutView = view; g_small = useSmall;
+    strcpy(g_sfx, useSmall ? "_s" : "");
+    g_page = useSmall ? cmp : wide;
+    pics_forget();
+    g_sqRows = g_blRows = g_flRows = 0;
+    if (g_page) {
+        char id[24];
+        for (int i = 1; i <= CM_MAXCARDS; i++) {
+            snprintf(id, sizeof id, "cm_sc%02d", i); if (g_sqRows == i - 1 && page_child(id)) g_sqRows = i;
+            snprintf(id, sizeof id, "cm_bn%02d", i); if (g_blRows == i - 1 && page_child(id)) g_blRows = i;
+            snprintf(id, sizeof id, "cm_fc%02d", i); if (g_flRows == i - 1 && page_child(id)) g_flRows = i;
+        }
+    }
+    if (!g_sqRows) g_sqRows = 1;
+    if (!g_blRows) g_blRows = 1;
+    if (!g_flRows) g_flRows = 1;
+    VLOG(12, "page: game window %d x %d -> %s layout (Layout=%d): %d squad cards, %d battle rows, %d cards of the fallen%s", sz[0], sz[1],
+         useSmall ? "compact" : "wide", cfg_layout, g_sqRows, g_blRows, g_flRows, g_page ? "" : " | NO page of that name in the layout");
+}
+
+/* ---- squad pick ---- */
+static uint8_t *find_portrait(uint8_t *dlg, int squad, int depth, int *budget)
+{
+    if (!dlg || depth > 32 || --*budget < 0) return NULL;
+    void **vt = VT(dlg);
+    if ((vt == V_VETP || vt == V_STAGEP) && I32(dlg, O_PORTRAIT_SQUAD) == squad) return dlg;
+    uint8_t **b = (uint8_t **)PTR(dlg, O_DLG_KIDS), **e = (uint8_t **)PTR(dlg, O_DLG_KIDS + 8);
+    if (!b || e < b || (size_t)(e - b) > 4096) return NULL;
+    for (; b < e; b++) { uint8_t *r = find_portrait(*b, squad, depth + 1, budget); if (r) return r; }
+    return NULL;
+}
+/* selects a squad as a click on its portrait would: SelectPortrait(view, portrait, 1). A squad whose portrait widget is not in
+   the page's tree is shown in the inspector alone (ShowSquad), with nothing selected on the army page. */
+static void select_squad(void *view, int squad)
+{
+    if (!cfg_select || squad < 0 || !squads_ready() || !squad_record(squad)) return;
+    int budget = 40000;
+    LARGE_INTEGER t0, t1, fq; QueryPerformanceCounter(&t0);
+    uint8_t *mainp = find_child(view, cfg_main);
+    uint8_t *p = (g_okKids && mainp) ? find_portrait(mainp, squad, 0, &budget) : NULL;
+    if (!p && g_okKids) p = find_portrait(view, squad, 0, &budget);
+    QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&fq);
+    if (p) {
+        ((SelectPortraitFn)g_selectPortrait)(view, p, 1);
+        g_pickSquad = -1;
+        VLOG(40, "select: squad %d through its portrait (%d dialogs walked, %lld microseconds)", squad, 40000 - budget,
+             fq.QuadPart ? (long long)((t1.QuadPart - t0.QuadPart) * 1000000 / fq.QuadPart) : -1LL);
+        return;
+    }
+    uint8_t *insp = PTR(view, O_VIEW_INSP);
+    if (!insp || !g_okMember || VT(insp) != V_INSP) { LOG_CAPPED(3, "select: squad %d has no portrait on the army page and the inspector is not the known one - not selected", squad); return; }
+    if (PTR(view, O_VIEW_SEL)) ((SelectPortraitFn)g_selectPortrait)(view, NULL, 0);
+    int32_t id = squad;
+    ((ShowSquadFn)g_showSquad)(insp, &id);
+    g_pickSquad = squad;
+    VLOG(40, "select: squad %d has no portrait widget (%s) - shown in the inspector alone", squad, g_okKids ? "not in the page's tree" : "child list not known");
+}
+
+static void fill_page(void *view, int selSquad)
+{
+    char buf[256], nm[96], t[64], id[24], path[200], code[20];
+    int nrows = 0, squads = 0, empty = 0, bestCost = 0, top = -1; char bestType = 0, bestName[NAME_MAX_] = "";
+    Snap sn;
+    int ok = snap_now(view, &sn, 1, &nrows, &squads, &empty, &bestCost, &bestType, bestName);
+    /* header and theatre */
+    if (g_okSession && g_okFields) {
+        const uint8_t *ses = (const uint8_t *)view + O_VIEW_SESSION;
+        char name[64], army[64], enemy[64], diff[64], world[96], sector[96], grade[48];
+        ses_text(ses + O_SES_NAME, name, sizeof name);
+        ses_text(ses + O_SES_ARMY + NAMEOBJ_STR, army, sizeof army);
+        ses_text(ses + O_SES_ENEMY + NAMEOBJ_STR, enemy, sizeof enemy);
+        ses_text(ses + O_SES_DIFF + NAMEOBJ_STR, diff, sizeof diff);
+        world_of(name, world, sizeof world, sector, sizeof sector, grade, sizeof grade);
+        theatre_world(ses, I32(ses, O_SES_GAMES), world, sizeof world);     /* 0.12: a real world, or "-"; the sector stays made up */
+        {   /* 0.13: tithe grade = the economy level of the campaign */
+            static const char *const lk[] = { "resources/low", "resources/standard", "resources/high", "resources/very_high" };
+            static int lastRes = -2;
+            int res = g_okRes ? I32(ses, O_SES_RES) : -1;
+            tithe_text(res, res >= 0 && res <= 3 ? loc(lk[res]) : NULL, grade, sizeof grade);
+            if (res != lastRes) { lastRes = res; logf_("page: tithe grade \"%s\" (resources level %d)", grade, res); }
+        }
+        for (char *p = name; *p; p++) if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 32);
+        for (char *p = diff; *p; p++) if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 32);
+        set_text(view, "cm_h_name", name[0] ? name : "-");
+        snprintf(buf, sizeof buf, "%s  //  %s  //  %s", army_text(army), army_text(enemy), diff[0] ? diff : "-");
+        set_text(view, "cm_h_sides", buf);
+        set_text(view, "cm_d_world", world); set_text(view, "cm_d_sector", sector); set_text(view, "cm_d_grade", grade);
+        set_text(view, "cm_d_garrison", army_text(army)); set_text(view, "cm_d_threat", col(buf, sizeof buf, C_ORANGE, army_text(enemy)));
+        /* the two sides' flags, as the engine names them for the army page */
+        path[0] = 0; if (pic_code(army, code, sizeof code)) snprintf(path, sizeof path, "/interface/pages/main/dynamic_campaign/flag_%s", code);
+        set_pic("cm_flag_a", path, NULL);
+        path[0] = 0; if (pic_code(enemy, code, sizeof code)) snprintf(path, sizeof path, "/interface/pages/main/dynamic_campaign/flag_%s", code);
+        set_pic("cm_flag_e", path, NULL);
+    }
+    /* tiles */
+    int fallen = 0, vlost = 0, elost = 0;
+    lost_total(&fallen, &vlost, &elost);
+    if (ok) {
+        set_int(view, "cm_t_battles", sn.games); set_int(view, "cm_t_won", sn.won); set_int(view, "cm_t_lost", sn.games - sn.won);
+        if (sn.points) snprintf(buf, sizeof buf, "%d/%d", sn.ground, sn.points); else strcpy(buf, "-");
+        set_text(view, "cm_t_ground", buf);
+        set_int(view, "cm_t_kills", sn.kinf + sn.kveh); set_int(view, "cm_t_service", sn.men);
+    }
+    set_int(view, "cm_t_fallen", fallen); set_int(view, "cm_t_vehlost", vlost); set_int(view, "cm_t_emplost", elost);
+    /* force */
+    for (int i = 0; i < nrows; i++) if (g_rows[i].inf + g_rows[i].vk > 0 && (top < 0 || g_rows[i].inf + g_rows[i].vk > g_rows[top].inf + g_rows[top].vk)) top = i;
+    set_int(view, "cm_army_squads", squads); set_int(view, "cm_army_men", sn.men); set_int(view, "cm_army_veh", sn.veh); set_int(view, "cm_army_emp", sn.emp);
+    set_int(view, "cm_army_empty", empty); set_int(view, "cm_army_inf", sn.kinf); set_int(view, "cm_army_vehk", sn.kveh);
+    if (top >= 0) {
+        entry_name(g_rows[top].rec, nm, sizeof nm, 30);
+        snprintf(buf, sizeof buf, "%s (%d)", nm[0] ? nm : "?", g_rows[top].inf + g_rows[top].vk);
+        set_text(view, "cm_army_top", buf);
+    } else set_text(view, "cm_army_top", "-");
+    if (bestCost > 0) { unit_text(bestType, bestName, nm, sizeof nm, 30); snprintf(buf, sizeof buf, "%s (%d)", nm, bestCost); set_text(view, "cm_army_best", buf); }
+    else set_text(view, "cm_army_best", "-");
+    /* battle log, newest first */
+    g_blPage = pg_clamp(g_blPage, g_nbat, g_blRows);
+    for (int i = 0; i < g_blRows; i++) {
+        int k = g_nbat - 1 - (g_blPage * g_blRows + i);
+        const Battle *b = k >= 0 ? &g_bat[k] : NULL;
+        /* 0.15: number, date, result, world and nothing else (Alex, Dec 9 2026: "battle log is too congested") */
+        if (!b) { static const char *c[] = { "cm_bn", "cm_bd", "cm_br", "cm_bw", "cm_bx" }; for (int j = 0; j < 5; j++) set_row(view, c[j], i + 1, " "); continue; }
+        snprintf(buf, sizeof buf, "%d", b->n); set_row(view, "cm_bn", i + 1, buf);
+        battle_date(b->at, buf, sizeof buf); set_row(view, "cm_bd", i + 1, buf);
+        set_row(view, "cm_br", i + 1, col(buf, sizeof buf, b->won ? C_YELLOW : C_RED, b->won ? loc_or(LK "gem_cm_victory", "VICTORY") : loc_or(LK "gem_cm_defeat", "DEFEAT")));
+        set_row(view, "cm_bw", i + 1, b->world[0] ? b->world : "-");
+        set_row(view, "cm_bx", i + 1, b->kind == 'a' ? loc_or(LK "gem_cm_b_attack", "Attack") : b->kind == 'd' ? loc_or(LK "gem_cm_b_defence", "Defence") : "-");   /* 0.23 */
+    }
+    snprintf(buf, sizeof buf, "%d / %d", g_blPage + 1, pg_pages(g_nbat, g_blRows)); set_text(view, "cm_bpage", buf);
+    set_text(view, "cm_bnote", g_nbat ? " " : loc_or(LK "gem_cm_nolog", "No battle on record yet. Battles are recorded from the first one fought with this version."));
+    /* the fallen: one card each, newest first */
+    g_flPage = pg_clamp(g_flPage, g_nfall, g_flRows);
+    for (int i = 0; i < g_nfall; i++) g_ford[i] = g_nfall - 1 - i;
+    if (g_fsort && g_nfall > 1) qsort(g_ford, (size_t)g_nfall, sizeof g_ford[0], fl_cmp);
+    {
+        static const char *fk[3] = { LK "gem_cm_fsort0", LK "gem_cm_sort1", LK "gem_cm_sort2" };
+        static const char *ff[3] = { "Newest first", "Most kills", "Most battles" };
+        set_text(view, "cm_fsort", loc_or(fk[g_fsort % 3], ff[g_fsort % 3]));
+    }
+    for (int i = 0; i < g_flRows; i++) {
+        int at = g_flPage * g_flRows + i;
+        const Fallen *f = at < g_nfall ? &g_fall[g_ford[at]] : NULL;
+        snprintf(id, sizeof id, "cm_fc%02d", i + 1);
+        uint8_t *card = page_child(id);
+        if (card) dlg_set_visible(card, f != NULL);
+        snprintf(id, sizeof id, "cm_fp%02d", i + 1);
+        if (!f) { set_pic(id, "", NULL); continue; }
+        int hasSquad = f->squad[0] && strcmp(f->squad, "-");
+        unit_text(f->type, f->name, nm, sizeof nm, 22);
+        if (f->pname[0] && cfg_names) {                                   /* 0.19: class, then his own name; both together at most 43 characters */
+            int cc = 0; for (const char *p = nm; *p; p++) if (((uint8_t)*p & 0xC0) != 0x80) cc++;
+            char pn[PNAME_MAX_ + 8], l1[160], l2[160];
+            clean_name(f->pname, pn, sizeof pn, (size_t)(cc < 25 ? 38 - cc : 13));
+            col(l1, sizeof l1, C_RED, nm); col(l2, sizeof l2, C_PALE, pn);
+            snprintf(buf, sizeof buf, "%s  %s", l1, l2);
+            set_row(view, "cm_fu", i + 1, buf);
+        } else set_row(view, "cm_fu", i + 1, col(buf, sizeof buf, C_RED, nm));
+        if (hasSquad) entry_text(f->squad, nm, sizeof nm, 26);
+        else snprintf(nm, sizeof nm, "%s", f->type == 'v' ? loc_or(LK "gem_cm_f_vehicle", "Vehicle") : f->type == 'e' ? loc_or(LK "gem_cm_f_emplacement", "Emplacement")
+                                                              : loc_or(LK "gem_cm_f_man", "Infantry"));
+        set_row(view, "cm_fq", i + 1, nm);
+        snprintf(buf, sizeof buf, "%d", f->kills); set_row(view, "cm_fk", i + 1, buf);
+        snprintf(buf, sizeof buf, "%d", f->battles); set_row(view, "cm_fs", i + 1, buf);
+        snprintf(buf, sizeof buf, "%d", f->n); set_row(view, "cm_fb", i + 1, buf);
+        /* 0.22 (Alex, Dec 12 2026): longer on the wide page: whole up to 31 characters, else 28 and "..." (the compact page keeps 18) */
+        unit_text(f->ktype, f->killer, nm, sizeof nm, g_small ? 18 : 31);
+        if (!g_small && strlen(nm) > 3 && !strcmp(nm + strlen(nm) - 3, "...")) unit_text(f->ktype, f->killer, nm, sizeof nm, 28);
+        set_row(view, "cm_fy", i + 1, nm);
+        /* his own portrait, else his squad's, else the game's placeholder */
+        path[0] = 0;
+        if (f->type == 'h' && f->pic[0] && strcmp(f->pic, "-")) snprintf(path, sizeof path, "/interface/scene/portrait/%s", f->pic);
+        else if (hasSquad) snprintf(path, sizeof path, "/interface/scene/portrait_squad/%s", f->squad);
+        set_pic(id, path[0] ? path : "/interface/scene/portrait_squad/placeholder", "/interface/scene/portrait_squad/placeholder");
+    }
+    snprintf(buf, sizeof buf, "%d / %d", g_flPage + 1, pg_pages(g_nfall, g_flRows)); set_text(view, "cm_fpage", buf);
+    set_text(view, "cm_fnote", g_nfall ? " " : loc_or(LK "gem_cm_nofallen", "No loss on record."));
+    /* squads: one card each, one page */
+    qsort(g_rows, (size_t)nrows, sizeof g_rows[0], cm_cmp);
+    g_nrows = nrows;
+    g_cmPage = pg_clamp(g_cmPage, nrows, g_sqRows);
+    for (int i = 0; i < g_sqRows; i++) {
+        int k = g_cmPage * g_sqRows + i;
+        const CmRow *r = k < nrows ? &g_rows[k] : NULL;
+        snprintf(id, sizeof id, "cm_sc%02d", i + 1);
+        uint8_t *card = page_child(id);
+        if (card) dlg_set_visible(card, r != NULL);
+        snprintf(id, sizeof id, "cm_sp%02d", i + 1);
+        char mk[24]; snprintf(mk, sizeof mk, "cm_sx%02d", i + 1);
+        if (!r) { set_pic(id, "", NULL); set_pic(mk, "", NULL); continue; }
+        set_pic(mk, r->id == selSquad ? MARK_ON : MARK_OFF, NULL);
+        entry_name(r->rec, nm, sizeof nm, 32); if (!nm[0]) snprintf(nm, sizeof nm, "#%d", r->id);     /* 0.9: 32, the SELECT button's width went to the name */
+        set_row(view, "cm_n", i + 1, r->id == selSquad ? col(buf, sizeof buf, C_YELLOW, nm) : nm);
+        set_row(view, "cm_s", i + 1, slot_label(r->stage));
+        snprintf(t, sizeof t, "%d/%d", r->men, r->places);
+        set_row(view, "cm_m", i + 1, r->men < r->places ? col(buf, sizeof buf, C_ORANGE, t) : t);
+        snprintf(buf, sizeof buf, "%d", r->battles); set_row(view, "cm_b", i + 1, buf);
+        snprintf(buf, sizeof buf, "%d / %d", r->inf, r->vk); set_row(view, "cm_k", i + 1, buf);
+        squad_pic(r->rec, path, sizeof path); set_pic(id, path, NULL);
+    }
+    snprintf(buf, sizeof buf, "%d / %d", g_cmPage + 1, pg_pages(nrows, g_sqRows)); set_text(view, "cm_page", buf);
+    {
+        static const char *sk[4] = { LK "gem_cm_sort0", LK "gem_cm_sort1", LK "gem_cm_sort2", LK "gem_cm_sort3" };
+        static const char *sf[4] = { "Army order", "Most kills", "Most battles", "Under strength first" };
+        set_text(view, "cm_sort", loc_or(sk[g_sort & 3], sf[g_sort & 3]));
+    }
+    VLOG(40, "page: campaign \"%s\" | army: %d squads %d men %d vehicles %d emplacements %d empty places, kills %d / %d | record: %d battles, %d losses | pages %d / %d / %d",
+         ok ? sn.name : "not readable", squads, sn.men, sn.veh, sn.emp, empty, sn.kinf, sn.kveh, g_nbat, g_nfall, g_cmPage + 1, g_blPage + 1, g_flPage + 1);
+}
+
+static uint8_t *g_shownSel; static int g_shownSquad = -2; static uint32_t g_shownMember; static ULONGLONG g_shownAt;
+
+/* shows / hides the page and fills it for the view's selected portrait */
+static void refresh(void *view, int force)
+{
+    if (!cfg_page || !view || VT(view) != V_VIEW) return;
+    observe(view, 0);
+    if (g_layoutView != view) choose_layout(view);
+    char small[56]; snprintf(small, sizeof small, "%s_s", cfg_panel);
+    uint8_t *panel = find_child(view, g_small ? small : cfg_panel), *other = find_child(view, g_small ? cfg_panel : small);
+    if (!panel) { g_page = NULL; LOG_CAPPED(2, "page: no \"%s\" panel on the campaign page - the mod's DynamicCampaignOverview.xml is not the one with the combat log", g_small ? small : cfg_panel); return; }
+    if (g_page != panel) { g_page = panel; pics_forget(); }
+    if (other) dlg_set_visible(other, 0);
+    dlg_set_visible(panel, g_open);
+    if (cfg_hidemain) {                                 /* the army page is hidden while the log is open: nothing behind it to click */
+        uint8_t *mainp = find_child(view, cfg_main);
+        if (!mainp) LOG_CAPPED(2, "page: no \"%s\" panel - the army page stays under the combat log", cfg_main);
+        else if (dlg_visible(mainp) == (g_open != 0)) { dlg_set_visible(mainp, !g_open); VLOG(20, "page: army page %s", g_open ? "hidden" : "shown again"); }
+    }
+    if (!g_open) return;
+    uint8_t *sel = PTR(view, O_VIEW_SEL);
+    int squad = -1;
+    if (sel) g_pickSquad = -1;
+    if (sel && (VT(sel) == V_VETP || VT(sel) == V_STAGEP || VT(sel) == V_PUP)) squad = I32(sel, O_PORTRAIT_SQUAD);
+    else if (!sel && g_pickSquad >= 0) squad = g_pickSquad;
+    uint32_t member = 0xFFFFFFFFu; const char *mlabel = NULL;
+    if (squad >= 0 && !selected_row(view, &member, &mlabel)) member = 0xFFFFFFFFu;
+    ULONGLONG now = GetTickCount64();
+    if (!force && sel == g_shownSel && squad == g_shownSquad && member == g_shownMember && now - g_shownAt < 1000) return;
+    g_shownSel = sel; g_shownSquad = squad; g_shownMember = member; g_shownAt = now;
+    fill_page(view, squad);
+
+    uint8_t *rec = (squad >= 0 && squads_ready()) ? squad_record(squad) : NULL;
+    if (!rec) {
+        set_text(view, "uh_title", loc_or(sel ? LK "gem_uh_new" : LK "gem_uh_none", sel ? "No history yet" : "Select a unit"));
+        set_text(view, "uh_battles", "-"); set_text(view, "uh_kills_inf", "-"); set_text(view, "uh_kills_veh", "-"); set_text(view, "uh_best", "-");
+        set_text(view, "uh_strength", "-"); set_text(view, "uh_slot", "-");
+        set_pic("cm_sel_pic", "", NULL); set_pic("cm_sel_man", "", NULL);
+        return;
+    }
+    SquadHist sh; squad_hist(rec, &sh);
+    char buf[256], path[200], nm[96];
+    /* 0.7: the squad's strength and stage, as on its card */
+    const CmRow *crow = NULL;
+    for (int i = 0; i < g_nrows && !crow; i++) if (g_rows[i].id == squad) crow = &g_rows[i];
+    if (crow) {
+        snprintf(buf, sizeof buf, "%d/%d", crow->men, crow->places);
+        set_text(view, "uh_strength", crow->men < crow->places ? col(nm, sizeof nm, C_ORANGE, buf) : buf);
+        set_text(view, "uh_slot", slot_label(crow->stage));
+    } else { set_text(view, "uh_strength", "-"); set_text(view, "uh_slot", "-"); }
+    /* a member row is selected and it is a living member of this squad: that man / vehicle alone */
+    uint8_t *one = NULL;
+    if (member != 0xFFFFFFFFu) {
+        uint32_t *mb, *me;
+        if (members_of(rec, &mb, &me)) for (uint32_t *id = mb; id < me && !one; id++) if (*id == member) one = actor_by_id(id);
+        if (one) { int n = sh.members; memset(&sh, 0, sizeof sh); sh.members = n; hist_add(one, &sh); }
+    }
+    /* title = the member row's text, or the name the portrait shows, or the squad's unit set name */
+    const char *title = one ? mlabel : NULL;
+    uint8_t *desc = (title && title[0]) || !sel ? NULL : find_child(sel, "description");
+    if (desc && VT(desc) == V_STEXT) title = ms_text((const MsString *)(desc + O_DLG_TEXT), 200);
+    if (!(title && title[0])) { entry_name(rec, nm, sizeof nm, 40); if (nm[0]) title = nm; }
+    set_text(view, "uh_title", title && title[0] ? title : loc_or(LK "gem_uh_title", "Unit history"));
+    snprintf(buf, sizeof buf, "%d", sh.battles); set_text(view, "uh_battles", buf);
+    snprintf(buf, sizeof buf, "%d", sh.inf);     set_text(view, "uh_kills_inf", buf);
+    snprintf(buf, sizeof buf, "%d", sh.veh);     set_text(view, "uh_kills_veh", buf);
+    if (sh.kcost > 0) {
+        char key[160], plain[NAME_MAX_];
+        snprintf(key, sizeof key, "%s%s", sh.ktype == 'h' ? "desc/human/" : "desc/entity/", sh.kname);
+        plain_name(sh.kname, plain, sizeof plain);
+        snprintf(buf, sizeof buf, "%s (%d)", loc_or(key, plain), sh.kcost);
+        set_text(view, "uh_best", buf);
+    } else set_text(view, "uh_best", "-");
+    /* the squad's portrait, and the selected man's own */
+    squad_pic(rec, path, sizeof path); set_pic("cm_sel_pic", path, NULL);
+    path[0] = 0;
+    if (one && VT(one) == V_HUMAN) { char pic[64]; breed_pic(one, pic, sizeof pic); if (strcmp(pic, "-")) snprintf(path, sizeof path, "/interface/scene/portrait/%s", pic); }
+    set_pic("cm_sel_man", path, NULL);
+    VLOG(60, "page: squad %d member %d (%d of %d members found) battles %d kills %d / %d best kill %s %d", squad, one ? (int)member : -1, sh.alive, sh.members, sh.battles, sh.inf, sh.veh,
+         sh.kcost > 0 ? sh.kname : "-", sh.kcost);
+}
+
+/* MSVC std::list node: next, prev, value ; notify-mapping value: command (int64), code, destination dialog */
+#define LIST_NEXT(node) (*(uint8_t **)(node))
+enum { NM_CMD = 0x10, NM_CODE = 0x18, NM_DST = 0x20 };
+static int notify_mapped_code(uint8_t *btn, void *view, uint32_t code)
+{
+    uint8_t *head = PTR(btn, O_DLG_NOTIFY);
+    if (!head) return 0;
+    int n = 0;
+    for (uint8_t *node = LIST_NEXT(head); node && node != head && n < 256; node = LIST_NEXT(node), n++) {
+        void *dst = PTR(node, NM_DST);
+        if ((!dst || dst == view) && *(int64_t *)(node + NM_CMD) == NOTIFY_ON_CLICK && U32(node, NM_CODE) == code) return 1;
+    }
+    return 0;
+}
+
+static int notify_mapped(uint8_t *btn, void *view) { return notify_mapped_code(btn, view, UH_CODE); }
+
+/* a page button's click -> the view's Notify with our code; 1 = the button is there */
+static int map_button(void *view, const char *id, uint32_t code)
+{
+    uint8_t *pb = find_child(view, id);
+    if (!pb || VT(pb) != V_FBTN) return 0;
+    if (!notify_mapped_code(pb, view, code)) { U8(pb, O_FBTN_FRAME) |= 1; g_notifyMap(pb, view, NOTIFY_ON_CLICK, code); }
+    return 1;
+}
+
+static AnyFn o_viewBind, o_viewNotify, o_viewUpdate, o_panelNotify[5], o_inspNotify;
+/* 0.8: a clickable picture of the page sends the code on a click (its class calls Notify(this, 7) itself) */
+static int map_click(void *view, const char *id, uint32_t code)
+{
+    uint8_t *d = find_child(view, id);
+    if (!d || !V_CPIC || VT(d) != V_CPIC) return 0;
+    if (!notify_mapped_code(d, view, code)) g_notifyMap(d, view, NOTIFY_ON_CLICK, code);
+    return 1;
+}
+
+static void *volatile g_view;                         /* the bound campaign view, for the inspector's clicks */
+static ULONGLONG g_convertAt;
+
+static void *hk_view_bind(void *view, void *a2, void *a3, void *a4)
+{
+    void *r = o_viewBind(view, a2, a3, a4);
+    if (!cfg_page || !view || VT(view) != V_VIEW) return r;
+    uint8_t *btn = find_child(view, cfg_button);
+    if (!btn || VT(btn) != V_FBTN) {
+        LOG_CAPPED(2, "page: no \"%s\" button on the campaign page - the mod's DynamicCampaignOverview.xml is not the one with the unit history", cfg_button);
+        return r;
+    }
+    if (!notify_mapped(btn, view)) {
+        U8(btn, O_FBTN_FRAME) |= 1;                     /* the engine does the same for its own buttons */
+        g_notifyMap(btn, view, NOTIFY_ON_CLICK, UH_CODE);
+        VLOG(10, "page: \"%s\" bound", cfg_button);
+    }
+    dlg_set_visible(btn, 1);
+    static const struct { const char *id; int code; } pager[] = { { "btn_cm_prev", UH_CODE_PREV }, { "btn_cm_next", UH_CODE_NEXT },
+        { "btn_cm_bprev", UH_CODE_BPREV }, { "btn_cm_bnext", UH_CODE_BNEXT }, { "btn_cm_fprev", UH_CODE_FPREV }, { "btn_cm_fnext", UH_CODE_FNEXT }, { "btn_cm_close", UH_CODE_CLOSE } };
+    static const char *sfx[2] = { "", "_s" };
+    char id[48];
+    for (int v = 0; v < 2; v++) {                       /* both layout variants: the same codes */
+        int pagers = 0, picks = 0, clicks = 0, cards = 0, sorts, fsorts;
+        for (int i = 0; i < 7; i++) { snprintf(id, sizeof id, "%s%s", pager[i].id, sfx[v]); pagers += map_button(view, id, (uint32_t)pager[i].code); }
+        for (int i = 0; i < CM_MAXCARDS; i++) { snprintf(id, sizeof id, "btn_cm_sel%02d%s", i + 1, sfx[v]); picks += map_button(view, id, UH_CODE_SEL + (uint32_t)i); }
+        for (int i = 0; i < CM_MAXCARDS; i++) { snprintf(id, sizeof id, "cm_sp%02d%s", i + 1, sfx[v]); clicks += map_click(view, id, UH_CODE_SEL + (uint32_t)i); }
+        /* 0.9: the card itself (an image-less clickable picture over it); the layout has no SELECT buttons any more */
+        for (int i = 0; i < CM_MAXCARDS; i++) { snprintf(id, sizeof id, "cm_sk%02d%s", i + 1, sfx[v]); cards += map_click(view, id, UH_CODE_SEL + (uint32_t)i); }
+        snprintf(id, sizeof id, "btn_cm_sort%s", sfx[v]); sorts = map_button(view, id, UH_CODE_SORT);
+        snprintf(id, sizeof id, "btn_cm_fsort%s", sfx[v]); fsorts = map_button(view, id, UH_CODE_FSORT);
+        VLOG(10, "page: %s layout: %d of 7 page buttons, %d clickable cards, %d clickable portraits, %d pick buttons, sort button %s, sort button of the fallen %s", v ? "compact" : "wide", pagers,
+             cards, clicks, picks, sorts ? "bound" : "not in the layout", fsorts ? "bound" : "not in the layout");
+        if (!v && !cards && !clicks && !picks) LOG_CAPPED(2, "page: nothing on the squad cards takes a click - no squad can be picked on the page");
+        if (!v && pagers < 7) LOG_CAPPED(2, "page: the mod's DynamicCampaignOverview.xml is older than this dll (page buttons missing)");
+    }
+    g_view = view;
+    g_layoutView = NULL; g_page = NULL; g_kidsPage = NULL; g_pickSquad = -1;   /* a new page: the variant is chosen again, the pictures set again */
+    convert_battles(); g_convertAt = GetTickCount64();
+    observe(view, 1);
+    refresh(view, 1);
+    return r;
+}
+
+static void *hk_view_notify(void *view, void *ev, void *a3, void *a4)
+{
+    if (!cfg_page || !ev || !view || VT(view) != V_VIEW) return o_viewNotify(view, ev, a3, a4);
+    uint32_t code = U32(ev, EV_ID);
+    if (code == UH_CODE || code == UH_CODE_CLOSE) {
+        g_open = code == UH_CODE ? !g_open : 0;
+        VLOG(20, "page: panel %s", g_open ? "opened" : "closed");
+        refresh(view, 1);
+        return (void *)1;
+    }
+    if (code >= UH_CODE_PREV && code <= UH_CODE_FNEXT) {   /* a pager: the ends are clamped when the tables are built */
+        switch (code) {
+        case UH_CODE_PREV: g_cmPage--; break;   case UH_CODE_NEXT: g_cmPage++; break;
+        case UH_CODE_BPREV: g_blPage--; break;  case UH_CODE_BNEXT: g_blPage++; break;
+        case UH_CODE_FPREV: g_flPage--; break;  case UH_CODE_FNEXT: g_flPage++; break;
+        }
+        refresh(view, 1);
+        return (void *)1;
+    }
+    if (code == UH_CODE_FSORT) {
+        g_fsort = (g_fsort + 1) % 3; g_flPage = 0;
+        VLOG(20, "page: the fallen sorted by %d", g_fsort);
+        refresh(view, 1);
+        return (void *)1;
+    }
+    if (code == UH_CODE_SORT) {
+        g_sort = (g_sort + 1) & 3; g_cmPage = 0;
+        VLOG(20, "page: squad cards sorted by %d", g_sort);
+        refresh(view, 1);
+        return (void *)1;
+    }
+    if (code >= UH_CODE_SEL && code < UH_CODE_SEL + CM_MAXCARDS) {   /* a squad card: its click catcher, its portrait or a pick button */
+        int k = g_cmPage * g_sqRows + (int)(code - UH_CODE_SEL);
+        VLOG(40, "page: click on squad card %d (row %d of %d)", (int)(code - UH_CODE_SEL) + 1, k, g_nrows);
+        if (g_open && k >= 0 && k < g_nrows) select_squad(view, g_rows[k].id);
+        refresh(view, 1);
+        return (void *)1;
+    }
+    void *r = o_viewNotify(view, ev, a3, a4);
+    refresh(view, 0);
+    return r;
+}
+
+static void *hk_view_update(void *view, void *a2, void *a3, void *a4)
+{
+    void *r = o_viewUpdate(view, a2, a3, a4);
+    if (!cfg_page || !view || VT(view) != V_VIEW) return r;
+    ULONGLONG now = GetTickCount64();
+    if (now - g_convertAt >= 1000) { g_convertAt = now; convert_battles(); }
+    refresh(view, 0);
+    return r;
+}
+
+/* a panel handled a portrait click / drop: the selection may have changed */
+static void *panel_notify(int i, void *panel, void *ev, void *a3, void *a4)
+{
+    void *r = o_panelNotify[i](panel, ev, a3, a4);
+    if (cfg_page && panel) {
+        void **vt = VT(panel);
+        if (vt == V_PANELVET || vt == V_PANELSTAGE || vt == V_PANELR[0] || vt == V_PANELR[1] || vt == V_PANELR[2]) {
+            uint8_t *view = PTR(panel, O_PANEL_OWNER);
+            if (view && VT(view) == V_VIEW) refresh(view, 0);
+        }
+    }
+    return r;
+}
+/* the squad inspector handled a click (member row, 3D model): the selected member may have changed.
+   The view's Update does not run every frame (seen in game, 0.2), so this is what makes the panel follow the row. */
+static void *hk_insp_notify(void *insp, void *ev, void *a3, void *a4)
+{
+    void *r = o_inspNotify(insp, ev, a3, a4);
+    uint8_t *view = (uint8_t *)g_view;
+    if (cfg_page && insp && view && !IsBadReadPtr(view, O_VIEW_SEL + 8) && VT(view) == V_VIEW && PTR(view, O_VIEW_INSP) == (uint8_t *)insp)
+        refresh(view, 0);
+    return r;
+}
+static void *hk_panel_notify0(void *p, void *ev, void *a3, void *a4) { return panel_notify(0, p, ev, a3, a4); }
+static void *hk_panel_notify1(void *p, void *ev, void *a3, void *a4) { return panel_notify(1, p, ev, a3, a4); }
+static void *hk_panel_notify2(void *p, void *ev, void *a3, void *a4) { return panel_notify(2, p, ev, a3, a4); }
+static void *hk_panel_notify3(void *p, void *ev, void *a3, void *a4) { return panel_notify(3, p, ev, a3, a4); }
+static void *hk_panel_notify4(void *p, void *ev, void *a3, void *a4) { return panel_notify(4, p, ev, a3, a4); }
+
+/* ------------------------------------------------------------------------------------ */
+/* install                                                                              */
+/* ------------------------------------------------------------------------------------ */
+typedef struct { void **vt; int slot; void *fn; AnyFn *orig; } Hook;
+
+static int vt_set(void **vt, int slot, void *fn)
+{
+    DWORD old;
+    if (!VirtualProtect(vt + slot, 8, PAGE_READWRITE, &old)) return 0;
+    InterlockedExchangePointer(vt + slot, fn);
+    VirtualProtect(vt + slot, 8, old, &old);
+    return 1;
+}
+
+/* all hooks of a feature or none; each original (engine code or another dll's hook) is stored before its slot is swapped */
+static int install_set(Hook *h, int n)
+{
+    for (int i = 0; i < n; i++) {
+        *h[i].orig = (AnyFn)h[i].vt[h[i].slot];
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        if (!vt_set(h[i].vt, h[i].slot, h[i].fn)) {
+            while (--i >= 0) vt_set(h[i].vt, h[i].slot, (void *)*h[i].orig);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void load_ini(const char *ini)
+{
+    cfg_enabled  = GetPrivateProfileIntA(UH_SECT, "Enabled", 1, ini);
+    cfg_page     = GetPrivateProfileIntA(UH_SECT, "Page", 1, ini);
+    cfg_battles  = GetPrivateProfileIntA(UH_SECT, "Battles", 1, ini);
+    cfg_bestkill = GetPrivateProfileIntA(UH_SECT, "BestKill", 1, ini);
+    cfg_open     = GetPrivateProfileIntA(UH_SECT, "Open", 0, ini);
+    cfg_record   = GetPrivateProfileIntA(UH_SECT, "Record", 1, ini);
+    cfg_colour   = GetPrivateProfileIntA(UH_SECT, "Colour", 1, ini);
+    cfg_hidemain = GetPrivateProfileIntA(UH_SECT, "HideMain", 1, ini);
+    cfg_portraits = GetPrivateProfileIntA(UH_SECT, "Portraits", 1, ini);
+    cfg_names    = GetPrivateProfileIntA(UH_SECT, "Names", 1, ini);
+    cfg_select   = GetPrivateProfileIntA(UH_SECT, "Select", 1, ini);
+    cfg_layout   = GetPrivateProfileIntA(UH_SECT, "Layout", 0, ini);
+    cfg_flyin    = GetPrivateProfileIntA(UH_SECT, "CardFlyIn", 0, ini);
+    cfg_log      = GetPrivateProfileIntA(UH_SECT, "Log", 1, ini);
+    GetPrivateProfileStringA(UH_SECT, "Spawners", SPAWNERS_DEF, cfg_spawners, sizeof cfg_spawners, ini);
+    GetPrivateProfileStringA(UH_SECT, "NotEmplacements", NOTEMP_DEF, cfg_notemp, sizeof cfg_notemp, ini);
+    GetPrivateProfileStringA(UH_SECT, "PossessedTag", "possessed", cfg_posstag, sizeof cfg_posstag, ini);
+    GetPrivateProfileStringA(UH_SECT, "PossessedCrewTag", "possessed_talk", cfg_posscrew, sizeof cfg_posscrew, ini);
+    GetPrivateProfileStringA(UH_SECT, "EmplacementTag", "cannon", cfg_emptag, sizeof cfg_emptag, ini);
+    g_open = cfg_open != 0;
+}
+
+static const char *state(int want, int found, int installed)
+{
+    return !want ? "off (ini)" : !found ? "OFF (engine code not recognised)" : installed ? "ON" : "OFF (VirtualProtect failed)";
+}
+
+static void install(const char *exe)
+{
+    if (_strnicmp(exe, "call_to_arms", 12)) return;
+    if (!cfg_enabled) { logf_(UH_NAME " " UH_VERSION ": Enabled=0, not installed"); return; }
+    if (strstr(exe, "_ed") || strstr(exe, "_server")) {
+        logf_(UH_NAME " " UH_VERSION " loaded into %s: nothing to do here (the campaign page and its battles run in the game exe) - inert", exe);
+        return;
+    }
+    uint8_t *base = (uint8_t *)GetModuleHandleW(NULL);
+    if (!find_all(base)) { logf_(UH_NAME " " UH_VERSION " loaded into %s (timestamp %08X): campaign page not recognised - inert", exe, g_timestamp); return; }
+    logf_(UH_NAME " " UH_VERSION " loaded into %s (timestamp %08X)", exe, g_timestamp);
+
+    InitializeCriticalSection(&g_accLock);
+    int page = 0, panels = 0, kill = 0, member = 0;
+    int pageFound = g_okUi && g_okSquads && g_okStats;                      /* stats: the entity flag byte comes from there */
+    if (cfg_page && pageFound) {
+        Hook h[] = {
+            { V_VIEW, SL_BIND, (void *)hk_view_bind, &o_viewBind },
+            { V_VIEW, SL_NOTIFY, (void *)hk_view_notify, &o_viewNotify },
+            { V_VIEW, SL_VIEW_UPDATE, (void *)hk_view_update, &o_viewUpdate },
+        };
+        page = install_set(h, 3);
+        if (page && g_okPanels) {
+            Hook p[] = {
+                { V_PANELVET, SL_NOTIFY, (void *)hk_panel_notify0, &o_panelNotify[0] },
+                { V_PANELSTAGE, SL_NOTIFY, (void *)hk_panel_notify1, &o_panelNotify[1] },
+                { V_PANELR[0], SL_NOTIFY, (void *)hk_panel_notify2, &o_panelNotify[2] },
+                { V_PANELR[1], SL_NOTIFY, (void *)hk_panel_notify3, &o_panelNotify[3] },
+                { V_PANELR[2], SL_NOTIFY, (void *)hk_panel_notify4, &o_panelNotify[4] },
+            };
+            panels = install_set(p, 5);
+        }
+    }
+    if (page && g_okMember) {
+        Hook m[] = { { V_INSP, SL_NOTIFY, (void *)hk_insp_notify, &o_inspNotify } };
+        member = install_set(m, 1);
+    }
+    int killFound = g_okKill && g_okTags && g_okCost && g_okSquads;        /* squads: the breed path offset comes from there */
+    if ((cfg_bestkill || cfg_record) && killFound) {
+        Hook h[] = {
+            { V_ACTOR, g_killSlot, (void *)hk_kill_actor, &o_killActor },
+            { V_HUMAN, g_killSlot, (void *)hk_kill_human, &o_killHuman },
+        };
+        kill = install_set(h, 2);
+    }
+    int fly = 0;                                                            /* 0.11: no card deal-in; independent of the page */
+    static AnyFn o_fly[3];
+    if (!cfg_flyin && g_okFly) {
+        void **vts[3] = { V_REINP, V_VETP, V_STAGEP };
+        Hook f[3]; int n = 0;
+        for (int c = 0; c < 3; c++)
+            if (g_flyClasses & (1 << c)) { f[n].vt = vts[c]; f[n].slot = g_flySlot; f[n].fn = (void *)hk_no_flyin; f[n].orig = &o_fly[n]; n++; }
+        fly = n && install_set(f, n);
+    }
+    logf_("%-28s %s", "unit history panel", state(cfg_page, pageFound, page));
+    logf_("%-28s %s", "  follows panel clicks", state(cfg_page, pageFound && g_okPanels, panels));
+    logf_("%-28s %s", "  follows member rows", state(cfg_page, pageFound && g_okMember, member));
+    logf_("%-28s %s", "  kill counters", state(cfg_page, pageFound, page));
+    logf_("%-28s %s", "  battles fought", state(cfg_page && cfg_battles, pageFound && g_okTags, page));
+    logf_("%-28s %s", "  campaign totals", state(cfg_page, pageFound && g_okSession, page));
+    logf_("%-28s %s", "  squad names / slots", state(cfg_page, pageFound && g_okRec, page));
+    logf_("%-28s %s", "  campaign name / sides", state(cfg_page, pageFound && g_okFields, page));
+    logf_("%-28s %s", "  portraits / flags", state(cfg_page && cfg_portraits, pageFound && g_okPics, page));
+    logf_("%-28s %s", "  squad pick on the page", state(cfg_page && cfg_select, pageFound, page));
+    logf_("%-28s %s", "    through its portrait", state(cfg_page && cfg_select, pageFound && g_okKids, page));
+    logf_("%-28s %s", "    click on a card portrait", state(cfg_page && cfg_select, pageFound && V_CPIC != NULL, page));
+    logf_("%-28s %s", "most expensive kill", state(cfg_bestkill, killFound, kill));
+    logf_("%-28s %s", "battle record", state(cfg_record && cfg_page, pageFound && g_okSession, page));
+    logf_("%-28s %s", "  kills / losses per battle", state(cfg_record, killFound, kill));
+    logf_("%-28s %s", "  portrait of a lost man", state(cfg_record, killFound && g_okBreedPic, kill));
+    logf_("%-28s %s", "  name of a lost man", state(cfg_record && cfg_names, killFound && g_okPName, kill));
+    if (g_okPName) logf_("engine: soldier name exe+0x%llX name id +0x%X string free exe+0x%llX", EXE_OFF(g_humanName), O_HUMAN_NAMEID, EXE_OFF(g_opDelete));
+    logf_("%-28s %s", "cards appear at once", state(!cfg_flyin, g_okFly, fly));
+    if (g_okFly) logf_("engine: card init exe+0x%llX fly-in virtual slot %d state +0x%X | classes with the engine answer: buy list %s, veterans %s, stage %s",
+                       EXE_OFF(g_portInit), g_flySlot, O_PORT_ANIM, g_flyClasses & 1 ? "yes" : "NO", g_flyClasses & 2 ? "yes" : "NO", g_flyClasses & 4 ? "yes" : "NO");
+    logf_("%-28s %s", "tithe grade = economy level", g_okRes ? "ON" : "OFF (engine code not recognised)");
+    if (g_okRes) logf_("engine: session resources level +0x%X", O_SES_RES);
+    logf_("battle record files: %s", g_storeDir);
+    logf_("engine: session view+0x%X won +0x%X played +0x%X points +0x%X size 0x%X owner +0x%X | squad record stage +0x%X entry +0x%X name +0x%X",
+          O_VIEW_SESSION, O_SES_WON, O_SES_GAMES, O_SES_POINTS, O_PT_SIZE, O_PT_OWNER, O_REC_STAGE, O_REC_UNIT, O_UNIT_NAME);
+    logf_("engine: session name +0x%X army +0x%X enemy +0x%X difficulty +0x%X", O_SES_NAME, O_SES_ARMY, O_SES_ENEMY, O_SES_DIFF);
+    logf_("engine: picture image +0x%X SetImage exe+0x%llX squad portrait exe+0x%llX exists exe+0x%llX | dialog children +0x%X | human breed object +0x%X portrait +0x%X",
+          O_PIC_IMG, g_setImage ? EXE_OFF(g_setImage) : 0ULL, g_squadPic ? EXE_OFF(g_squadPic) : 0ULL, g_pathExists ? EXE_OFF(g_pathExists) : 0ULL,
+          O_DLG_KIDS, O_HUMAN_BREEDOBJ, O_BREED_PIC);
+    logf_("engine: view sel +0x%X portrait squad +0x%X panel owner +0x%X | squads exe+0x%llX rec 0x%X members +0x%X EntityById exe+0x%llX | "
+          "kill exe+0x%llX slot %d stats +0x%X flags +0x%X name +0x%X breed +0x%X | tags +0x%X SetTags exe+0x%llX | ConfigLookup exe+0x%llX GetCost exe+0x%llX | loc %s",
+          O_VIEW_SEL, O_PORTRAIT_SQUAD, O_PANEL_OWNER, g_squads ? EXE_OFF(g_squads) : 0ULL, O_REC_SIZE, O_REC_MEMB, g_entityById ? EXE_OFF(g_entityById) : 0ULL,
+          g_killFn ? EXE_OFF(g_killFn) : 0ULL, g_killSlot, O_STATS, O_ENT_FLAGS, O_ENT_NAME, O_HUMAN_BREED, o_tags, f_settags ? EXE_OFF(f_settags) : 0ULL,
+          g_configLookup ? EXE_OFF(g_configLookup) : 0ULL, g_getCost ? EXE_OFF(g_getCost) : 0ULL, g_locEntry ? "yes" : "no");
+}
+
+BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
+{
+    (void)res;
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(inst);
+        char path[MAX_PATH], ini[MAX_PATH], exe[MAX_PATH], *nm;
+        DWORD n = GetModuleFileNameA(inst, path, MAX_PATH);
+        if (n == 0 || n >= MAX_PATH - 16) return TRUE;
+        char *dot = strrchr(path, '.');
+        if (dot) *dot = 0;
+        GetModuleFileNameA(NULL, exe, MAX_PATH);
+        nm = strrchr(exe, '\\'); nm = nm ? nm + 1 : exe;
+        snprintf(ini, sizeof ini, "%s.ini", path);
+        snprintf(g_logpath, sizeof g_logpath, "%s%s.log", path, strstr(nm, "_ed") ? "_editor" : (strstr(nm, "_server") ? "_server" : ""));
+        load_ini(ini);
+        {   /* <launcher data>\payload\<fingerprint>\gem_unithistory.dll -> <launcher data>\combat_log : outlives a new launcher build */
+            char d[MAX_PATH]; strncpy(d, path, MAX_PATH - 1); d[MAX_PATH - 1] = 0;
+            char *p1 = strrchr(d, '\\'); if (p1) *p1 = 0;                 /* the dll's folder */
+            char *p2 = strrchr(d, '\\'), *p3 = NULL;
+            if (p2) { *p2 = 0; p3 = strrchr(d, '\\'); }
+            if (p2 && p3 && !_stricmp(p3 + 1, "payload")) *p3 = 0;        /* ...\payload\<fingerprint> -> its parent's parent */
+            else if (p2) *p2 = '\\';                                      /* any other place: next to the dll */
+            snprintf(g_storeDir, sizeof g_storeDir, "%.200s\\combat_log", d);
+        }
+        install(nm);
+    }
+    return TRUE;
+}
+
+#else
+/* ------------------------------------------------------------------------------------ */
+/* offline test: build.bat test -> uh_test.exe [<exe> [report]]                         */
+/* the finders on a mapped exe (one per process; "report" = only say what the exe has: server / editor), then the tag    */
+/* fake containers. Engine functions are not called offline.                            */
+/* ------------------------------------------------------------------------------------ */
+static uint8_t g_fake[TC_SIZE + 16], g_ftags[12][TAG_SIZE];
+static void fake_set(int n, const char **names)
+{
+    uint8_t *c = g_fake;
+    *(uint8_t **)(c + TC_SELF_A) = c; *(uint8_t **)(c + TC_SELF_B) = c;
+    for (int i = 0; i < n; i++) ms_view((MsString *)(g_ftags[i] + TAG_STR), names[i]);
+    *(uint8_t **)(c + TC_VEC_BEG) = g_ftags[0]; *(uint8_t **)(c + TC_VEC_END) = g_ftags[n];
+}
+
+int main(int argc, char **argv)
+{
+    int bad = 0;
+    if (argc > 1) {
+        HMODULE m = LoadLibraryExA(argv[1], NULL, DONT_RESOLVE_DLL_REFERENCES);
+        if (!m) { printf("%s: load failed %lu\n", argv[1], GetLastError()); return 1; }
+        int found = find_all((uint8_t *)m);
+        if (argc > 2 && !strcmp(argv[2], "report")) {   /* server / editor: the dll is inert there by exe name; just say what is in it */
+            printf("%s: campaign page %s, tags %d kill %d cost %d (dll inert in this exe)\n", argv[1], found ? "present" : "not present", g_okTags, g_okKill, g_okCost);
+            return 0;
+        }
+        printf("%s timestamp %08X\n  ui %d squads %d panels %d tags %d stats %d kill %d cost %d loc %d\n", argv[1], g_timestamp,
+               g_okUi, g_okSquads, g_okPanels, g_okTags, g_okStats, g_okKill, g_okCost, g_locEntry != NULL);
+        if (!found) { printf("FAIL: campaign page not recognised\n"); return 1; }
+        printf("  vtables: view %llX fbtn %llX stext %llX vetp %llX stagep %llX pup %llX panels %llX %llX %llX %llX %llX squads %llX\n",
+               EXE_OFF(V_VIEW), EXE_OFF(V_FBTN), EXE_OFF(V_STEXT), EXE_OFF(V_VETP), EXE_OFF(V_STAGEP), EXE_OFF(V_PUP), EXE_OFF(V_PANELVET),
+               EXE_OFF(V_PANELSTAGE), EXE_OFF(V_PANELR[0]), EXE_OFF(V_PANELR[1]), EXE_OFF(V_PANELR[2]), EXE_OFF(V_SQUADS));
+        printf("  dialog: notify %X text %X fbtn frame %X | FindChild %llX NotifyMap %llX SetText %llX Loc %llX / %llX\n", O_DLG_NOTIFY, O_DLG_TEXT, O_FBTN_FRAME,
+               EXE_OFF(g_findChild), EXE_OFF(g_notifyMap), EXE_OFF(g_setText), g_locEntry ? EXE_OFF(g_locEntry) : 0ULL, g_locText ? EXE_OFF(g_locText) : 0ULL);
+        if (g_okMember) printf("  member list: view inspector %X list %X items %X selected %X | row vtable %llX id %X label %X\n", O_VIEW_INSP, O_INSP_LIST,
+               O_LB_ITEMS, O_LB_SEL, EXE_OFF(V_ITEMID), O_ITEM_ID, O_ITEM_LABEL);
+        printf("  view: selected %X SelectPortrait %llX portrait squad %X ShowSquad %llX panel owner %X\n", O_VIEW_SEL, EXE_OFF(g_selectPortrait),
+               O_PORTRAIT_SQUAD, EXE_OFF(g_showSquad), O_PANEL_OWNER);
+        if (g_okSquads) printf("  squads: object %llX (vtable there now: %s) record %X members %X EntityById %llX human breed %X\n", EXE_OFF(g_squads),
+               *(void ***)g_squads == V_SQUADS ? "eCampaignSquads" : "not yet constructed", O_REC_SIZE, O_REC_MEMB, EXE_OFF(g_entityById), O_HUMAN_BREED);
+        if (g_okTags) printf("  tags: +%X ctor %llX copy %llX add %llX remove %llX SetTags %llX dtor %llX FromString %llX\n", o_tags, EXE_OFF(f_tcctor),
+               EXE_OFF(f_tccopy), EXE_OFF(f_addall), EXE_OFF(f_rmall), EXE_OFF(f_settags), EXE_OFF(f_tcdtor), EXE_OFF(f_fromstr));
+        if (g_okSession) printf("  session: view +%X won %X played %X points %X point size %X owner %X\n", O_VIEW_SESSION, O_SES_WON, O_SES_GAMES, O_SES_POINTS, O_PT_SIZE, O_PT_OWNER);
+        if (g_okFields) printf("  session fields: name %X army %X enemy %X difficulty %X\n", O_SES_NAME, O_SES_ARMY, O_SES_ENEMY, O_SES_DIFF);
+        printf("  attacking flag (0.23): %s, session +%X\n", g_okAttack ? "found" : "NOT FOUND", O_SES_ATTACK);
+        if (g_timestamp == 0x6AFC6D57 && !(g_okAttack && O_SES_ATTACK == 0x248)) { printf("  FAIL: 0.23 attacking flag differs from the 1.069 notes\n"); bad = 1; }
+        if (g_okRec) printf("  squad record: stage %X entry %X entry name %X\n", O_REC_STAGE, O_REC_UNIT, O_UNIT_NAME);
+        if (g_okPics) printf("  pictures: class %llX image %X SetImage %llX squad portrait %llX assign %llX normalise %llX exists %llX dtor %llX\n", EXE_OFF(V_PIC), O_PIC_IMG,
+               EXE_OFF(g_setImage), EXE_OFF(g_squadPic), EXE_OFF(g_pathAssign), EXE_OFF(g_pathNorm), EXE_OFF(g_pathExists), EXE_OFF(g_pathDtor));
+        printf("  dialog children %s %X | soldier portrait %s: human breed object %X portrait name %X\n", g_okKids ? "found" : "NOT FOUND", O_DLG_KIDS,
+               g_okBreedPic ? "found" : "NOT FOUND", O_HUMAN_BREEDOBJ, O_BREED_PIC);
+        if (g_okKill) printf("  kill: eActor vt[%d] %llX stats %X flags %X name %X\n", g_killSlot, EXE_OFF(g_killFn), O_STATS, O_ENT_FLAGS, O_ENT_NAME);
+        if (g_okCost) printf("  cost: Tag %llX ConfigLookup %llX ~Tag %llX GetCost %llX\n", EXE_OFF(g_tagFromStr), EXE_OFF(g_configLookup), EXE_OFF(g_tagDtor), EXE_OFF(g_getCost));
+        if (!(g_okUi && g_okSquads && g_okMember && g_okPanels && g_okTags && g_okStats && g_okKill && g_okCost && g_locEntry && g_okSession && g_okRec && g_okFields && g_okPics && g_okKids && g_okBreedPic)) { printf("  FAIL: a part was not found\n"); bad = 1; }
+        /* 0.4: the values the 1.069 notes give (session view+0x1D8, won 0x270, played 0x274, points 0x2C8 / 0x210, owner 0xE8; record stage 0x68, entry 0x70 / 0x48) */
+        if (g_timestamp == 0x6AFC6D57 && !(O_VIEW_SESSION == 0x1D8 && O_SES_WON == 0x270 && O_SES_GAMES == 0x274 && O_SES_POINTS == 0x2C8 && O_PT_SIZE == 0x210 && O_PT_OWNER == 0xE8 &&
+              O_REC_STAGE == 0x68 && O_REC_UNIT == 0x70 && O_UNIT_NAME == 0x48 && O_SES_NAME == 0x80 && O_SES_ARMY == 0xA0 && O_SES_ENEMY == 0x100 && O_SES_DIFF == 0x160)) { printf("  FAIL: 0.4 offsets differ from the 1.069 notes\n"); bad = 1; }
+        printf("  soldier name (0.19) %s: GetName %llX name id %X delete %llX\n", g_okPName ? "found" : "NOT FOUND", g_okPName ? EXE_OFF(g_humanName) : 0ULL, O_HUMAN_NAMEID,
+               g_okPName ? EXE_OFF(g_opDelete) : 0ULL);
+        if (!g_okPName) { printf("  FAIL: soldier name not found\n"); bad = 1; }
+        if (g_timestamp == 0x6AFC6D57 && g_okPName && !(EXE_OFF(g_humanName) == 0x99ADE0 && O_HUMAN_NAMEID == 0x1398 && EXE_OFF(g_opDelete) == 0xDA1E38)) { printf("  FAIL: 0.19 offsets differ from the notes\n"); bad = 1; }
+        /* 0.6: picture layers +0x148, dialog children +0xD8, human -> breed object +0x1390 -> portrait name +0x5C8 */
+        if (g_timestamp == 0x6AFC6D57 && !(O_PIC_IMG == 0x148 && O_DLG_KIDS == 0xD8 && O_HUMAN_BREEDOBJ == 0x1390 && O_BREED_PIC == 0x5C8 &&
+              EXE_OFF(g_setImage) == 0xAC5800 && EXE_OFF(g_squadPic) == 0x1964D0 && EXE_OFF(g_pathExists) == 0x673A30)) { printf("  FAIL: 0.6 offsets differ from the 1.069 notes\n"); bad = 1; }
+        {   /* a picture = ePictureDialog or a class built on it */
+            void **rz = find_vtable_rtti(".?AV?$eResizeable@VePictureDialog@@@GUI@@"), **cl = find_vtable_rtti(".?AVeClickablePictureDialog@@");
+            int okp = vt_is_picture(V_PIC) && !vt_is_picture(V_BREED) && !vt_is_picture(V_HUMAN) && (!rz || vt_is_picture(rz)) && (!cl || vt_is_picture(cl));
+            printf("  picture classes: plain yes, resizeable %s, clickable %s, breed / human no: %s\n", rz ? (vt_is_picture(rz) ? "yes" : "NO") : "absent",
+                   cl ? (vt_is_picture(cl) ? "yes" : "NO") : "absent", okp ? "ok" : "FAIL");
+            if (!okp) bad = 1;
+            printf("  clickable picture: click handler (slot 46) %s\n", V_CPIC ? "sends notify 7: ok" : "NOT the known one (portraits not clickable)");
+            if (g_timestamp == 0x6AFC6D57 && !V_CPIC) bad = 1;
+        }
+        printf("  resources level (0.13): %s, session +%X\n", g_okRes ? "found" : "NOT FOUND", O_SES_RES);
+        if (g_timestamp == 0x6AFC6D57 && !(g_okRes && O_SES_RES == 0x21C)) { printf("  FAIL: 0.13 resources level differs from the 1.069 notes\n"); bad = 1; }
+        {   /* 0.11: card fly-in switch */
+            printf("  card fly-in (0.11): %s | init %llX slot %d state +%X | engine answer: buy list %s, veterans %s, stage %s | replacement answers %d\n",
+                   g_okFly ? "found" : "NOT FOUND", g_portInit ? EXE_OFF(g_portInit) : 0ULL, g_flySlot, O_PORT_ANIM,
+                   g_flyClasses & 1 ? "yes" : "NO", g_flyClasses & 2 ? "yes" : "NO", g_flyClasses & 4 ? "yes" : "NO", (int)hk_no_flyin(NULL));
+            if (hk_no_flyin(NULL)) bad = 1;
+            if (g_timestamp == 0x6AFC6D57 && !(g_okFly && EXE_OFF(g_portInit) == 0x193780 && g_flySlot == 85 && O_PORT_ANIM == 0x2B0 && g_flyClasses == 7)) {
+                printf("  FAIL: 0.11 card fly-in differs from the 1.069 notes\n"); bad = 1; }
+        }
+    }
+    /* tag logic */
+    struct { int n; const char *t[6]; int battles, marked, kcost; char ktype; const char *kname; const char *rm; } cs[] = {
+        { 3, { "_user", "imperial_guard", "player" }, 0, 0, 0, 0, "", "" },
+        { 3, { "_user", "uh_dep", "uh_b_4" }, 4, 1, 0, 0, "", "uh_dep uh_b_4" },
+        { 2, { "uh_b_12", "uh_k_635_v_griffon" }, 12, 0, 635, 'v', "griffon", "uh_b_12 uh_k_635_v_griffon" },
+        { 3, { "uh_k_7_h_mp+ig+warhammer+ig_guncrew", "uh_k_30_h_mp+tg+warhammer+bp_trooper", "uh_dep" }, 0, 1, 30, 'h', "mp/tg/warhammer/bp_trooper",
+          "uh_k_7_h_mp+ig+warhammer+ig_guncrew uh_k_30_h_mp+tg+warhammer+bp_trooper uh_dep" },
+        { 5, { "uh_b_", "uh_b_x1", "uh_k_12", "uh_k_12_x_name", "uh_depx" }, 0, 0, 0, 0, "", "" },
+        { 2, { "uh_b_3", "uh_b_2" }, 3, 0, 0, 0, "", "uh_b_3 uh_b_2" },
+    };
+    for (size_t i = 0; i < sizeof cs / sizeof *cs; i++) {
+        Hist h; int has;
+        fake_set(cs[i].n, cs[i].t);
+        container_hist(g_fake, &h, "_user", &has);
+        int ok = h.battles == cs[i].battles && h.marked == cs[i].marked && h.kcost == cs[i].kcost && h.ktype == cs[i].ktype &&
+                 !strcmp(h.kname, cs[i].kname) && !strcmp(h.rm, cs[i].rm) && has == (i < 2);
+        printf("  tag case %zu: battles %d marked %d best %d %c \"%s\" user %d %s\n", i, h.battles, h.marked, h.kcost, h.ktype ? h.ktype : '-', h.kname, has, ok ? "OK" : "FAIL");
+        if (!ok) bad = 1;
+    }
+    struct { const char *in; int ok; const char *enc; } ns[] = {
+        { "mp/ig/warhammer/ig_guncrew", 1, "mp+ig+warhammer+ig_guncrew" }, { "Leman_Russ", 1, "leman_russ" },
+        { "squad(ig)", 0, "" }, { "a b", 0, "" }, { "", 0, "" }, { "t-34.85", 1, "t-34.85" },
+    };
+    for (size_t i = 0; i < sizeof ns / sizeof *ns; i++) {
+        char enc[NAME_MAX_] = "", dec[NAME_MAX_] = "";
+        int r = name_encode(ns[i].in, enc, sizeof enc);
+        if (r) name_decode(enc, strlen(enc), dec);
+        int ok = r == ns[i].ok && (!r || !strcmp(enc, ns[i].enc));
+        printf("  name case %zu: \"%s\" -> %s \"%s\" -> \"%s\" %s\n", i, ns[i].in, r ? "tag" : "refused", enc, dec, ok ? "OK" : "FAIL");
+        if (!ok) bad = 1;
+    }
+    char pn[NAME_MAX_]; plain_name("mp/ig/warhammer/ig_guncrew", pn, sizeof pn);
+    int okp = !strcmp(pn, "ig guncrew");
+    int s1 = cost_slot("griffon"); strcpy(g_costs[s1].name, "griffon"); g_costs[s1].cost = 635;
+    int okc = cost_slot("griffon") == s1 && cost_slot("basilisk") != s1 && cost_slot("basilisk") >= 0;
+    char pk[128], pb[128];
+    pick_tags("uh_dep uh_b_4 uh_k_30_h_mp+tg+x  uh_k_7_v_griffon", 1, pk, sizeof pk);
+    pick_tags("uh_dep uh_b_4 uh_k_30_h_mp+tg+x  uh_k_7_v_griffon", 0, pb, sizeof pb);
+    int okt = !strcmp(pk, "uh_k_30_h_mp+tg+x uh_k_7_v_griffon") && !strcmp(pb, "uh_dep uh_b_4");
+    printf("  plain name \"%s\" %s | cost cache %s | tag split \"%s\" / \"%s\" %s\n", pn, okp ? "OK" : "FAIL", okc ? "OK" : "FAIL", pk, pb, okt ? "OK" : "FAIL");
+    if (!okp || !okc || !okt) bad = 1;
+    /* 0.4: page logic */
+    {
+        CmRow r[5]; memset(r, 0, sizeof r);
+        static const int st[5] = { 0, 3, 1, 6, 1 };
+        for (int i = 0; i < 5; i++) { r[i].stage = st[i]; r[i].order = i; }
+        qsort(r, 5, sizeof r[0], cm_cmp);
+        int oks = r[0].order == 2 && r[1].order == 4 && r[2].order == 1 && r[3].order == 3 && r[4].order == 0;
+        char a[64], b2[64], c[64], d[64];
+        clean_name("(1+) <c(ff0000)>Leman Russ</c> Battle Tank", a, sizeof a, 40);
+        clean_name("Armoured Fist Autogun Squad With Extras", b2, sizeof b2, 22);
+        clean_name("\xD0\x96\xD0\xA3\xD0\xA0\xD0\x9D\xD0\x90\xD0\x9B", c, sizeof c, 3);
+        clean_name("", d, sizeof d, 10);
+        int okn = !strcmp(a, "Leman Russ Battle Tank") && !strcmp(b2, "Armoured Fist Autogun...") && !strcmp(c, "\xD0\x96\xD0\xA3\xD0\xA0...") && !d[0];
+        int okp = pg_pages(0, 10) == 1 && pg_pages(10, 10) == 1 && pg_pages(11, 10) == 2 && pg_clamp(5, 11, 10) == 1 && pg_clamp(-1, 30, 10) == 0 && pg_clamp(2, 30, 10) == 2 &&
+                  cm_pages(17) == 2 && cm_clamp(9, 17) == 1;
+        int okl = !strcmp(slot_label(0), "VET") && !strcmp(slot_label(5), "V") && !strcmp(slot_label(7), "EMP") && !strcmp(slot_label(9), "?");
+        printf("  page: sort %s | names \"%s\" \"%s\" %s | pages %s | slots %s\n", oks ? "OK" : "FAIL", a, b2, okn ? "OK" : "FAIL", okp ? "OK" : "FAIL", okl ? "OK" : "FAIL");
+        if (!oks || !okn || !okp || !okl) bad = 1;
+    }
+    /* 0.5: battle record */
+    {
+        InitializeCriticalSection(&g_accLock);
+        char tmp[MAX_PATH]; GetTempPathA(MAX_PATH, tmp);
+        snprintf(g_storeDir, sizeof g_storeDir, "%.200suh_test_combat_log", tmp);
+        char path[MAX_PATH + 80]; store_path("Test: IG 3", path, sizeof path); DeleteFileA(path);
+        store_load("Test: IG 3");
+        int ok1 = !g_last.valid && !g_nbat && strstr(path, "\\Test_ IG 3.txt") != NULL;
+        Snap s; memset(&s, 0, sizeof s); strcpy(s.name, "Test: IG 3");
+        strcpy(g_storeName, "Test: IG 3");                                  /* the campaign the kill hook collects for */
+        s.games = 3; s.won = 2; s.men = 60; s.veh = 4; s.ground = 5; s.points = 32; s.kinf = 100; s.kveh = 7;
+        int c1 = observe_core(&s, 1796688000, 1);                           /* baseline */
+        acc_kill('h', 30, "mp/tg/warhammer/bp_trooper"); acc_kill('v', 635, "griffon"); acc_kill('h', 0, "");
+        acc_fallen('h', "mp/ig/warhammer/ig_guncrew", 12, 2, 'v', "griffon", "cadian_guncrew(ig)", "ig_guncrew"); acc_seen();
+        Snap t = s; t.games = 4; t.won = 3; t.men = 57; t.veh = 3; t.ground = 6; t.kinf = 101; t.kveh = 8;
+        int c2 = observe_core(&t, 1796688000, 0);                           /* a battle, seen by the kill hook */
+        g_clTried = 1; g_clWorld = NULL;
+        int bw0 = worlds_fill((const uint8_t *)&s) == 0 && !g_bat[0].world[0];           /* no CampaignLink: nothing named */
+        g_clWorld = t_cl_world;
+        int bw1 = worlds_fill((const uint8_t *)&s) == 1 && !strcmp(g_bat[0].world, "Saint Orla") && worlds_fill((const uint8_t *)&s) == 0;   /* battle 4 = game 3 */
+        int ok2 = c1 == 1 && c2 == 3 && g_nbat == 1 && g_bat[0].n == 4 && g_bat[0].won == 1 && g_bat[0].check == 2 && g_bat[0].kinf == 2 && g_bat[0].kveh == 1 &&
+                  lost_men(&g_bat[0]) == 1 && lost_veh(&g_bat[0]) == 0 && g_bat[0].bestCost == 635 && g_bat[0].bestType == 'v' && g_nfall == 1 && g_fall[0].n == 4 && !g_acc.calls;
+        Snap u = t; u.games = 5; u.men = 50; u.kinf = 110;
+        int c3 = observe_core(&u, 1796688000, 0);                           /* a battle the hook did not see: counters */
+        int ok3 = c3 == 3 && g_nbat == 2 && g_bat[1].won == 0 && g_bat[1].check == 4 && g_bat[1].kinf == 9 && g_bat[1].kveh == 0 && lost_men(&g_bat[1]) == 0;   /* 0.16: 7 men fewer and none in the kill log = no loss */
+        int bw2 = worlds_fill((const uint8_t *)&s) == 0 && !g_bat[1].world[0];           /* battle 5: CampaignLink has no record of it */
+        int saved = store_save("Test: IG 3");
+        store_load("Test: IG 3");
+        int bw3 = g_nbat == 2 && !strcmp(g_bat[0].world, "Saint Orla") && !g_bat[1].world[0] &&   /* the name (with its space) comes back from the file */
+                  g_bat[0].fm == 1 && g_bat[0].fv == 0 && g_bat[0].fe == 0 && g_bat[1].fm == 0 && g_bat[1].fv == 0 && g_bat[1].fe == 0;         /* 0.16: and the kill log's losses */
+        int ok4 = saved && g_last.valid && g_last.games == 5 && g_last.men == 50 && g_nbat == 2 && g_nfall == 1 && g_bat[0].bestCost == 635 && !strcmp(g_bat[0].bestName, "griffon") &&
+                  !strcmp(g_bat[1].bestName, "-") && !strcmp(g_fall[0].name, "mp/ig/warhammer/ig_guncrew") && g_fall[0].kills == 12 && g_fall[0].ktype == 'v' && !strcmp(g_fall[0].killer, "griffon") &&
+                  !strcmp(g_fall[0].squad, "cadian_guncrew(ig)") && !strcmp(g_fall[0].pic, "ig_guncrew");
+        {   /* a 0.5 record line (no squad, no portrait) still loads */
+            FILE *of = fopen(path, "a");
+            if (of) { fputs("f\t5\tv\tleman_russ\t3\t1\th\tmp/tg/warhammer/bp_at\n", of); fclose(of); }
+            store_load("Test: IG 3");
+            ok4 = ok4 && of && g_nfall == 2 && !strcmp(g_fall[1].name, "leman_russ") && g_fall[1].type == 'v' && !strcmp(g_fall[1].squad, "-") && !strcmp(g_fall[1].pic, "-");
+            store_save("Test: IG 3"); store_load("Test: IG 3");
+            ok4 = ok4 && g_nfall == 2 && !strcmp(g_fall[1].squad, "-") && !strcmp(g_fall[0].pic, "ig_guncrew");
+            g_nfall = 1; store_save("Test: IG 3"); store_load("Test: IG 3");
+        }
+        acc_kill('h', 5, "x");
+        int c4 = observe_core(&u, 1796688000, 0), keep = g_acc.calls;        /* nothing new: the hook's data is kept until a bind */
+        int c5 = observe_core(&u, 1796688000, 1), gone = !g_acc.calls;       /* page bound again without a result: dropped */
+        Snap o = u; o.games = 4; o.won = 3;
+        int c6 = observe_core(&o, 1796688000, 0);                           /* an older save: battle 5 is forgotten */
+        int ok5 = c4 == 0 && keep == 1 && c5 == 4 && gone && c6 == 1 && g_nbat == 1 && g_bat[0].n == 4 && g_nfall == 1;
+        char d[40], w1[96], w2[96], s1[96], g1[48], g2[48];
+        battle_date(1796688000, d, sizeof d);
+        world_of("IG3", w1, sizeof w1, s1, sizeof s1, g1, sizeof g1); world_of("IG3", w2, sizeof w2, s1, sizeof s1, g2, sizeof g2);
+        int ok6 = strlen(d) == 14 && d[2] == '.' && d[5] == '.' && !strcmp(d + 5, ".2026.M42") && !strncmp(d, "12.", 3) && !strcmp(w1, w2) && strchr(w1, ',');
+        { char d0[40]; battle_date(0, d0, sizeof d0); ok6 = ok6 && !strcmp(d0, "-"); }
+        int bw4 = 0;
+        {   /* a 0.9 battle line (no world) and a 0.10 one in one file; token round trip */
+            FILE *of = fopen(path, "w");
+            if (of) {
+                fputs("b\t7\t1\t2\t50\t48\t3\t3\t9\t1\t6\t7\t1796688000\t635\tv\tgriffon\n", of);
+                fputs("b\t8\t0\t4\t48\t40\t3\t2\t4\t0\t7\t6\t1796688000\t0\t-\t-\tVarn~Primaris\n", of);
+                fclose(of);
+            }
+            store_load("Test: IG 3");
+            char tk[WORLD_MAX_], un[WORLD_MAX_], e1[WORLD_MAX_], e2[WORLD_MAX_];
+            world_tok("Old Solace", tk); world_untok(tk, un); world_tok("", e1); world_untok("-", e2);
+            bw4 = of && g_nbat == 2 && g_bat[0].n == 7 && !g_bat[0].world[0] && !strcmp(g_bat[0].bestName, "griffon") && g_bat[1].n == 8 &&
+                 !strcmp(g_bat[1].world, "Varn Primaris") && !strcmp(tk, "Old~Solace") && !strcmp(un, "Old Solace") && !strcmp(e1, "-") && !e2[0] &&
+                 g_bat[0].fm == -1 && g_bat[1].fm == -1 && lost_men(&g_bat[1]) == 0;                  /* 0.16: older lines carry no losses: the f lines are counted */
+        }
+        g_clWorld = NULL; g_clTried = 0;
+        DeleteFileA(path);
+        printf("  record: file %s | battle (hook) %s | battle (counters) %s | save / load %s | bind / older save %s | date \"%s\" world \"%s\" %s\n",
+               ok1 ? "OK" : "FAIL", ok2 ? "OK" : "FAIL", ok3 ? "OK" : "FAIL", ok4 ? "OK" : "FAIL", ok5 ? "OK" : "FAIL", d, w1, ok6 ? "OK" : "FAIL");
+        printf("  battle worlds (0.10): no CampaignLink %s | named from its export %s | no record there %s | save / load %s | 0.9 line + token %s\n",
+               bw0 ? "OK" : "FAIL", bw1 ? "OK" : "FAIL", bw2 ? "OK" : "FAIL", bw3 ? "OK" : "FAIL", bw4 ? "OK" : "FAIL");
+        if (!ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !bw0 || !bw1 || !bw2 || !bw3 || !bw4) bad = 1;
+        {   /* 0.12: theatre box */
+            char a[96], b[96], c[96], d[96];
+            theatre_text("Saint Orla", "agri", a, sizeof a); theatre_text("Ferrox IX", "FORGE", b, sizeof b);
+            theatre_text("Old Solace", "swamp", c, sizeof c); theatre_text("", "hive", d, sizeof d);
+            int t1 = !strcmp(a, "Saint Orla, Agri World") && !strcmp(b, "Ferrox IX, Forge World") && !strcmp(c, "Old Solace") && !strcmp(d, "-");
+            int c1[] = { 0, 1, 1, 2, 3 }, c2[] = { 2, 2, 2 }, c3[] = { 4, 1, 0, 3 };
+            char m1[] = { 1, 1, 0, 0, 0 }, m2[] = { 0, 0, 0, 1, 1 }, m3[] = { 0, 1, 1, 1, 0 }, m4[] = { 1, 1, 1 }, m5[] = { 1, 0, 0, 1 };
+            int t2 = hq_index(5, c1, m1) == 0 && hq_index(5, c1, m2) == 4 && hq_index(5, c1, m3) == -1 && hq_index(3, c2, m4) == -1 &&
+                     hq_index(4, c3, m5) == 0 && hq_index(0, c1, m1) == -1;
+            char g0[64], g1[64], g2[64], g3[64];
+            tithe_text(0, "Scarce", g0, sizeof g0); tithe_text(3, "Rich", g1, sizeof g1); tithe_text(1, NULL, g2, sizeof g2); tithe_text(4, "x", g3, sizeof g3);
+            int t3 = !strcmp(g0, "Scarce (Solutio Tertius)") && !strcmp(g1, "Rich (Exactis Extremis)") && !strcmp(g2, "Decuma Secundus") && !strcmp(g3, "-");
+            printf("  theatre world (0.12): text %s | headquarters pick %s | tithe grade (0.13) %s\n", t1 ? "OK" : "FAIL", t2 ? "OK" : "FAIL", t3 ? "OK" : "FAIL");
+            if (!t1 || !t2 || !t3) bad = 1;
+        }
+        {   /* 0.15: the battle of Dec 9 2026 (result back before the army), the kill hook's data across a campaign look, loss totals */
+            Settle st; memset(&st, 0, sizeof st);
+            Snap e; memset(&e, 0, sizeof e); e.valid = 1; e.games = 25;                      /* counters back, army not: 0 squads */
+            Snap f = e; f.men = 88; f.veh = 15; f.squads = 21;
+            Snap h = f; h.men = 40; h.unres = 48;                                            /* half of the members there */
+            int a1 = !settle_step(&st, &e, 1000) && !settle_step(&st, &e, 1300) && !settle_step(&st, &e, 5000) &&      /* empty: not believed yet */
+                     !settle_step(&st, &h, 6000) && !settle_step(&st, &h, 9000) &&                                     /* incomplete: not believed yet */
+                     !settle_step(&st, &f, 9200) && !settle_step(&st, &f, 11100) && settle_step(&st, &f, 11200);       /* whole and unchanged for 2 s */
+            memset(&st, 0, sizeof st);
+            int a2 = !settle_step(&st, &e, 1000) && !settle_step(&st, &e, 15900) && settle_step(&st, &e, 16000);       /* an army that stays empty: after 15 s */
+            memset(&st, 0, sizeof st);
+            Snap g2 = f; g2.games = 26;
+            int a3 = !settle_step(&st, &f, 1000) && !settle_step(&st, &g2, 3500) && !settle_step(&st, &g2, 5400) && settle_step(&st, &g2, 5500);   /* another battle number starts again */
+            /* kill hook data: kept when the page looks at another campaign in between, dropped when a battle of another campaign begins */
+            g_nbat = g_nfall = 0; memset(&g_last, 0, sizeof g_last);
+            EnterCriticalSection(&g_accLock); memset(&g_acc, 0, sizeof g_acc); LeaveCriticalSection(&g_accLock);
+            Snap p; memset(&p, 0, sizeof p); strcpy(p.name, "Alpha"); p.games = 24; p.won = 24; p.men = 105; p.veh = 22; p.ground = 4; p.points = 17;
+            strcpy(g_storeName, "Alpha");
+            observe_core(&p, 1796881244, 1);
+            for (int i = 0; i < 45; i++) acc_fallen('h', "mp/ig/warhammer/ig_vet_lasgun", 0, 0, 'h', "mp/tg/warhammer/dg_scout", "squad_cad_vet_lasgun(ig)", "ig_vet_lasgun");
+            for (int i = 0; i < 3; i++) acc_fallen('v', "lr_cc_hb_hb", 0, 0, 'v', "dg_lr_dc_hb", "lr_cc_hb_hb", "-");
+            for (int i = 0; i < 2; i++) acc_fallen('e', "ig_mortar", 0, 0, 'v', "dg_howitzer", "ig_mortar", "-");
+            strcpy(g_storeName, "campaign");                                                 /* the page looked at an empty session */
+            Snap q = p; q.games = 25; q.won = 25; q.men = 88; q.veh = 15; q.ground = 5;
+            int c = observe_core(&q, 1796881244, 1);
+            int lm, lv, le; lost_total(&lm, &lv, &le);
+            int a4 = c == 3 && g_nbat == 1 && g_bat[0].check == 2 && g_nfall == 50 && g_fall[0].n == 25 && lm == 45 && lv == 3 && le == 2 && lost_men(&g_bat[0]) == 45;
+            g_bat[0].fm = g_bat[0].fv = g_bat[0].fe = -1; lost_total(&lm, &lv, &le);         /* a battle written before 0.16: its f lines */
+            a4 = a4 && lm == 45 && lv == 3 && le == 2;
+            {   /* the emplacement type comes back from the file */
+                char pth[MAX_PATH + 80]; store_path("Alpha", pth, sizeof pth);
+                int sv = store_save("Alpha"); store_load("Alpha"); lost_total(&lm, &lv, &le);
+                a4 = a4 && sv && g_nfall == 50 && g_fall[49].type == 'e' && le == 2 && lv == 3 && lm == 45;
+                g_last = q; g_last.valid = 1; DeleteFileA(pth);
+            }
+            strcpy(g_storeName, "Alpha"); acc_kill('h', 5, "x");
+            strcpy(g_storeName, "Beta"); acc_kill('h', 7, "y");                             /* a battle of another campaign: Alpha's leftover goes */
+            int a5 = g_acc.calls == 1 && !strcmp(g_acc.owner, "Beta") && g_acc.bestCost == 7;
+            Snap r = q; r.games = 26;
+            int c2 = observe_core(&r, 1796881244, 0);                                        /* Alpha's battle 26 with Beta's data lying there: not used */
+            int a6 = c2 == 3 && g_nbat == 2 && g_bat[1].check == 4 && g_nfall == 50;
+            g_nbat = g_nfall = 0; memset(&g_last, 0, sizeof g_last); g_storeName[0] = 0;
+            EnterCriticalSection(&g_accLock); memset(&g_acc, 0, sizeof g_acc); LeaveCriticalSection(&g_accLock);
+            {   /* 0.21: a hull still in the army is taken off the fallen; the id is kept in the file until then */
+                char pth[MAX_PATH + 80]; store_path("Alpha", pth, sizeof pth);
+                strcpy(g_storeName, "Alpha");
+                Snap p2 = p; observe_core(&p2, 1796881244, 1);
+                acc_fallen_n('v', "lr_cc_hb_hb", 0, 0, 'v', "x", "lr_cc_hb_hb", "-", "", 0x835e);
+                acc_fallen_n('v', "lr_cc_hb_hb", 0, 0, 'v', "x", "lr_cc_hb_hb", "-", "", 0x835e);      /* the same hull killed again: one loss */
+                acc_fallen_n('v', "taurox", 0, 0, 'v', "x", "taurox", "-", "", 0x8001);
+                acc_fallen_n('e', "ig_mortar", 0, 0, 'v', "x", "ig_mortar", "-", "", 0x8337);
+                acc_fallen_n('v', "chimera", 0, 0, 'v', "x", "-", "-", "", 0);                         /* in no squad: stays a loss */
+                acc_fallen_n('h', "mp/ig/warhammer/ig_lasgun", 0, 0, 'v', "x", "sq", "-", "Axel Vane", 0x9999);
+                Snap q2 = q; q2.kind = 'd'; int hc0 = observe_core(&q2, 1796881244, 1);
+                int h1 = hc0 == 3 && g_nfall == 5 && lost_veh(&g_bat[0]) == 3 && lost_emp(&g_bat[0]) == 1 && lost_men(&g_bat[0]) == 1 && hull_pending(25) && !hull_pending(24) && !g_fall[4].mid;
+                int sv = store_save("Alpha"); store_load("Alpha");
+                int h2 = sv && g_bat[0].kind == 'd' && g_nfall == 5 && g_fall[0].mid == 0x835e && g_fall[2].mid == 0x8337 && !g_fall[3].mid && hull_pending(25) && !strcmp(g_fall[4].pname, "Axel Vane");
+                uint32_t army[3] = { 0x835e, 0x8337, 0x7777 };
+                int hc = hulls_core(25, army, 3);
+                int h3 = hc == 1 && g_nfall == 3 && lost_veh(&g_bat[0]) == 2 && lost_emp(&g_bat[0]) == 0 && lost_men(&g_bat[0]) == 1 && !hull_pending(25) &&
+                         !strcmp(g_fall[0].name, "taurox") && !strcmp(g_fall[1].name, "chimera") && g_fall[2].type == 'h' && !hulls_core(25, army, 3);
+                sv = store_save("Alpha"); store_load("Alpha");
+                int h4 = sv && g_nfall == 3 && !g_fall[0].mid && g_bat[0].fv == 2 && g_bat[0].fe == 0;
+                DeleteFileA(pth);
+                printf("  hull back in the army (0.21): one hull one loss %s | id kept in the file %s | taken off the fallen %s | settled in the file %s\n",
+                       h1 ? "OK" : "FAIL", h2 ? "OK" : "FAIL", h3 ? "OK" : "FAIL", h4 ? "OK" : "FAIL");
+                if (!h1 || !h2 || !h3 || !h4) bad = 1;
+                g_nbat = g_nfall = 0; memset(&g_last, 0, sizeof g_last); g_storeName[0] = 0;
+                EnterCriticalSection(&g_accLock); memset(&g_acc, 0, sizeof g_acc); LeaveCriticalSection(&g_accLock);
+            }
+            {   /* 0.16: spawners */
+                int s1 = is_spawner("kinetic_barrage_spawner") && is_spawner("griffon_smoke_barrage") && is_spawner("artillery_macro_barrage") &&
+                         is_spawner("tg_basilisk_airburst_arty_barrage") && is_spawner("krieg_wave_reinforcements") && is_spawner("TRANSPORT_CHAOS_bloodletter") &&
+                         is_spawner("conq_kinetic_barrage") && is_spawner("spawner_strike") && is_spawner("sm_deepstrike_term_tac");
+                int s2 = !is_spawner("basilisk") && !is_spawner("griffon") && !is_spawner("lr_cc_hb_hb") && !is_spawner("ig_marauder_bomb") && !is_spawner("ig_valkyrie_heavy_cas") &&
+                         !is_spawner("ig_mortar") && !is_spawner("squad_cad_vet_lasgun(ig)") && !is_spawner("-") && !is_spawner("") && !is_spawner("ig_ammotruck_pintle");
+                int s3 = glob_ci("*", "") && glob_ci("a*c", "abbc") && !glob_ci("a*c", "abbd") && glob_ci("*_x*", "ab_xy") && !glob_ci("ab", "abc") && !glob_ci("abc", "ab");
+                printf("  spawners (0.16): call-ins matched %s | real units not %s | pattern test %s\n", s1 ? "OK" : "FAIL", s2 ? "OK" : "FAIL", s3 ? "OK" : "FAIL");
+                if (!s1 || !s2 || !s3) bad = 1;
+                int s4 = not_emp("ig_ammo_crate") && not_emp("dk_ammo_crate") && not_emp("ammo_trailer_sl") && not_emp("inf_crate_bp") && not_emp("malcador_infernus_trailer") &&
+                         !not_emp("ig_mortar") && !not_emp("ig_100mm_atgun") && !not_emp("basilisk") && !not_emp("dg_stand_missilelauncher") && !not_emp("-");
+                printf("  not emplacements (0.17): crates and trailers out, guns stay %s\n", s4 ? "OK" : "FAIL");
+                if (!s4) bad = 1;
+                int s5 = is_spawner("ig_ammo_crate") && is_spawner("ely_ammo_crate") && is_spawner("ammo_trailer_bp") && is_spawner("inf_crate_dg") && is_spawner("malcador_infernus_trailer") &&
+                         !is_spawner("malcador_infernus") && !is_spawner("ig_ammotruck_pintle") && !is_spawner("ig_truck_ammo") && !is_spawner("ig_mortar");
+                printf("  crates and trailers off the counts (0.18) %s\n", s5 ? "OK" : "FAIL");
+                if (!s5) bad = 1;
+                {   /* 0.19: a name in the record file */
+                    char tk[PNAME_MAX_], bk[PNAME_MAX_], e1[PNAME_MAX_], e2[PNAME_MAX_];
+                    pname_tok("Hans M\xC3\xBCller von Kell", tk); pname_untok(tk, bk); pname_tok("", e1); pname_untok("-", e2);
+                    int s6 = !strchr(tk, ' ') && !strcmp(bk, "Hans M\xC3\xBCller von Kell") && !strcmp(e1, "-") && !e2[0];
+                    printf("  soldier name in the record (0.19) %s\n", s6 ? "OK" : "FAIL");
+                    if (!s6) bad = 1;
+                }
+            }
+            printf("  battle back before the army (0.15): waits for it %s | empty army after 15 s %s | next battle %s | hook data kept %s | other campaign's dropped %s / %s\n",
+                   a1 ? "OK" : "FAIL", a2 ? "OK" : "FAIL", a3 ? "OK" : "FAIL", a4 ? "OK" : "FAIL", a5 ? "OK" : "FAIL", a6 ? "OK" : "FAIL");
+            if (!a1 || !a2 || !a3 || !a4 || !a5 || !a6) bad = 1;
+        }
+    }
+    printf(bad ? "SOME FAILED\n" : "ALL OK\n");
+    return bad;
+}
+#endif

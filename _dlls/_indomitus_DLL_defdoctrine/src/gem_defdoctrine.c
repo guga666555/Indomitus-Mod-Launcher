@@ -1,4 +1,4 @@
-/* GEM DefDoctrine 0.4 - conquest: the engine-placed defenders come from one doctrine
+/* GEM DefDoctrine 0.5 - conquest: the engine-placed defenders come from one doctrine
  * (Call to Arms: Gates of Hell, GEM 2, 1.069; game exe and call_to_arms_server.exe)
  *
  * The engine fills a conquest map's defence markers itself (mp_game_campaign.cpp): it pools every single-breed
@@ -43,6 +43,10 @@
  * 0.4: the same on the AI side. Order tried: the doctrine (the Lua's, or the own pick), the fall-back men, then
  * the base regiment (Lua doctrine) or the army's other regiments (own pick). With the fall-back men in use the
  * doctrine stands: an own pick still writes its doctrine id to DllVar, so the bot plays it.
+ * 0.5: garrisons (ini Garrison). When the AI defends and the Lua has not rolled, the dll asks GEM CampaignLink 0.3
+ * (export cl_garrison_doctrine(session) of gem_campaignlink.dll, looked up at the battle) for the regiment of the
+ * garrison the user is attacking and places that one. It is handled like an own pick: its id (or the regiment used
+ * instead, when it has no usable pool) is written to DllVar. No CampaignLink, or no garrison: the own pick as before.
  *
  * Build: build.bat    Offline test: build.bat test <binaries\x64>
  */
@@ -55,7 +59,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define DD_VERSION "0.4"
+#define DD_VERSION "0.5"
 #define DD_SECT    "DefDoctrine"
 
 #define G_SESSION  0x458
@@ -88,7 +92,7 @@ typedef struct { int id; int npre; char pre[MAX_PRE][16]; int nres; char res[MAX
 typedef struct { char name[12]; int ndoc; Doc doc[MAX_DOC]; int nfb; char fb[MAX_PRE][16]; } Army;
 #define KEEP_FB (-2)                    /* "regiment" index of the fall-back men */
 
-static int  cfg_enabled = 1, cfg_log = 1, cfg_user_side = 1, cfg_time = 0;
+static int  cfg_enabled = 1, cfg_log = 1, cfg_user_side = 1, cfg_time = 0, cfg_garrison = 1;
 static char cfg_luavar[48] = "lua_doctrine_roll", cfg_dllvar[48] = "def_doctrine_id";
 static Army cfg_army[MAX_ARMY];
 static int  cfg_narmy;
@@ -194,6 +198,7 @@ static void load_ini(const char *ini)
         cfg_enabled   = GetPrivateProfileIntA(DD_SECT, "Enabled", 1, ini);
         cfg_log       = GetPrivateProfileIntA(DD_SECT, "Log", 1, ini);
         cfg_user_side = GetPrivateProfileIntA(DD_SECT, "UserSide", 1, ini);
+        cfg_garrison  = GetPrivateProfileIntA(DD_SECT, "Garrison", 1, ini);
         GetPrivateProfileStringA(DD_SECT, "PickBy", "seed", v, sizeof v, ini);
         cfg_time = !_stricmp(v, "time");
         GetPrivateProfileStringA(DD_SECT, "LuaVar", cfg_luavar, v, sizeof v, ini);
@@ -587,6 +592,20 @@ static int pool_ok(const uint8_t *out)
     return 0;
 }
 
+/* GEM CampaignLink's garrison of the attacked map point: its doctrine id, 0 = none / no CampaignLink */
+typedef int (*GarFn)(const uint8_t *session);
+static GarFn f_garrison;
+static int garrison_doctrine(const uint8_t *ses)
+{
+#ifndef DD_TEST
+    if (!f_garrison) {                          /* looked up at the battle: the launcher may load that dll after this one */
+        HMODULE m = GetModuleHandleA("gem_campaignlink.dll");
+        if (m) f_garrison = (GarFn)(void *)GetProcAddress(m, "cl_garrison_doctrine");
+    }
+#endif
+    return f_garrison ? f_garrison(ses) : 0;
+}
+
 static void *hk_men(uint8_t *game, uint8_t *out, uint8_t *tag)
 {
     const uint8_t *ses = game ? *(uint8_t *const *)(game + G_SESSION) : NULL;
@@ -609,8 +628,12 @@ static void *hk_men(uint8_t *game, uint8_t *out, uint8_t *tag)
     }
 
     /* doctrine: the Lua's when it has rolled already (AI side only), else an own pick */
-    int lua = ai_def ? var_get(cfg_luavar) : 0, pick = -1, from_lua = 0;
+    int lua = ai_def ? var_get(cfg_luavar) : 0, pick = -1, from_lua = 0, gar = 0, from_gar = 0;
     for (int d = 0; d < a->ndoc; d++) if (lua && a->doc[d].id == lua) { pick = d; from_lua = 1; }
+    if (ai_def && pick < 0 && cfg_garrison) {
+        gar = garrison_doctrine(ses);
+        for (int d = 0; d < a->ndoc; d++) if (gar && a->doc[d].id == gar) { pick = d; from_gar = 1; }
+    }
     uint32_t seed = *(const uint32_t *)(game + G_SEED), games = *(const uint32_t *)(ses + S_GAMES);
     if (pick < 0) {
         uint32_t h = mix(seed, games);
@@ -677,13 +700,13 @@ static void *hk_men(uint8_t *game, uint8_t *out, uint8_t *tag)
                   g_battles, ai_def, a->name, used == KEEP_FB ? 0 : a->doc[used].id, used == KEEP_FB ? a->fb[0] : a->doc[used].pre[0],
                   used == pick ? "" : used == KEEP_FB ? " = the fall-back men (no usable pool for the wanted one at this research stage)"
                                                       : " INSTEAD (no usable pool for the wanted one)",
-                  a->doc[pick].id, from_lua ? "from the Lua" : "own pick", men, hidden, (unsigned long long)tiers, calls, seed, games,
-                  cfg_luavar, lua, var_get("active_doctrine_id"), var_get("enemyid"));
+                  a->doc[pick].id, from_lua ? "from the Lua" : from_gar ? "the garrison, from GEM CampaignLink" : "own pick", men, hidden,
+                  (unsigned long long)tiers, calls, seed, games, cfg_luavar, lua, var_get("active_doctrine_id"), var_get("enemyid"));
         else
             logf_("battle %d: AI defends=%d army %s: no regiment gives a usable pool (wanted id %d, %s): NOT filtered, pool tiers %llu, "
                   "builder calls %d | seed %08X games %u | vars before: %s=%d",
-                  g_battles, ai_def, a->name, a->doc[pick].id, from_lua ? "from the Lua" : "own pick", (unsigned long long)tiers, calls,
-                  seed, games, cfg_luavar, lua);
+                  g_battles, ai_def, a->name, a->doc[pick].id, from_lua ? "from the Lua" : from_gar ? "the garrison, from GEM CampaignLink" : "own pick",
+                  (unsigned long long)tiers, calls, seed, games, cfg_luavar, lua);
     }
     return r;
 }
@@ -736,9 +759,9 @@ static void install(void)
     if (!cfg_enabled) { logf_("[GEM DefDoctrine %s] Enabled=0: not installed", DD_VERSION); return; }
     if ((err = patch_site())) { logf_("[GEM DefDoctrine %s] NOT installed: %s", DD_VERSION, err); return; }
     logf_("[GEM DefDoctrine %s] installed | call exe+0x%llX -> men pool builder exe+0x%llX | unit list exe+0x%llX | "
-          "GetVar exe+0x%llX SetVar exe+0x%llX | LuaVar=%s DllVar=%s UserSide=%d PickBy=%s Log=%d",
+          "GetVar exe+0x%llX SetVar exe+0x%llX | LuaVar=%s DllVar=%s UserSide=%d PickBy=%s Garrison=%d Log=%d",
           DD_VERSION, OFF(g_site), OFF(f_men), OFF(g_list_beg), OFF(f_getvar), OFF(f_setvar),
-          cfg_luavar, cfg_dllvar, cfg_user_side, cfg_time ? "time" : "seed", cfg_log);
+          cfg_luavar, cfg_dllvar, cfg_user_side, cfg_time ? "time" : "seed", cfg_garrison, cfg_log);
     if (f_research) logf_("  user's research: getter exe+0x%llX", OFF(f_research));
     else logf_("  user's research NOT found (%s): the user's own defenders are not filtered", g_research_err ? g_research_err : "?");
     for (int i = 0; i < cfg_narmy; i++) {
@@ -876,6 +899,9 @@ static void t_unit_set(int k, const char *name, const char *army, int breed, int
     u[U_BREED] = (uint8_t)breed; *(int32_t *)(u + U_RMIN) = rmin; *(int32_t *)(u + 0x3D8) = rmax;
     t_list[k] = u; t_tier[k] = 1;
 }
+static int t_gar_id, t_gar_asked;
+static const uint8_t *t_gar_ses;
+static int t_garrison(const uint8_t *ses) { t_gar_asked++; t_gar_ses = ses; return t_gar_id; }
 static int t_check(const char *what, const char *want, int calls, int dllvar)
 {
     char got[NU + 1]; int bad = 0;
@@ -937,6 +963,58 @@ int main(int argc, char **argv)
     t_unit_set(9, "mp/tg/warhammer/dg_cultist1",       "tg", 1, 1, 0);
     t_unit_set(10, "dk_short",                         "ig", 1, 1, 0);      /* SSO name, no path */
     t_unit_set(11, "mp/tg/warhammer/dg_plague",        "tg", 1, 1, 5);
+
+    /* 0.5: the garrison's regiment, asked from GEM CampaignLink */
+    {
+        static const struct { const char *what; const char *army; int ai_def, stage, lua, gar, on; const char *want; int calls, dllvar; } gt[] = {
+            { "ig, garrison krieg (5), stage 8",                  "ig", 1, 8, 0, 5, 1, "...11.1...1.....", 1, 5 },
+            { "ig, garrison ely (4), stage 8",                    "ig", 1, 8, 0, 4, 1, "..1...1.........", 1, 4 },
+            { "tg, garrison dg (2), stage 3",                     "tg", 1, 3, 0, 2, 1, ".........1.1....", 1, 2 },
+            { "ig, Lua says cad (3), garrison krieg: the Lua's",  "ig", 1, 8, 3, 5, 1, ".1....1.........", 1, 0 },
+            { "ig, garrison krieg, Garrison=0: not asked",        "ig", 1, 8, 0, 5, 0, NULL, 1, -1 },
+            { "tg, garrison holds an ig id (5): own pick",        "tg", 1, 3, 0, 5, 1, NULL, 1, -1 },
+            { "user defends, garrison krieg: not asked",          "ig", 0, 8, 0, 5, 1, "1111111...1.....", 1, 0 },
+        };
+        for (size_t i = 0; i < sizeof gt / sizeof *gt; i++) {
+            MsString *ts = (MsString *)(t_tag + TAG_STR); memset(t_tag, 0, sizeof t_tag);
+            ts->size = strlen(gt[i].army); memcpy(ts->u.buf, gt[i].army, ts->size + 1); ts->cap = 15;
+            t_ses[S_AIDEF] = (uint8_t)gt[i].ai_def; t_stage = gt[i].stage; cfg_enabled = 1; cfg_garrison = gt[i].on;
+            *(uint32_t *)(t_game + G_SEED) = 4242; *(uint32_t *)(t_ses + S_GAMES) = 3;
+            t_nvar = 0; var_set(cfg_luavar, gt[i].lua);
+            t_gar_id = gt[i].gar; t_gar_asked = 0; f_garrison = t_garrison;
+            *(int32_t *)(t_unit[6] + U_RMIN) = 1;
+            t_calls = 0; memset(t_vis, 0, sizeof t_vis);
+            hk_men(t_game, t_out, t_tag);
+            int asked = gt[i].ai_def && gt[i].on && !(gt[i].lua && gt[i].want);
+            if (gt[i].want) bad |= t_check(gt[i].what, gt[i].want, gt[i].calls, gt[i].dllvar);
+            else {
+                /* own pick: one regiment of the army, named by DllVar */
+                int id = var_get(cfg_dllvar); const Army *a = army_of(gt[i].army, strlen(gt[i].army)); int d = -1, ok = 1;
+                for (int k = 0; k < a->ndoc; k++) if (a->doc[k].id == id) d = k;
+                if (d < 0) ok = 0;
+                for (int k = 0; k < 12 && ok; k++) {
+                    const MsString *nm = (const MsString *)(t_unit[k] + U_NAME);
+                    int rg = regiment_of(a, ms_cstr(nm), nm->size);
+                    if (t_vis[k] && rg >= 0 && rg != d) ok = 0;
+                }
+                printf("  %-58s %s=%d calls %d  %s\n", gt[i].what, cfg_dllvar, id, t_calls, ok ? "OK" : "FAIL");
+                if (!ok) bad = 1;
+            }
+            if ((t_gar_asked != 0) != asked) { printf("    CampaignLink %s: FAIL\n", t_gar_asked ? "was asked" : "was not asked"); bad = 1; }
+            if (t_gar_asked && t_gar_ses != t_ses) { printf("    asked with another session: FAIL\n"); bad = 1; }
+        }
+        /* the garrison's regiment without a man at this stage: the PDF stand in and the doctrine stands */
+        {
+            MsString *ts = (MsString *)(t_tag + TAG_STR); memset(t_tag, 0, sizeof t_tag);
+            ts->size = 2; memcpy(ts->u.buf, "ig", 3); ts->cap = 15;
+            t_ses[S_AIDEF] = 1; t_stage = 2; t_nvar = 0; t_gar_id = 5; cfg_garrison = 1;
+            *(int32_t *)(t_unit[6] + U_RMIN) = 50; *(int32_t *)(t_unit[10] + U_RMIN) = 50;
+            t_calls = 0; memset(t_vis, 0, sizeof t_vis); hk_men(t_game, t_out, t_tag);
+            *(int32_t *)(t_unit[6] + U_RMIN) = 1; *(int32_t *)(t_unit[10] + U_RMIN) = 1;
+            bad |= t_check("ig, garrison krieg at stage 2 (no Krieg man yet): the PDF", "1...............", 2, 5);
+        }
+        f_garrison = NULL; t_gar_id = 0; cfg_garrison = 1;
+    }
 
     struct { const char *what; const char *army; int ai_def, stage, lua, enabled; uint32_t seed; const char *want; int calls, dllvar; } st[] = {
         /* Lua rolled first: its doctrine is used */

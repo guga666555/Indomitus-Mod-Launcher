@@ -18,6 +18,14 @@ toolchain `zig cc` wraps, same flags as build.bat, no warnings; imports only KER
 
 ## Changes
 
+**0.2.19** (Dec 12 2026, Alex: rear members of a selected group did not jump; offline check OK, not run in game)
+- New `{teleport}` parameter `{far_clamp 1}`: a unit farther than `max_radius` from the click is no longer refused; it
+  lands at `max_radius` on the line unit -> click (then scattered). The simulation side (execute, engine-thread
+  IsApplicable) always accepts; only the cursor test on the thread that owns the window keeps a limit: a too-far unit
+  is accepted while another unit of the same action was in range within 250 ms, so a click nobody can reach still
+  shows the forbidden cursor. `min_radius` and AI jumps are unchanged. A clamped human's landing height is read from
+  `Entity::SetPos` at the landing point. Edits: `tools\make_0219.py`.
+
 **0.2.18** (Dec 7 2026, Alex: no range rings on Terminators; run in the editor by Alex: "rings show up")
 - The aim events (`teleport_aim_begin` / `_end`) no longer depend on GEM Melee's quant hook. Since 0.2.7 the scan that
   fires them ran only from the `gem_quant_listen` callback once that was registered, and GEM Melee installs its quant hook

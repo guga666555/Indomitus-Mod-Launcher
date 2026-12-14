@@ -1,4 +1,4 @@
-# GEM Melee 0.1.34-g4
+# GEM Melee 0.1.41-g4
 
 `gem_melee.dll` is GEM MeleeStance 0.7.42, GEM MeleeChase 0.5.4 and GEM PenFilter 0.1.1 in one engine hook DLL for Call to
 Arms: Gates of Hell 1.069 (the Indomitus launcher payload; game, editor and dedicated server, one file for all three exes).
@@ -720,6 +720,36 @@ decides. Needs GEM Teleport 0.2.17+ (vehicle-class AI jumps). Start log line `ju
 Open item seen on Dec 7 2026: the quant hook is installed from the enemy-scan hook or from `order_event`, and
 `order_event` returns for non-humans before `frame_hook_try`, so on a map with only fauna the hook (and every
 `gem_quant_listen` callback) never runs. GEM Teleport 0.2.18 no longer depends on it; not changed here.
+
+0.1.35 (Dec 9 2026, Alex: "units should shoot the shields to drain them for heavier weapons to deal big damage"): PenFilter
+and carried shields (GEM Forcefield 0.2 lets the engine's aim trial see through a carried shield entity, so B judges the
+carrier's own armour). While an all-round carried shield is up the rounds hit the shield, so the armour does not matter:
+the target carries one of the new `[PenFilter] ShieldUpTags` (default `halo_up`, the Terminator Iron Halo's carrier tag):
+A (every row) and B let through every ammo with penetration at that range, X never stops the weapon (beyond penetration
+range A rejects and B blocks as before). A held verdict drops the moment the
+shield goes up or down. Start log line `carried shields (0.1.35): ...`. Arc shields are NOT covered: a shooter-bearing arc
+test was built (`patch_0135b_arc_bearing.py`) and removed again by hand after review, because on the live Knights it
+overrode B's exact trace (their up panels are on the Knight, the trace hits them first; a hull hit means the round went
+round the up arc or started inside the shell). The ion_ff test Knight (shield entity ff_knight) still has 0.1.34 behaviour:
+weak in-arc fire at it is blocked. Patches `tools\patch_0135_carried_shields.py`, `patch_0135b_arc_bearing.py` (undone),
+`patch_0135c_x_test.py`, port rules `tools\port_rules_0135.py`.
+
+0.1.36 (Dec 9 2026, Alex: "Yes, build it"): PenFilter reads an arc shield that is an entity of its own. New `[PenFilter]
+ShieldArcProps` (default `ion_ff`, the test Knight `sm_knight_paladin_ff`, whose ion arcs live on the placed shield `ff_knight`
+that the aim trial sees through): hook B takes the line from the shooter's eye to the trace's hit point and finds where it
+enters the shell (`ShieldArcShape`, height:radius pairs, default the outer face of the Knight ion panels) in the frame of the
+target's first ShieldTag panel, refreshed with the engine's own volume refresh first (found by pattern, all three exes). Entry
+bearing inside an up arc (`ShieldArcs`, the target's own `ion_<arc>` tags) = PIERCE (the rounds hit the shield). Shooter inside
+the shell, entry in a down arc or through the shell's open base, a frame more than 2 m off the target, or the target carrying
+none of `ShieldArcUpTags` (default `ion_ff_up`, kept on by the shield's up ping, lapses 2.5 s after the last one; A then counts
+no panel either) = the hull is judged as in 0.1.35. Targets whose panels are their own
+volumes (the live Knights) never use it. Log `arc [...]` lines (first 60 per battle) give the shooter's and the entry bearing
+in the panel frame. Mod side: `ff_knight.def` gets `ff_pings`; the vehicle contact handler keeps `ion_ff_up` on an `ion_ff`
+Knight from its shield's own pings `aura_ion_ff_up` / `_down` (new defs, so a halo Terminator's `aura_ff_*` cannot touch it;
+`mech_knight.inc` clears the tag on spawn). Shield memo log lines: once per def / panel count. Patches
+`tools\patch_0136_arc_shell.py`, `patch_0136b_review_fixes.py` (adversarial review: open base, fail-closed signal, no loop in
+in_arc, log text), `patch_0136c_recheck_fixes.py` (second review: A / empty-UpTags tests, spans over 360 deg, OFF without
+hook B), port rules `tools\port_rules_0136.py`.
 
 0.1.34-g1 (Dec 11 2026, Gustavo's side, on top of Alex's 0.1.34; "g1" so it cannot be taken for a 0.1.35 of Alex's). Chase
 module (vehicle-brain units: fauna, walkers, vehicles with a melee weapon) only; four changes, each with its own
