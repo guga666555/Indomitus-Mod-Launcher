@@ -82,8 +82,8 @@ int chase_attach(void)                                                  /* gem_m
         if (g_turnCos < 0.0f) g_turnCos = 0.0f;
     }
     g_clearLine = ini_int("hull_melee_clear_fire_line", 0);                    /* gem_melee 0.1.34-g2: 0 = a fire line the engine reports blocked stays blocked */
-    g_swingTrace = ini_int("swing_trace", 1);                                 /* gem_melee 0.1.34-g3: every melee swing of a vehicle-brain unit and what the unit did after it, in the log (nothing is changed) */
-    ini_str("swing_trace_anim_tag", "sc_tp_Request_tag_mp_melee_sync_anm_is_playing", g_swingTag, sizeof g_swingTag);
+    g_swingTrace = ini_int("swing_trace", 0);                                 /* gem_melee 0.1.34-g3: every melee swing of a vehicle-brain unit and what the unit did after it, in the log (nothing is changed) */
+    ini_str("swing_trace_anim_tag", "melee_sync_anm_is_playing", g_swingTag, sizeof g_swingTag);
     if (g_chaseMode > 7) g_chaseMode = 2;
     g_recede = ini_float("retreat_speed_mps", 0.3f, 0.0f, 20.0f) * WORLD_SCALE;
     g_smooth = ini_int("smooth_repath", 1);

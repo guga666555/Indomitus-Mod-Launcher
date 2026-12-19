@@ -1,4 +1,7 @@
-# GEM Forcefield 0.3.3
+# GEM Forcefield 0.3.4
+
+0.3.4 (Dec 17 2026, dll QC small items, cleared by Alex; offline tests OK, NOT run in game): the table of psyker shield owners holds 4096 shields and
+gives up an old one when it is full (512, never emptied: late in a long session new shields were not remembered); an empty `Tag=` says NOT installed.
 
 Call to Arms: Gates of Hell 1.069 (game, editor, server). Built for Invictus forcefields.
 

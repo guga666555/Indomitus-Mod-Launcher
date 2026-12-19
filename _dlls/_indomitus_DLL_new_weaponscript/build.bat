@@ -19,7 +19,7 @@ if not defined ZIG (
 )
 if not exist out mkdir out
 set CC=%ZIG% cc -target x86_64-windows-gnu -O2 -s -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
-set MODULES=gem_converge\gem_converge.c gem_overcharge\gem_overcharge.c gem_guidance\gem_guidance.c
+set MODULES=gem_converge\gem_converge.c gem_overcharge\gem_overcharge.c gem_guidance\gem_guidance.c gem_ammoswitch\gem_ammoswitch.c
 
 if /i "%1"=="test" (
     %CC% -DGEM_TEST -Wl,--image-base=0x10000000 -o out\chain_test.exe test\chain_test.c %MODULES% || goto :fail

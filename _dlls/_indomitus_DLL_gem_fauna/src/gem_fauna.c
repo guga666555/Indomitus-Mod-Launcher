@@ -52,7 +52,7 @@
 #include <string.h>
 #include <stdarg.h>
 
-#define FX_VERSION "0.14.8"
+#define FX_VERSION "0.14.10"
 #define FX_NAME    "GEM Fauna"
 #define FX_INI     L"\\gem_fauna.ini"
 #define FX_LOG     L"\\gem_fauna.log"

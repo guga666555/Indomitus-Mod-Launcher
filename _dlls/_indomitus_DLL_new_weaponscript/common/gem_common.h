@@ -460,10 +460,16 @@ static size_t prolog_len(const uint8_t *f)
         else if (p[0] == 0x89 && p[1] == 0x54 && p[2] == 0x24) n += 4;                           /* mov [rsp+d8],edx */
         else if (p[0] == 0x48 && p[1] == 0x8D && p[2] == 0xA8) n += 7;                           /* lea rbp,[rax+d32] */
         else if (p[0] == 0x48 && p[1] == 0x8D && p[2] == 0x6C && p[3] == 0x24) n += 5;           /* lea rbp,[rsp+d8] */
+        else if (p[0] == 0x48 && p[1] == 0x8D && p[2] == 0xAC && p[3] == 0x24) n += 8;           /* lea rbp,[rsp+d32] */
         else if (p[0] == 0x48 && p[1] == 0x81 && p[2] == 0xEC) n += 7;                           /* sub rsp,imm32 */
         else if (p[0] == 0x48 && p[1] == 0x83 && p[2] == 0xEC) n += 4;                           /* sub rsp,imm8 */
         else if (p[0] == 0x48 && p[1] == 0x8B && (p[2] & 0xC0) == 0xC0) n += 3;                  /* mov r64,r64 */
+        else if (p[0] == 0x48 && p[1] == 0x8B && (p[2] & 0xC0) == 0x40 && (p[2] & 7) != 4) n += 4; /* mov r64,[r64+d8] */
+        else if (p[0] == 0x0F && p[1] == 0xB6 && (p[2] & 0xC0) == 0xC0) n += 3;                  /* movzx r32,r8 */
+        else if (p[0] == 0xC6 && (p[1] & 0xF8) == 0x80 && (p[1] & 7) != 4) n += 7;               /* mov byte [r64+d32],imm8 */
         else if (p[0] == 0x8B && (p[1] & 0xC0) == 0x80 && (p[1] & 7) != 4) n += 6;               /* mov r32,[r64+d32] */
+        else if (p[0] == 0x33 && (p[1] & 0xC0) == 0xC0) n += 2;                                  /* xor r32,r32 */
+        else if (p[0] == 0x88 && (p[1] & 0xC0) == 0x40 && (p[1] & 7) != 4) n += 3;               /* mov [r64+d8],r8 */
         else return 0;
     }
     return n;

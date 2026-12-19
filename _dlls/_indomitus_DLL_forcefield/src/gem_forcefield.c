@@ -1,4 +1,4 @@
-/* GEM Forcefield 0.3.3 - forcefields that are up swallow blasts (0.1), AI aim trials see through carried shields (0.2),
+/* GEM Forcefield 0.3.4 - forcefields that are up swallow blasts (0.1), AI aim trials see through carried shields (0.2),
  * shields stop incoming grenades and pieces and meet nothing else (0.3), {if dead} on a shield answers for its wearer (0.3.1)
  * and answers dead on a psyker shield worn by a man who is not a psyker (0.3.3)
  * Call to Arms: Gates of Hell (GEM 2, 1.069). Indomitus Launcher payload dll.
@@ -100,7 +100,7 @@
 #include <stdarg.h>
 #include <math.h>
 
-#define FF_VERSION "0.3.3"
+#define FF_VERSION "0.3.4"
 
 /* ---------------------------------------------------------------- config */
 #define TLEN 64
@@ -818,7 +818,8 @@ static int bt_ok(void)
     return g_btState > 0;
 }
 /* 0.3.3: shield (id + pointer) -> the last man seen carrying NeedTag while wearing it; he keeps it whatever a later read says */
-static volatile LONG64 g_ownK[512], g_ownV[512];
+#define OWN_N 4096                           /* 0.3.4: was 512, filled for good over a long session; a full chain now gives up its first slot */
+static volatile LONG64 g_ownK[OWN_N], g_ownV[OWN_N];
 static uint64_t ent_key(const uint8_t *e)
 {
     uint64_t k = ((uint64_t)*(const uint32_t *)(e + OFF_ID) << 40) ^ (uint64_t)(uintptr_t)e;
@@ -827,19 +828,20 @@ static uint64_t ent_key(const uint8_t *e)
 static void own_set(const uint8_t *e, const uint8_t *h)
 {
     uint64_t k = ent_key(e);
-    uint32_t x = (uint32_t)((k * 0x9E3779B97F4A7C15ULL) >> 55);
+    uint32_t x = (uint32_t)((k * 0x9E3779B97F4A7C15ULL) >> 52);
     for (int i = 0; i < 16; i++) {
-        int j = (int)((x + i) & 511);
+        int j = (int)((x + i) & (OWN_N - 1));
         LONG64 old = InterlockedCompareExchange64(&g_ownK[j], (LONG64)k, 0);
         if (!old || old == (LONG64)k) { InterlockedExchange64(&g_ownV[j], (LONG64)ent_key(h)); return; }
     }
+    InterlockedExchange64(&g_ownV[x], 0); InterlockedExchange64(&g_ownK[x], (LONG64)k); InterlockedExchange64(&g_ownV[x], (LONG64)ent_key(h));
 }
 static int own_is(const uint8_t *e, const uint8_t *h)
 {
     uint64_t k = ent_key(e);
-    uint32_t x = (uint32_t)((k * 0x9E3779B97F4A7C15ULL) >> 55);
+    uint32_t x = (uint32_t)((k * 0x9E3779B97F4A7C15ULL) >> 52);
     for (int i = 0; i < 16; i++) {
-        int j = (int)((x + i) & 511);
+        int j = (int)((x + i) & (OWN_N - 1));
         LONG64 old = g_ownK[j];
         if (old == (LONG64)k) return (uint64_t)g_ownV[j] == ent_key(h);
         if (!old) return 0;
@@ -1434,6 +1436,7 @@ static void install(void)
 {
     uint8_t *base = (uint8_t *)GetModuleHandleW(NULL);
     if (!cfg_enabled) { logf_("[GEM Forcefield %s] Enabled=0, not installed", FF_VERSION); return; }
+    if (!cfg_tag[0]) { logf_("[GEM Forcefield %s] NOT installed: Tag= is empty in the ini, nothing can be a shield", FF_VERSION); return; }   /* 0.3.4: every part said ON */
     uint8_t *site = NULL, *absorb = NULL, *fentry = NULL;
     uint32_t mk = 0, lk = 0, lt = 0;
     const char *err1 = find_blast(base, &site, &absorb);
@@ -2090,6 +2093,14 @@ static int test_dead(uint8_t *base, const char *nm)
     HT(th + 0x60, th + 0xC0); int b16 = DEAD(Sp), armed = g_rejArmed;            /* a psyker wearer seen: arms */
     HT(NULL, NULL); int b19 = DEAD(Sp);                                          /* the same man, tags read empty: his (owner) */
     LONG sw = st_wshield; *(uint32_t *)(Sp + 0xC0) ^= 0x55; int b20 = DEAD(Sp); *(uint32_t *)(Sp + 0xC0) ^= 0x55; st_wshield = sw;   /* another shield id: not his */
+    int kept = 1;
+    {   /* 0.3.4: the owner table never fills up: 6000 shields, the newest one is always kept */
+        static uint8_t oe[0x2000];
+        OWNCLR();
+        for (uint32_t i = 1; i <= 6000; i++) { *(uint32_t *)(oe + OFF_ID) = i; own_set(oe, th); kept &= own_is(oe, th) && !own_is(oe, th + 8); }
+        printf("0.3.4: shield owners, 6000 in a row: %s\n", kept ? "OK" : "FAIL");
+        OWNCLR();
+    }
     OWNCLR(); int b17 = DEAD(Sp);                                                /* armed, no owner: not his */
     HT(NULL, th + 0x60); int b21 = DEAD(Sp); HT(NULL, NULL);                     /* holder vector begin NULL: broken, kept */
     g_btState = 0; int b18 = DEAD(Sp), bt18 = g_btState; g_btState = sbt;       /* real check: no gem_breedtags.dll in ff_test */
@@ -2114,7 +2125,7 @@ static int test_dead(uint8_t *base, const char *nm)
              a12 == 1 && a13 == 0 && a14 == 0 && st_wshield == 2 &&
              b1 == 1 && b2 == 1 && b3 == 0 && b4 == 1 && b5 == 0 && b6 == 1 && b7 == 1 && b8 == 0 && b9 == 0 && b10 == 0 && b11 == 0 && b12 == 0 && b13 == 1 &&
              b14 == 0 && b15 == 0 && b16 == 0 && armed == 1 && b17 == 1 && b18 == 0 && bt18 == -1 &&
-             b19 == 0 && b20 == 1 && b21 == 0 && j1 && j2 && j3 && j4 && st_wreject == 6;
+             b19 == 0 && b20 == 1 && b21 == 0 && kept && j1 && j2 && j3 && j4 && st_wreject == 6;
     printf("%s: %ld shield(s) counted dead (2 expected: dead answers on two shields); vtable slot patch %s; {if dead} through it: worn shield, wearer alive %d dead %d downed %d (WearerDown=1 %d) dead-pending %d deleting %d, depleted shield %d, WearerDead=0 %d, owner mismatch %d, vehicle holder %d, unlinked %d; LIVE engine test: dead man %d, live man %d, non-actor %d; psyker_ff shield on a man with no tags %d, gunner %d, gunner+psyker %d, Psyker %d, psyker downed %d, psyker dead %d, non-psyker downed %d, RejectTag off %d, broken holder tags %d, no psyker_ff %d, on a vehicle %d, no gem_breedtags %d, ini tag clean-up %d, half-NULL holder vector %d, not armed %d, psyker seen %d (armed %d), armed %d, real breedtags check %d (state %d), owner with empty read %d, other shield id %d, begin-NULL vector %d, jmp scan %d%d%d (%ld not-his answers, 6 expected) -> %s\n",
            nm, (long)st_wshield, okslot ? "OK" : "BAD", a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14,
            b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, b16, armed, b17, b18, bt18, b19, b20, b21, j1, j2, j3, (long)st_wreject, ok ? "OK" : "FAIL");

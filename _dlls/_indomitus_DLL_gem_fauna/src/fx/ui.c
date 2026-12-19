@@ -297,16 +297,19 @@ static void hp_text(char *out, size_t n, float cur, float max) { snprintf(out, n
 /* one bar + text + container row of the vehicle panel (the mod's own widgets, found by name). The three widgets are
    looked up once per panel (FindChild walks the whole dialog tree) and the caption is written only when it changes.
    warnMissing: log a missing bar. */
-typedef struct { void *panel; uint8_t *bar, *pnl, *txt; int looked, shown; char last[32]; int warned[2]; } PanelRow;
-static void panel_row(void *panel, const char *barName, const char *txtName, const char *pnlName, int show, float cur, float max, PanelRow *r, int warnMissing)
+typedef struct { void *panel; const void *ent; uint8_t *bar, *pnl, *txt; int looked, shown; char last[32]; int warned[2]; } PanelRow;
+/* 0.14.10: the kept widget pointers are only used for the unit they were looked up for. A panel built again for the next battle can lie
+   at the old one's address; with a plain vehicle (or nothing) selected first, the old widgets were touched there. */
+static void panel_row(void *panel, const void *ent, const char *barName, const char *txtName, const char *pnlName, int show, float cur, float max, PanelRow *r, int warnMissing)
 {
     int rise = show && !r->shown; r->shown = show;
-    if (r->panel != panel || !r->looked || rise) {                /* new panel, first run, or a row turning on (once per
+    if (r->panel == panel && r->ent == ent && r->looked && !show && !r->last[0]) return;   /* 0.14.10: hidden already */
+    if (r->panel != panel || r->ent != ent || !r->looked || rise) {   /* new panel, first run, or a row turning on (once per
                                                                      selection): resolve the widgets, so a rebuilt dialog
                                                                      tree never leaves stale pointers behind */
         FindChildFn find = (FindChildFn)(*(void ***)panel)[DLG_VT_FIND_CHILD];
         MsString nm;
-        r->panel = panel; r->looked = 1; r->last[0] = 0;
+        r->panel = panel; r->ent = ent; r->looked = 1; r->last[0] = 0;
         ms_set(&nm, barName); r->bar = barName[0] ? (uint8_t *)find(panel, &nm) : NULL;
         ms_set(&nm, pnlName); r->pnl = pnlName[0] ? (uint8_t *)find(panel, &nm) : NULL;
         ms_set(&nm, txtName); r->txt = txtName[0] ? (uint8_t *)find(panel, &nm) : NULL;
@@ -331,10 +334,10 @@ static void panel_row(void *panel, const char *barName, const char *txtName, con
    hidden while a fauna is shown, shown again for any other vehicle. The engine never toggles them itself (it only
    fills them), so giving them back is safe. */
 #define HIDE_N 4
-static void panel_hide_for_fauna(void *panel, int fauna)
+static void panel_hide_for_fauna(void *panel, const void *ent, int fauna)
 {
-    static void *lastPanel; static uint8_t *w[HIDE_N]; static int hidden = -1, n;
-    if (panel != lastPanel || (fauna && hidden != 1)) {              /* new panel, or a fauna appears: (re)resolve */
+    static void *lastPanel; static const void *lastEnt; static uint8_t *w[HIDE_N]; static int hidden = -1, n;
+    if (panel != lastPanel || ent != lastEnt || (fauna && hidden != 1)) {   /* new panel, another unit (0.14.10), or a fauna appears: (re)resolve */
         FindChildFn find = (FindChildFn)(*(void ***)panel)[DLG_VT_FIND_CHILD];
         char buf[sizeof g_faunaHide]; strcpy(buf, g_faunaHide); n = 0;
         for (char *tok = strtok(buf, " ,;"); tok && n < HIDE_N; tok = strtok(NULL, " ,;")) {
@@ -343,7 +346,7 @@ static void panel_hide_for_fauna(void *panel, int fauna)
             if (w[n]) n++;
         }
         if (panel != lastPanel) hidden = -1;
-        lastPanel = panel;
+        lastPanel = panel; lastEnt = ent;
     }
     if (fauna) { for (int i = 0; i < n; i++) dlg_show(w[i], 0); hidden = 1; }
     else if (hidden == 1) { for (int i = 0; i < n; i++) dlg_show(w[i], 1); hidden = 0; }
@@ -374,14 +377,14 @@ static void hook_panel_vehicle_update(void *panel)
                   e, e[ENT_FLAGS], def, okp ? "" : "[unreadable] ", props, (unsigned long long)TAG_ID(g_tagFaunaBuf), g_faunaProp);
         }
     }
-    if (g_faunaHide[0]) panel_hide_for_fauna(panel, e && is_fauna(e));
+    if (g_faunaHide[0]) panel_hide_for_fauna(panel, e, e && is_fauna(e));
     static PanelRow rowHp, rowSt;
-    panel_row(panel, g_barName, g_txtName, g_pnlName, show, cur, max, &rowHp, 1);
+    panel_row(panel, e, g_barName, g_txtName, g_pnlName, show, cur, max, &rowHp, 1);
     /* stamina row (optional widgets): only a fauna whose def has a vitality {Stamina} block (0.14.8, fauna_stamina - the
        engine gives every unit 100 / 100 without one); hidden for everything else and with fauna_stamina_bar=0 */
     float scur = 0.0f, smax = 0.0f;
     int sshow = show && fauna_stamina(e, &scur, &smax);
-    panel_row(panel, g_stBarName, g_stTxtName, g_stPnlName, sshow, scur, smax, &rowSt, 0);
+    panel_row(panel, e, g_stBarName, g_stTxtName, g_stPnlName, sshow, scur, smax, &rowSt, 0);
 }
 
 static void hook_panel_squad_update(void *panel)

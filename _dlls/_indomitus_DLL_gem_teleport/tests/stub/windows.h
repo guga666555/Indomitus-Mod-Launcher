@@ -1,4 +1,4 @@
-/* Minimal fake Win32 header: ONLY for host-side syntax checking of gem_fauna.c and gem_teleport.c
+/* Minimal fake Win32 header: ONLY for host-side syntax checking of gem_fauna.c
    (clang -fsyntax-only -target x86_64-windows-gnu -I tests/stub). Never used for the real build. */
 #ifndef STUB_WINDOWS_H
 #define STUB_WINDOWS_H
@@ -24,8 +24,6 @@
 #define MEM_FREE 0x10000
 #define PAGE_EXECUTE_READWRITE 0x40
 #define PAGE_READWRITE 0x04
-#define PAGE_NOACCESS 0x01
-#define PAGE_GUARD 0x100
 #define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
 #define THREAD_SUSPEND_RESUME 2
 #define THREAD_GET_CONTEXT 8
@@ -50,7 +48,6 @@ void GetLocalTime(SYSTEMTIME *); void OutputDebugStringA(const char *);
 int MultiByteToWideChar(UINT, DWORD, const char *, int, wchar_t *, int); int WideCharToMultiByte(UINT, DWORD, const wchar_t *, int, char *, int, const char *, int *);
 DWORD GetPrivateProfileStringW(const wchar_t *, const wchar_t *, const wchar_t *, wchar_t *, DWORD, const wchar_t *);
 UINT GetPrivateProfileIntW(const wchar_t *, const wchar_t *, int, const wchar_t *);
-HMODULE GetModuleHandleA(const char *); ULONGLONG GetTickCount64(void);   /* GEM Teleport (tp/watch.c, tp/teleport.c) */
 HMODULE GetModuleHandleW(const wchar_t *); DWORD GetModuleFileNameW(HMODULE, wchar_t *, DWORD);
 HANDLE GetProcessHeap(void); void *HeapAlloc(HANDLE, DWORD, SIZE_T); BOOL HeapFree(HANDLE, DWORD, void *);
 void MemoryBarrier(void); void GetSystemInfo(SYSTEM_INFO *);

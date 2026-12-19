@@ -1,4 +1,4 @@
-/* GEM CrewVoice 0.2 - engine voice lines for vehicles with no crew (Call to Arms: Gates of Hell, GEM 2, 1.067)
+/* GEM CrewVoice 0.3 - engine voice lines for vehicles with no crew (Call to Arms: Gates of Hell, GEM 2, 1.067)
  *
  * A vehicle speaks with the language (breed nationality) of its first crew member. A crewless unit
  * (walker, drone, daemon engine) has nobody to ask, so the engine's say function finds an empty
@@ -35,6 +35,10 @@
  * 0.2: chorus gate (ini ChorusMs, default 100): a group select / order made every crewless unit speak at once;
  *      now only the first unit to start a line within ChorusMs speaks (see cv_fix).
  *
+ * 0.3 (Dec 17 2026, dll QC, cleared by Alex): Say runs its whole course for a unit the player cannot hear and drops the sound at the
+ *      very end (test [entity+0x38] bit 7, game 1.069 exe+0x934C1A). Such a unit took the chorus gate, so the player's next
+ *      crewless unit stayed silent for ChorusMs. It neither takes the gate nor waits for it now.
+ *
  * Build: build.bat   Offline finder + logic + engine-call test: build.bat test
  */
 #define WIN32_LEAN_AND_MEAN
@@ -46,7 +50,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define CV_VERSION "0.2"
+#define CV_VERSION "0.3"
 #define CV_SECT    "CrewVoice"
 
 typedef struct { union { char buf[16]; char *ptr; } u; size_t size, cap; } MsString;
@@ -134,6 +138,7 @@ typedef void *(*CopyFn)(void *dst, const void *src);        /* Tag copy construc
 static uint8_t *g_site;                                     /* the E8 call that gets retargeted */
 static int      g_inline;                                   /* 1 = game / server layout, 0 = editor layout */
 static CopyFn   f_copy;
+static uint32_t o_hear, o_hear_bit;                         /* entity flags dword + bit "its sounds are played"; o_hear 0 = not found */
 static uint32_t o_ent, o_def, o_pbeg, o_pend, o_tag, o_size;   /* ext->entity, entity->def, def props, Tag size, Tag string size */
 
 void *cv_orig;                                              /* original target of the retargeted call (used by the asm stub) */
@@ -141,7 +146,7 @@ void *cv_orig;                                              /* original target o
 static const char *find_all(uint8_t *base)
 {
     g_site = NULL; f_copy = NULL; cv_orig = NULL;
-    o_ent = o_def = o_pbeg = o_pend = o_tag = o_size = 0;
+    o_ent = o_def = o_pbeg = o_pend = o_tag = o_size = o_hear = o_hear_bit = 0;
     if (!get_sections(base)) return "sections not found";
 
     int na = 0, nb = 0, dst = 0;
@@ -190,6 +195,10 @@ static const char *find_all(uint8_t *base)
     if (o_size < 0x20 || o_size >= o_tag || o_tag > 0x100 || o_def < 0x100 || o_def > 0x2000 ||
         o_pbeg < 0x100 || o_pbeg > 0x1000 || o_pend != o_pbeg + 8 || o_ent > 0x80)
         return "offsets out of range";
+    /* 0.3: in front of the sound: mov rax,[r15+e] ; mov ecx,[rax+flags] ; shr ecx,bit ; test cl,1 ; je (optional: without it as in 0.2) */
+    int nh = 0;
+    uint8_t *h = scan(after, 0x800, "49 8B 47 ?? 8B 48 ?? C1 E9 ?? F6 C1 01 74", &nh);
+    if (nh == 1 && h[3] == o_ent && h[9] < 32) { o_hear = h[6]; o_hear_bit = h[9]; }
     return NULL;
 }
 
@@ -218,6 +227,10 @@ __attribute__((used)) void *cv_fix(uint8_t *dst, uint8_t *ext)
         const MsString *s = (const MsString *)(t + o_size - 0x10);
         if (s->size <= cfg_prefixlen || s->size > 255 || memcmp(ms_cstr(s), cfg_prefix, cfg_prefixlen)) continue;
         ULONGLONG now = f_now();
+        if (o_hear && !(*(uint32_t *)(e + o_hear) >> o_hear_bit & 1)) {  /* 0.3: nobody hears it: the gate is not for this unit */
+            f_copy(dst, t);
+            return dst;
+        }
         if (cfg_chorus > 0 && g_last_ent && g_last_ent != e && now - g_last_ms < (ULONGLONG)cfg_chorus) {
             LONG g = InterlockedIncrement(&g_gated);
             if (cfg_log && g <= 300) logf_("chorus: entity %p silent, %p spoke %llu ms ago (%ld)", (void *)e, g_last_ent, now - g_last_ms, g);
@@ -321,9 +334,9 @@ static void install(int is_server)
     if (is_server && !cfg_server) { logf_("[GEM CrewVoice %s] Server=0: not installed in the server", CV_VERSION); return; }
     if ((err = patch_site())) { logf_("[GEM CrewVoice %s] NOT installed: %s (%lu)", CV_VERSION, err, GetLastError()); return; }
     logf_("[GEM CrewVoice %s] installed | %s layout, call at exe+0x%llX (was exe+0x%llX), TagCopy exe+0x%llX | "
-          "ext->entity +0x%X entity->def +0x%X props +0x%X Tag 0x%X name size +0x%X | Prefix=%s ChorusMs=%d Log=%d",
+          "ext->entity +0x%X entity->def +0x%X props +0x%X Tag 0x%X name size +0x%X | heard flag %s +0x%X bit %u | Prefix=%s ChorusMs=%d Log=%d",
           CV_VERSION, g_inline ? "inline (game / server)" : "call (editor)", OFF(g_site), OFF(cv_orig), OFF(f_copy),
-          o_ent, o_def, o_pbeg, o_tag, o_size, cfg_prefix, cfg_chorus, cfg_log);
+          o_ent, o_def, o_pbeg, o_tag, o_size, o_hear ? "found" : "NOT FOUND (gate as in 0.2)", o_hear, o_hear_bit, cfg_prefix, cfg_chorus, cfg_log);
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
@@ -420,6 +433,8 @@ int main(int argc, char **argv)
                "  ext->entity +0x%X entity->def +0x%X props +0x%X/+0x%X Tag 0x%X name size +0x%X\n",
                argv[1], g_inline ? "inline" : "call", OFF(g_site), OFF(cv_orig), OFF(f_copy), o_ent, o_def, o_pbeg, o_pend, o_tag, o_size);
         if (o_ent != 0x18 || o_def != 0x548 || o_pbeg != 0x330 || o_tag != 0x60 || o_size != 0x50) { printf("  FAIL offsets differ from 1.067\n"); bad = 1; }
+        printf("  heard flag: entity +0x%X bit %u\n", o_hear, o_hear_bit);
+        if (o_hear != 0x38 || o_hear_bit != 7) { printf("  FAIL heard flag differs from 1.069\n"); bad = 1; }
         /* the engine's TagCopy on a hand-made source Tag: id + short name */
         AddVectoredExceptionHandler(1, crash);
         memset(t_src, 0, sizeof t_src); memset(t_dst, 0xCC, sizeof t_dst);
@@ -459,7 +474,7 @@ int main(int argc, char **argv)
                    (int)(ds->size < 40 ? ds->size : 0), ms_cstr(ds), ok ? "OK" : "FAIL");
             if (!ok) bad = 1;
         }
-    } else { o_ent = 0x18; o_def = 0x548; o_pbeg = 0x330; o_pend = 0x338; o_tag = 0x60; o_size = 0x50; }
+    } else { o_hear = 0x38; o_hear_bit = 7; o_ent = 0x18; o_def = 0x548; o_pbeg = 0x330; o_pend = 0x338; o_tag = 0x60; o_size = 0x50; }
 
     f_copy = fake_copy; cv_orig = (void *)fake_orig;
     *(uint8_t **)(t_ext + o_ent) = t_ent; *(uint8_t **)(t_ent + o_def) = t_def;
@@ -490,7 +505,10 @@ int main(int argc, char **argv)
     /* chorus gate: a second unit within ChorusMs is silent, the same unit or a later line is not */
     {
         static __attribute__((aligned(16))) uint8_t t_ent2[0x2000];
+        t_ent[o_hear] |= 1 << o_hear_bit;
         memcpy(t_ent2, t_ent, sizeof t_ent2);
+        static __attribute__((aligned(16))) uint8_t t_far[0x2000];
+        memcpy(t_far, t_ent, sizeof t_far); t_far[o_hear] = 0; t_far[ENT_KIND] = 0x0B;    /* a unit nobody hears */
         set_prop(2, "voice_sm_dreadnought"); set_props(4); t_ent[ENT_KIND] = 0x0B;
         f_now = fake_now; g_last_ent = NULL; cfg_chorus = 300;
         struct { const char *what; uint8_t *ent; ULONGLONG t; int chorus, want; } ch[] = {
@@ -500,6 +518,10 @@ int main(int argc, char **argv)
             { "chorus: same unit again: speaks",        t_ent,  1100, 300, 1 },
             { "chorus: 2nd unit 300 ms later: speaks",  t_ent2, 1400, 300, 1 },
             { "chorus: ChorusMs=0: both speak",         t_ent,  1401, 0,   1 },
+            { "heard: unheard unit, its Say goes on",   t_far,  3000, 300, 1 },
+            { "heard: next unit is not held back",      t_ent,  3001, 300, 1 },
+            { "heard: unheard unit inside the gate",    t_far,  3002, 300, 1 },
+            { "heard: gate still holds the 2nd unit",   t_ent2, 3003, 300, 0 },
         };
         for (size_t i = 0; i < sizeof ch / sizeof *ch; i++) {
             *(uint8_t **)(t_ext + o_ent) = ch[i].ent; t_now = ch[i].t; cfg_chorus = ch[i].chorus;

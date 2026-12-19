@@ -2,7 +2,6 @@
 
 usage: python -B tests\\run_offline_check.py [folder with the three exes]
        (default: the environment variable GOH_BIN, else the D: install below)
-       zig: .\\zig\\zig.exe, else the launcher's ..\\..\\zig\\zig.exe, else ZIG_EXE, else zig on PATH
 
 1. builds out\\tp_test.exe (zig cc, -DTP_TEST: the finders + tp\\test_main.c, no hooks) with its own image base moved out of
    the way, and runs it on call_to_arms.exe, call_to_arms_ed.exe and call_to_arms_server.exe: each exe is mapped at ITS image
@@ -11,21 +10,11 @@ usage: python -B tests\\run_offline_check.py [folder with the three exes]
 Prints each run and "OFFLINE CHECK OK", else "OFFLINE CHECK FAILED" (exit 1). Reads the exes only; writes only out\\.
 """
 import os
-import shutil
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-def find_zig():
-    """zig as build.bat finds it: .\\zig, the launcher's ..\\..\\zig, the zig.exe named by ZIG_EXE, zig on PATH; else Alex's own path"""
-    for p in (os.path.join(HERE, "zig", "zig.exe"), os.path.join(HERE, "..", "..", "zig", "zig.exe"), os.environ.get("ZIG_EXE", "")):
-        if p and os.path.isfile(p):
-            return os.path.normpath(p)
-    return shutil.which("zig") or r"C:\Users\alex_\Documents\IndomitusLauncher\zig\zig.exe"
-
-
-ZIG = find_zig()
+ZIG = r"C:\Users\alex_\Documents\IndomitusLauncher\zig\zig.exe"
 DEFAULT_BIN = r"D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64"
 EXES = ["call_to_arms.exe", "call_to_arms_ed.exe", "call_to_arms_server.exe"]
 WARN = ["-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-missing-field-initializers"]

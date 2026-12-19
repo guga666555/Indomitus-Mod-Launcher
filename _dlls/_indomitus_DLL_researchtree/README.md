@@ -1,5 +1,27 @@
 # GEM ResearchTree 0.4 (Dec 13 2026)
 
+## 0.7 (Dec 16 2026): every word from the language files
+Alex: "All of it" (move every conquest dll text into `dlg_conquest_dlls`).
+- "Requires:" tooltip: `req_loc()` in rt_path.c looks up `gem_rt_requires`, `gem_rt_requires_any` and `gem_rt_more`
+  once, at the first tooltip after the ini is read. Prefix = "\n<text> "; more = ", <text>", only with exactly one `%d`.
+  A key the game has no text for keeps the ini's `tooltip_prefix` / `_anyof_prefix` / `_more`. The log line
+  `tooltip: language texts: ...` says which were taken.
+- The ini `[tabs]` and `[doctrines]` labels are now keys:
+  - Tabs: `main_menu2/dynamic_campaign/gem_rt_tab_<slug>` (11 keys).
+  - Doctrines: `gem_rt_doc_<slug>` (6 keys).
+  - A doctrine line names its tabs by the same keys.
+  - `ui_label()` already showed keys as text, so the dll needed no change for this.
+- The test's shipped-ini check now expects the keys and the green active-tab colour `80fc90`. The 0.6 ini already
+  had the green, but the test still expected the 0.4 gold `ffd24a`. When the check fails, it now prints which part.
+- Offline test ALL OK on the 1.069 exes. dll sha256 a5621a5f9287adf0..., 184,320 bytes.
+- TESTED in game Dec 17 2026 (Alex: "planet names and research tree all tested"; launcher sha 9fd4662e...). Not
+  checked: whether the longer ru tab labels fit.
+- Source before is in `old\pre0.7src`; the 0.6 dll + ini are in `old\0.6`.
+
+## 0.5 (Dec 14 2026): `no_lines`
+0.4 + one ini key. `no_lines=_pod,thunderhawk,deepstrike` in `[researchtree]`: a unit whose research key contains one of the texts (comma list, at most 16, 3-31 characters each) gets no link drawn to its prerequisites; it still needs them and its tooltip still lists them. Done in `tree_bind` (rt_path.c): the line widget's visible flag is cleared. Offline test ALL TESTS PASSED; **never run in game**. `old\0.4\` keeps 0.4. The text below describes 0.4.
+
+
 Status: built, offline test ALL TESTS PASSED on the 1.069 game exe (timestamp 6AFC6D57). **0.4 has never run in game.** 0.3 ran in game on Dec 12-13 2026 (payload log: pitch 168, tabs, toggle and active tab mark worked, no error line).
 
 ## 0.4 = 0.3 + three changes (Alex, Dec 13 2026)
@@ -78,7 +100,7 @@ Rules:
 - `tech` entries can be marked the same way. Careful with entries whose second prerequisite is a gate on purpose (regiment officer, doctrine techs): the mark lets the player skip the gate.
 - An entry with one prerequisite can be marked; it changes nothing (logged as a note).
 - Keep the file CRLF (`check_marks.py` exits 1 on any LF-only or CR-only line end) and ANSI / cp1252 (no BOM). Nothing else changes: names, costs, positions, the planner's `;//total`.
-- Research planner (`research_forge.html`): **after typing marks by hand, open the .set again in the planner (Open .set) before the next planner save.** The planner keeps a draft of every open file in the browser and restores it at start; a planner tab that was opened before the hand edit still holds the old lines and writes them back, without the marks, without a word (READ in its `saveDraft` / `loadDraft`; the reviewer ran it in a browser). A file the planner has freshly opened keeps a mark that stands before the `;//total` through cost edits and moves (reviewer's browser run). An entry marked with no total (`} ;any`) gets its total appended on any planner save. The planner does not know any-of: its totals and its issue list stay "all of them", new entries never get a mark.
+- Research planner (`research_forge.html`): **after typing marks by hand, open the .set again in the planner (Open .set) before the next planner save.** The planner keeps a draft of every open file in the browser and restores it at start; a planner tab that was opened before the hand edit still holds the old lines and writes them back, without the marks, without a word (READ in its `saveDraft` / `loadDraft`; the reviewer ran it in a browser). A file the planner has freshly opened keeps a mark that stands before the `;//total` through cost edits and moves (reviewer's browser run). An entry marked with no total (`} ;any`) gets its total appended on any planner save. The planner does not know any-of: its totals and its issue list stay "all of them", new entries never get a mark. [Dec 18 2026: superseded. The Forge now reads / writes `;any`, totals any-of entries by the cheapest path, and asks before overwriting a file changed on disk: `_notes\research_tree.md`, "Research Forge learns the dll".]
 - Needs: the dll loaded, `any_of=1`, `any_of_marks=1`. With the dll or the feature off, marked entries silently need all their prerequisites again.
 - The file is read when the game loads it (new campaign, loading a save, battle start). Whether an edit made while the game runs is picked up without a restart was not checked.
 
@@ -314,3 +336,6 @@ This fix round, only a game run can settle:
 - Label fallback: Localization returns the key itself for a missing entry (ConquestUI's rule).
 
 Everything in game. The offline test proves the finders, the slot and entry handling and the logic on fake objects, not the behaviour inside the engine.
+
+## 0.6 (Dec 15 2026)
+- Limit frames: at tree bind each icon asks gem_unithistory.dll `GemUH_LimitKind(key)` and shows `uc_limited` (gold) or `uc_rare` (purple) inside the icon (UnitPortraitView.xml). Ini `limit_frames=1`, `limit_widget`, `rare_widget`. dll sha256 A19F960CF1058ADD, `old\0.6`. Untested in game.

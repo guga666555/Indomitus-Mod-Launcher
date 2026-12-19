@@ -451,6 +451,21 @@ No patch, no ini key. After a point's symbols are set the dll shows or hides fou
 The layout's StaticText `cl_scouts` gets `Scouts left: N` (key `gem_cl_scouts_left`) on a turn the user attacks with
 scouting on, and is emptied otherwise. No patch, no ini key.
 
+## Relic worlds (0.24)
+Alex, Dec 14 2026: "capture a planet with a rare unit on it" -> research unlock + one free squad. `[Relics]` in the ini:
+`Chance` % (10 since Dec 15 2026, was 7) of non-HQ worlds hold one entry of the user's pool: `Pool_<regiment>` (cad / dk / ely / sl / bp / dg: 0.24c, the one with the most
+research points under its `prog_*_<regiment>_doctrine` rows, counted as GEM DefDoctrine counts the user's defenders), else `Pool_<army>` (own hashed roll; a relic world has no other condition,
+the others keep theirs). Battle condition 3 (`cl_cond` 3), "Relic: <unit>" (key `gem_cl_cond_relic`), badge
+`sector\badge\cond_relic.png`. The first battle the user wins there claims it: `Unlock=1` unlocks the research row
+(`<entry>` or `<entry>(<army>)`), `Grant=1` gives one free squad on the next campaign map screen through the army
+page's own buy (cost added first, resources written back after). Store line
+`relic=<games>=<state>=<world>=<entry>=<pid>=<squad id>=<witness squad ids>`, state 0 waiting / 1 given / 2 no grant /
+3 failed. Re-given only to an army loaded from a save older than the grant that has no squad of that unit.
+Engine sites (1.069 game exe, by signature; server and editor: none): buy exe+0x1125B0 (view, eUnit*, stage), afford
+exe+0x1033B0, cost exe+0xE4D90 (out float[4], unit, 0), squads singleton exe+0xD5A80, unit lookup exe+0xD50D20 (name
+Tag), resources = campaign view +0x3E0 = session +0x208. Log section `relics:` at install; `relic ...` lines at battle
+end and at the grant. Offline tests ALL OK; NOT run in game.
+
 ## First in-game test
 
 1. Start the test launcher, load a conquest campaign, start a battle.
@@ -495,3 +510,52 @@ scouting on, and is emptied otherwise. No patch, no ini key.
   far + 1, so it must be the last entry). Generator exe+0xF8BC0 (`Enablecount` must equal the column's size).
   Session: +0x218 duration, +0x21C resources preset, +0x160 difficulty (a name object, its text at +0x40).
 - RE scripts: `re\sig.py`, `re\sig_map.py` (signatures in all three exes), `re\strctx.py`, `re\sx2.py`.
+
+## World names from the language files (0.25, Dec 16 2026)
+Alex: move the planet names into the .pot. A world is SHOWN by the text of `main_menu2/dynamic_campaign/gem_cl_world_<slug>`
+(slug = lower-case letters and digits, any other run one `_`: "Ferrox IX" -> `ferrox_ix`; `wn_slug()`), else by the stored
+English name: chart labels, hover panel `world_name`, bottom line, storm and invasion / defence headlines (`wn_show()`, kept
+per name). The store (`world=<point>=<name>`), the logs and the exports `cl_world_name` / `cl_battle_world` keep the English
+name, so saves and GEM UnitHistory's record are unchanged; UnitHistory 0.32 makes the same key when it draws. `upcase()` is
+UTF-8 safe and upper-cases Cyrillic (ru / ua). Keys: `localizations\<lang>\interface\text\dlg_conquest_dlls.pot / .po`,
+written from the ini pools by `_tools\conquest_loc\add_world_names.py` (rerun it after changing `Names_<type>`).
+Offline tests ALL OK (game, server, editor exe); NOT run in game. dll sha256 74dbdf74a5ea8239..., 0.24e in `old\0.24e`, source before
+in `old\pre0.25src`. Launcher tree `launcher\make_launcher_cl25.py` -> `tree_cl25`. `GetVar("@cl:ver")` = 250.
+
+## World names: one list per world type, 48 names a type (0.26, Dec 16 2026)
+Alex: "add 24 more names per world type and can you make the string like how names are stored? its really awkward the
+way it is".
+- Shown names now follow the soldier name lists (`names/<voice>/first`): ONE key per world type,
+  `gem_cl_world_names_<type>`, holding all names one per line ("Verdance\nSaint Orla\n...\n").
+- Line i is the text of name i of the ini's `Names_<type>`. An empty or missing line shows the English name.
+- Lines end at a real line break or a written `\n` (CRLF fine), and are trimmed.
+- The list is read once per type, once the game has it (`wn_list_get()`, `L_list()` up to 8 KB; `L()` takes 200 characters
+  at most). It is read again after the ini is (`wn_lists_reset()`).
+- The 72 keys `gem_cl_world_<slug>`, `wn_slug()` and the per-name cache are gone.
+- New export `cl_world_shown(name, out, cap)` = the shown name. GEM UnitHistory 0.33 uses it instead of building keys.
+- The store, logs, `cl_world_name` and `cl_battle_world` stay English.
+- Ini pools: 24 new names per type, 48 each, at most 64. New names go at the END of a line.
+  `_tools\conquest_loc\add_world_names.py` rebuilds the three lists from the ini. It keeps every ru / ua line with its
+  English name, so reordering cannot move a translation.
+- Offline tests ALL OK (game, server, editor exe). dll sha256 5cf4cfeaab6afae6..., 207,360 bytes.
+- TESTED in game Dec 17 2026 (Alex: "planet names and research tree all tested"; launcher sha 9fd4662e...).
+- 0.25 is in `old\0.25`, the source before in `old\pre0.26src`. Tree `launcher\make_launcher_cl26.py` -> `tree_cl26`.
+  `@cl:ver` = 260.
+
+## QC small items (0.28, Dec 17 2026)
+- Loading an older copy of a campaign save: relics and supply caches won in battles later than that save count as open there again (`later()`,
+  `later_drop()` at the start of `hk_finish`; a cache is stored as `cache=<world>=<games>`). Before, the older copy lost them for good.
+- The remembered battle session is checked before every use (`live_ses()`).
+- `Garrisons=0` and `FreeMap=0` say in the log what else they switch off.
+- "A waiting squad shows only on the map" is by design: it is handed over on the next map screen.
+- Offline tests without a FAIL on game / editor / server, two new tests for the older save; NOT run in game. Source before:
+  `_tools\dll_qc\before_fixes_2026-12-17\gem_campaignlink`. Tree `launcher\make_launcher_cl28.py` -> `tree_cl28`.
+
+## QC fixes (0.27, Dec 17 2026)
+- Invasion warnings in the battle itself: a battle's session holds neighbour names, no resolved links, so every warned defence read as
+  "disrupted" (`cl_inv` 2) and the enemy lost one unit per wave. The plan now uses the names (or the lane list): `pt_beside`, `g_nb_names`.
+  Warned defences get the full waves from now on.
+- The relic unit won is the one the map showed: it is drawn before the engine counts the battle (`hk_finish`, `rl_award`).
+- A sold relic squad stays sold: `rl_sold` marks it (given = 4) when the army page sees it gone; a reload no longer gives it again.
+- Ini unchanged. Offline tests ALL OK on game / editor / server; NOT run in game. dll sha256 b5e479a48837b9fd. Tree
+  `launcher\make_launcher_cl27.py` -> `tree_cl27`. Source before: `_tools\dll_qc\before_fixes_2026-12-16\gem_campaignlink`.

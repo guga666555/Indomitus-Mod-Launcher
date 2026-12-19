@@ -178,6 +178,9 @@ void core_log_fixed(int mod, const char *fmt, ...)
     sink_write(buf, (size_t)pre + (size_t)n + 1, 0);
 }
 
+/* 0.1.42: one ready-made line, no formatting and no buffer of its own (the crash path on a used-up stack) */
+void core_log_raw(const char *line) { if (g_sink_mode != CORE_SINK_DISCARD && line) sink_write(line, strlen(line), 0); }
+
 /* ------------------------------------------------------------------------------------------------ ini */
 static char    g_ini[MAX_PATH];
 static wchar_t g_iniw[MAX_PATH];

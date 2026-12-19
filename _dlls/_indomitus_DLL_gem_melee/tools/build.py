@@ -17,6 +17,7 @@ import struct
 import subprocess
 import sys
 from pathlib import Path
+import qc_reference
 
 GM = Path(__file__).resolve().parents[1]
 OUT = GM / "out"
@@ -24,7 +25,7 @@ ZIG = Path(r"C:\Users\alex_\Documents\IndomitusLauncher\zig\zig.exe")
 BASE = ["-target", "x86_64-windows-gnu", "-mcpu=baseline", "-O2", "-ffp-contract=off", "-fno-fast-math"]
 NEW = ["-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-missing-field-initializers"]
 LINK = ["-target", "x86_64-windows-gnu", "-mcpu=baseline", "-O2"]
-DEFAULT_BIN = "C:/Program Files (x86)/Steam/steamapps/common/Call to Arms - Gates of Hell/binaries/x64"
+DEFAULT_BIN = "D:/SteamLibrary/steamapps/common/Call to Arms - Gates of Hell/binaries/x64"
 EXE_NAMES = ["call_to_arms.exe", "call_to_arms_ed.exe", "call_to_arms_server.exe"]
 RUN_TIMEOUT = 900
 
@@ -177,7 +178,8 @@ def lf(b):
 
 
 def compare(out_bytes, ref, label):
-    r = lf(Path(ref).read_bytes())
+    r = qc_reference.original(ref, exe_args())
+    r = qc_reference.merged(r, label.split("_", 1)[0])
     o = lf(out_bytes)
     if o == r:
         print(f"  {label}: identical to {Path(ref).relative_to(GM)} ({len(r.splitlines())} lines)")
@@ -340,7 +342,7 @@ def t_run_test():
     exe = OUT / "test" / "gem_melee_test.exe"
     if not exe.exists() or not (OUT / "test" / "gem_melee_itest.exe").exists():
         raise BuildError("out\\test\\gem_melee_test.exe / gem_melee_itest.exe missing: run `build.py test` first")
-    rc, out = t.run(exe, [], timeout=3600)
+    rc, out = t.run(exe, exe_args(), timeout=3600)
     (OUT / "test" / "test_output.txt").write_bytes(out)
     for l in lf(out).decode("latin-1").split("\n"):
         if re.match(r"^== .+: exit \d+$", l):                  # the driver's step lines (pen's own "== <exe>" lines are not)

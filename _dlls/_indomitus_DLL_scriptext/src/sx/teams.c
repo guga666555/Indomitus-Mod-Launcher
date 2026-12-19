@@ -51,7 +51,7 @@ static int player_relation(int ref, const uint8_t *unit)
 static int relation_ref(void **ctx, int *fromEffector)
 {
     *fromEffector = 0;
-    if (ctx && g_ctxEffBit && (*(const uint32_t *)((const uint8_t *)ctx + g_ctxFlagsOff) & g_ctxEffBit) && ctx[1]) {
+    if (ctx && g_ctxEffBit && (*(const uint32_t *)((const uint8_t *)ctx + g_ctxFlagsOff) & g_ctxEffBit) && ctx[1] && (((const uint8_t *)ctx[1])[ENT_FLAGS] & 2)) {
         *fromEffector = 1;
         return ((const uint8_t *)ctx[1])[g_playerOff];
     }
@@ -60,7 +60,7 @@ static int relation_ref(void **ctx, int *fromEffector)
 
 static int eval_player(void *c, uint8_t *e, void **ctx)
 {
-    if (!c || !e) return 0;
+    if (!c || !e || !(e[ENT_FLAGS] & 2)) return 0;                  /* 0.10.3: only a unit has an owner byte */
     int32_t n = *(int32_t *)((uint8_t *)c + 8), mode = *(int32_t *)((uint8_t *)c + 12);
     if (mode == PL_NUMBER) return n >= 0 && e[g_playerOff] == (uint8_t)n;
     if (mode < PL_ALLY || mode > PL_ENEMY) return 0;
@@ -157,7 +157,7 @@ static int eval_team(void *c, uint8_t *e, void **ctx)
 {
     (void)ctx;
     const char *want = c ? (const char *)c + 8 : "";
-    if (!e || !want[0]) return 0;
+    if (!e || !want[0] || !(e[ENT_FLAGS] & 2)) return 0;            /* 0.10.3 */
     int p = e[g_playerOff];
     char nm[8];
     int st = mp_team_of(p, nm);
