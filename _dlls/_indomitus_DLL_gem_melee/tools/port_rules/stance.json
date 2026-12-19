@@ -35,7 +35,7 @@
      "to": 1790,
      "add_max": 2,
      "why": "frame_hook: core_on_quant() + quant-start log_epoch before ms_tick() (spec: S3 3) (WP1: add_max = the 2 line(s) the port adds)",
-     "sha256": "41a1b9b6942e48a6cc83f4396781e27917b8dad46d5413ec385a9487a8ac30d6"
+     "sha256": "47db85cbde272d6414ceea0ecc460b1bf9610cf3e375dad0c465885afdfcb210"
     },
     {
      "id": "S4",
@@ -49,9 +49,9 @@
      "id": "S5",
      "from": 1896,
      "to": 1928,
-     "add_max": 29,
-     "why": "hb_thread -> stance_bg_step (spec: S5 40) (WP1: add_max = the 28 line(s) the port adds)",
-     "sha256": "8c8167999b5c5732557efa4f5140a83ec3b8ea54a439dc78593cafa36713ee4d"
+     "add_max": 30,
+     "why": "hb_thread -> stance_bg_step (spec: S5 40) (WP1: add_max = the 28 line(s) the port adds) | 0.1.31: stance_bg_step calls jump_bg_step() (the export lookup runs whatever [MeleeStance] Log is)",
+     "sha256": "b5ce3fae94f483e36221358486708c563c9262a80d3da51acdce8aed09f3a983"
     },
     {
      "id": "S6",
@@ -384,10 +384,10 @@
     {
      "id": "S24i",
      "from": 2019,
-     "to": 2018,
-     "add_max": 1,
-     "why": "0.1.2 S24 (Alex, Nov 21 2026: a stance marine 'keeps running to the old destination to intercept nothing'; 'Yes, build it'): intercept lead, the far charge run at enemy infantry goes to where the enemy will be ([Charge] Lead / LeadSeconds / LeadKeep / LeadRunSpeed / LeadMaxFraction; velocity from position samples; the re-aim test checks the running order's own prediction). scan hook: position sample of the scan's target (ms:2018)",
-     "sha256": "4181a8f9aeb5788b6ad710bd8d76c70da254e04efa0088d3c53140e0cfe411c6"
+     "to": 2019,
+     "add_max": 2,
+     "why": "0.1.2 S24 (Alex, Nov 21 2026: a stance marine 'keeps running to the old destination to intercept nothing'; 'Yes, build it'): intercept lead, the far charge run at enemy infantry goes to where the enemy will be ([Charge] Lead / LeadSeconds / LeadKeep / LeadRunSpeed / LeadMaxFraction; velocity from position samples; the re-aim test checks the running order's own prediction). scan hook: position sample of the scan's target (ms:2018) | 0.1.30: the scan pair is not marked hostile when the engine says ally (is_friend, \"scan pair\"): snapshot line 2019 is replaced, so the rule is no longer insertion-only",
+     "sha256": "312be8699e1404b6d18c835151108be971bfe8dbbdaef560b673979826251267"
     },
     {
      "id": "S24j",
@@ -419,7 +419,7 @@
      "to": 3528,
      "add_max": 256,
      "why": "0.1.2 S24 (Alex, Nov 21 2026: a stance marine 'keeps running to the old destination to intercept nothing'; 'Yes, build it'): intercept lead, the far charge run at enemy infantry goes to where the enemy will be ([Charge] Lead / LeadSeconds / LeadKeep / LeadRunSpeed / LeadMaxFraction; velocity from position samples; the re-aim test checks the running order's own prediction). self-test: velocity, lead point, led run order, re-aim rules, stall hold, hash, in-place re-aim (silent unless it fails) (ms:3528) | 0.1.21: self-test cases for the downed unit, the weapon put away outside the stance, the late one-waits rule, the scanning unit's kept entry and front_kind's own[] list",
-     "sha256": "dd9bc4f591b855526310582079769e8ae916505ee81153b1877748810fcf3213"
+     "sha256": "e08d8337198d040588943a25fadd87252534f6c902e069975d20f04a67c4e073"
     },
     {
      "id": "S25a",
@@ -475,7 +475,7 @@
      "to": 943,
      "add_max": 2,
      "why": "0.1.3 S25 (Alex, Nov 21 2026 on 0.1.2: 'he only updates his pos once he gets to the original location'): in-place re-aim of a running charge run (the engine's squad-follow way: front order vt[13] / vt[14] with a carrier eMoveTask), so the goal follows the aim point without a stop ([Charge] Smooth / SmoothMs / SmoothFraction); new orders under the 'hybrid' rule. charge_flush: keeps the run order's address (ms:943)",
-     "sha256": "3c7723d57aff34090813ff0c39864e87d03c09e80463b780cf1bc558b01b12cf"
+     "sha256": "954bc1310ddfe4d0bf5c4988f217219733e675d6a256b6389fc9f5924bbf6d78"
     },
     {
      "id": "S25h",
@@ -484,14 +484,6 @@
      "add_max": 1,
      "why": "0.1.4 S25: the scan hook also flushes the charge queue when the tick left in-place re-aims for it (inside the quant; the tick runs before the quant begins and the engine's path planner asserts there: ePP_Cost.cpp:386) (ms:2002)",
      "sha256": "1c653a137cca15a700bd351e7320880548208955685961dd6444ef79fc228898"
-    },
-    {
-     "id": "S26a",
-     "from": 933,
-     "to": 932,
-     "add_max": 1,
-     "why": "0.1.6 S26 (Alex, Nov 22 2026 on the 0.1.5 log: 'Yes, build it'): a new charge order takes the place of the dll's own run order in front (AddOrder flags 5, [Charge] ReplaceOwn): after the movement change went in with the charge order's flags, the run order behind it goes in with 1, and the movement change is kept for the unit's chain (ms:932)",
-     "sha256": "573fb3d1e7335e589bb13e1dd7befbf45a42930009df1cbf7b59944cb0d2c523"
     },
     {
      "id": "S26b",
@@ -505,9 +497,9 @@
      "id": "H1",
      "from": 1373,
      "to": 1372,
-     "add_max": 24,
-     "why": "gem_melee 0.1.10, melee reach of vehicle-brain units against wide targets (Alex, Nov 22 2026: dreadnoughts walked up to a Baneblade and did not swing; ogryns hit a dreadnought only once it clipped into them): veh_shift: the nearest volume centre as the target point of a vehicle brain's melee match",
-     "sha256": "b8bc3411c4df583596cb9285b18248a45e4374db48ee32a2b69c3825a4f7e179"
+     "add_max": 37,
+     "why": "gem_melee 0.1.10, melee reach of vehicle-brain units against wide targets (Alex, Nov 22 2026: dreadnoughts walked up to a Baneblade and did not swing; ogryns hit a dreadnought only once it clipped into them): veh_shift: the nearest volume centre as the target point of a vehicle brain's melee match | 0.1.43: order records and battle reset",
+     "sha256": "bd9200c008d64aefe72296aeaf293a97a1fcfdba961572fbb3ff253da51e3e69"
     },
     {
      "id": "H2",
@@ -521,9 +513,9 @@
      "id": "H3",
      "from": 3350,
      "to": 3349,
-     "add_max": 2,
-     "why": "gem_melee 0.1.10, melee reach of vehicle-brain units against wide targets (Alex, Nov 22 2026: dreadnoughts walked up to a Baneblade and did not swing; ogryns hit a dreadnought only once it clipped into them): self-test: fake core_hull_point",
-     "sha256": "441cff21f2f4dd27b0cbd1b75325e6177d52358b0ee4f45a276a2cc5504e3982"
+     "add_max": 11,
+     "why": "gem_melee 0.1.10, melee reach of vehicle-brain units against wide targets (Alex, Nov 22 2026: dreadnoughts walked up to a Baneblade and did not swing; ogryns hit a dreadnought only once it clipped into them): self-test: fake core_hull_point | 0.1.30: t_rel_ally34 (fake relation test) | 0.1.31: fake gem_teleport_can_jump / gem_teleport_jump, fake def prop test, queue lookups t_jq / t_pq",
+     "sha256": "bea596d3cd9a2aaf10571ef97b70a75206ee341b0fee6c981a35834d8f4c55e2"
     },
     {
      "id": "H4",
@@ -585,9 +577,9 @@
      "id": "Q1",
      "from": 855,
      "to": 855,
-     "add_max": 1,
-     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): last_of: a slot whose run is re-aimed in place (sm_ms) is not idle after 60 s",
-     "sha256": "ed6cce040c944be5daa7b8ad1e74e8062700c84eb911fa4e763064cad9ea286b"
+     "add_max": 5,
+     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): last_of: a slot whose run is re-aimed in place (sm_ms) is not idle after 60 s | 0.1.43: order records and battle reset",
+     "sha256": "02d67fbd4cf0a8deee7b6e4e34e9e5748b20b601a8b54792c3f7c2d301bb2c82"
     },
     {
      "id": "Q2",
@@ -610,8 +602,8 @@
      "from": 902,
      "to": 902,
      "add_max": 2,
-     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): charge_flush: a downed unit gets no charge order (AddOrder refuses it: 77 refused orders on one unit, Nov 22 2026)",
-     "sha256": "43e53130a17134715fd1c69e9d52585451b260f1514e76569e0bd6cc7f11fd6f"
+     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): charge_flush: a downed unit gets no charge order (AddOrder refuses it: 77 refused orders on one unit, Nov 22 2026) | 0.1.30: ... nor one whose target is a friend (is_friend, \"order flush\")",
+     "sha256": "0d65e9043f4e4f52a667dd47a0ee76c2ed678117e3192b3caa4527ac2a61de98"
     },
     {
      "id": "Q5",
@@ -625,9 +617,9 @@
      "id": "Q6",
      "from": 942,
      "to": 941,
-     "add_max": 1,
-     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): charge_flush: built = the order maker returned an order",
-     "sha256": "c76e691b72ae1421e156ca91087b02131ea782ce047de87d54239bb4c0ea27ac"
+     "add_max": 2,
+     "why": "gem_melee 0.1.21 (QC of Nov 27 2026; Alex: \"Yes, build 0.1.21\"): charge_flush: built = the order maker returned an order | 0.1.43: order records and battle reset",
+     "sha256": "e5e304216edcee7953d061b8503a39ef5daed46dc884e2720e1c919fe8c21cfd"
     },
     {
      "id": "Q7",
@@ -689,17 +681,9 @@
      "id": "V1",
      "from": 1542,
      "to": 1542,
-     "add_max": 14,
-     "why": "gem_melee 0.1.26 (Alex's Nov 30 2026 infantry test: 7 of 11 AI units took the gun back 0.35-0.94 s after the draw, enemy 1.5-2.6 m away): st_gun_kept counter + enemy_within() (a known hostile human within range)",
-     "sha256": "48c4dffd9215698877a590b994d09ed77cbc7e91881414810434065b00ffd84f"
-    },
-    {
-     "id": "V2",
-     "from": 1649,
-     "to": 1649,
-     "add_max": 9,
-     "why": "gem_melee 0.1.26 (Alex's Nov 30 2026 infantry test: 7 of 11 AI units took the gun back 0.35-0.94 s after the draw, enemy 1.5-2.6 m away): order_poll: under a foreign non-attack front order an enemy inside the leave range keeps the blade (fr_ms stamped) instead of ranged_back",
-     "sha256": "842cf041e7ddf67ad74f5e4407f17c296740d02c5ed476cea790a4514c87c583"
+     "add_max": 15,
+     "why": "gem_melee 0.1.26 (Alex's Nov 30 2026 infantry test: 7 of 11 AI units took the gun back 0.35-0.94 s after the draw, enemy 1.5-2.6 m away): st_gun_kept counter + enemy_within() (a known hostile human within range) | 0.1.30: enemy_within skips friends (is_friend, \"blade kept\")",
+     "sha256": "c1bd4ba631a24701638849507ce68bd103ee1cc897c18550ba058046ee50ee23"
     },
     {
      "id": "V3",
@@ -708,6 +692,542 @@
      "add_max": 1,
      "why": "gem_melee 0.1.26 (Alex's Nov 30 2026 infantry test: 7 of 11 AI units took the gun back 0.35-0.94 s after the draw, enemy 1.5-2.6 m away): ranged: log line counts the kept units",
      "sha256": "27eb9eecb5662bb84fee135a988372cc7f7897d83af8c7e729bd68545c4e7ef3"
+    },
+    {
+     "id": "F1",
+     "from": 601,
+     "to": 600,
+     "add_max": 15,
+     "why": "gem_melee 0.1.30 (patch_0130_friend.py; players on 1.0.6 / Melee 0.1.29: \"friendly AI gets stuck trying to engage friendly units or player units in melee\"): is_friend(a, b, where): same owner, or the engine's live relation says ally / untargetable (core_not_ally, pen's finder); `friend:` log line, g_frlines",
+     "sha256": "d04540d0593ed03982c2041d955ea373ab0dcc6cc38423734eb0ab4305b0093c"
+    },
+    {
+     "id": "F2",
+     "from": 613,
+     "to": 612,
+     "add_max": 1,
+     "why": "gem_melee 0.1.30 (patch_0130_friend.py; players on 1.0.6 / Melee 0.1.29: \"friendly AI gets stuck trying to engage friendly units or player units in melee\"): zerg rule: no charge at a friend",
+     "sha256": "0fa7008eca4c95110228a1a5b2d95e0c592931d283671baff6423cfa701e22c1"
+    },
+    {
+     "id": "F3",
+     "from": 970,
+     "to": 969,
+     "add_max": 1,
+     "why": "gem_melee 0.1.30 (patch_0130_friend.py; players on 1.0.6 / Melee 0.1.29: \"friendly AI gets stuck trying to engage friendly units or player units in melee\"): pend_push: no order of the dll against an ally",
+     "sha256": "581e77ad38c4e4e67e6ab607df004c8db6c4b641243809ac84b79760c6abb053"
+    },
+    {
+     "id": "F4",
+     "from": 997,
+     "to": 997,
+     "add_max": 1,
+     "why": "gem_melee 0.1.30 (patch_0130_friend.py; players on 1.0.6 / Melee 0.1.29: \"friendly AI gets stuck trying to engage friendly units or player units in melee\"): charge_note: the same-owner test became is_friend",
+     "sha256": "2705bbc1223b46b134c27026616059448a3f818fe4eba2ef47be790d6b198528"
+    },
+    {
+     "id": "F5",
+     "from": 1563,
+     "to": 1562,
+     "add_max": 1,
+     "why": "gem_melee 0.1.30 (patch_0130_friend.py; players on 1.0.6 / Melee 0.1.29: \"friendly AI gets stuck trying to engage friendly units or player units in melee\"): want_poll: a wanted fight order against an ally is dropped",
+     "sha256": "97d3c77470bb7aa07c69a816ab468c6c0eb32fd873ccd57bcd753ab4ee7aa445"
+    },
+    {
+     "id": "F6",
+     "from": 1664,
+     "to": 1663,
+     "add_max": 1,
+     "why": "gem_melee 0.1.30 (patch_0130_friend.py; players on 1.0.6 / Melee 0.1.29: \"friendly AI gets stuck trying to engage friendly units or player units in melee\"): order_poll: the nearest hostile is never an ally",
+     "sha256": "c5a87cc2c232812a4dd56c9c467a98ce2a3c741161400e17c4be9bf9850aa1fb"
+    },
+    {
+     "id": "F7",
+     "from": 2278,
+     "to": 2277,
+     "add_max": 1,
+     "why": "gem_melee 0.1.30 (patch_0130_friend.py; players on 1.0.6 / Melee 0.1.29: \"friendly AI gets stuck trying to engage friendly units or player units in melee\"): mission flush: the `friend:` line count starts over",
+     "sha256": "d09e7a9d2df1ead9279aec25e8d8afbd132b34b88ece2f051f5f6200e80da58a"
+    },
+    {
+     "id": "F8",
+     "from": 3816,
+     "to": 3815,
+     "add_max": 18,
+     "why": "gem_melee 0.1.30 (patch_0130_friend.py; players on 1.0.6 / Melee 0.1.29: \"friendly AI gets stuck trying to engage friendly units or player units in melee\"): self-test: owners 3 and 4 marked hostile, the engine says allies: no draw / want | 0.1.31: its result line goes to stderr (on stdout it broke parity P-2, which compares with the 0.7.42 reference)",
+     "sha256": "9f8748b73b5e3c650404ad7514a1381bf145fea844ce25e7e5612e955acb0b36"
+    },
+    {
+     "id": "J1",
+     "from": 526,
+     "to": 525,
+     "add_max": 13,
+     "why": "gem_melee 0.1.31 (Alex, Dec 4 2026: bots only; jump at enemy infantry AND vehicles; no new dll): [Jump] AI jump pack jumps through GEM Teleport 0.2.15's gem_teleport_can_jump / gem_teleport_jump: jump_busy(): a unit an AI jump was ordered for within JUMP_HOLD_MS (1 s), the hold ring",
+     "sha256": "0dab7205c7bfe004cea002b5598b0f275f6edb5f4cffbb3a44f31bfd5378d5e3"
+    },
+    {
+     "id": "J2",
+     "from": 529,
+     "to": 528,
+     "add_max": 1,
+     "why": "gem_melee 0.1.31 (Alex, Dec 4 2026: bots only; jump at enemy infantry AND vehicles; no new dll): [Jump] AI jump pack jumps through GEM Teleport 0.2.15's gem_teleport_can_jump / gem_teleport_jump: in_manual: such a unit is left alone by every stance path until its tp_jetpack tag is there",
+     "sha256": "3b5978131242c7706d4b81ca7fa9a7ebd5fb0f9cf16c44d1eac0f4f0f31eefb5"
+    },
+    {
+     "id": "J5",
+     "from": 2271,
+     "to": 2270,
+     "add_max": 2,
+     "why": "gem_melee 0.1.31 (Alex, Dec 4 2026: bots only; jump at enemy infantry AND vehicles; no new dll): [Jump] AI jump pack jumps through GEM Teleport 0.2.15's gem_teleport_can_jump / gem_teleport_jump: mission_flush: jump_reset() | 0.1.43: order records and battle reset",
+     "sha256": "4c385de2e0df92833ad19bac902295798a6447fd0d2512370ff09c181244f909"
+    },
+    {
+     "id": "J6",
+     "from": 3076,
+     "to": 3075,
+     "add_max": 1,
+     "why": "gem_melee 0.1.31 (Alex, Dec 4 2026: bots only; jump at enemy infantry AND vehicles; no new dll): [Jump] AI jump pack jumps through GEM Teleport 0.2.15's gem_teleport_can_jump / gem_teleport_jump: load_ini: jump_load_ini(ini)",
+     "sha256": "beb39f8aa7d8e3f467f86740b987e656bac265cb1f8c1a2442b72b127c7686a7"
+    },
+    {
+     "id": "J7",
+     "from": 4102,
+     "to": 4101,
+     "add_max": 166,
+     "why": "gem_melee 0.1.31 (Alex, Dec 4 2026: bots only; jump at enemy infantry AND vehicles; no new dll): [Jump] AI jump pack jumps through GEM Teleport 0.2.15's gem_teleport_can_jump / gem_teleport_jump: self-test: queue / flush / follow-up / refusal gates / vehicles / per-target limit / lead / stale / hook, against fake GEM Teleport exports; result line on stderr | 0.1.32: + the fauna-as-infantry self-test block (30 lines), result line on stderr",
+     "sha256": "77cb9a9a3c6c1e338432cb89c1d236f6c30b5abcd44fb4c752575f5174e25144"
+    },
+    {
+     "id": "A1",
+     "from": 381,
+     "to": 380,
+     "add_max": 9,
+     "why": "gem_melee 0.1.32 (patch_0132_fauna.py; Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): [FaunaMelee] fauna as infantry: cfg_fm_*, is_fauna(), ad_dist_for()",
+     "sha256": "2479441ab29ccb2eb8a0d4c35d8ca1d57e7ffcf001378ed1172657447aac1241"
+    },
+    {
+     "id": "A2",
+     "from": 681,
+     "to": 681,
+     "add_max": 1,
+     "why": "gem_melee 0.1.32 (patch_0132_fauna.py; Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): [FaunaMelee] fauna as infantry: ms_decide: the stance-only vehicle rule skips fauna",
+     "sha256": "fdd7738f81ca199f0a1a48f2e220184b85707b157a2debf1993ebc2e25980b66"
+    },
+    {
+     "id": "A3",
+     "from": 719,
+     "to": 719,
+     "add_max": 2,
+     "why": "gem_melee 0.1.32 (patch_0132_fauna.py; Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): [FaunaMelee] fauna as infantry: ms_decide: the probe's range is the fauna one for a fauna target",
+     "sha256": "6337426c8c93bf61700e04d5f0e8b74b7a9813be1cc7b82071c6931be3c43938"
+    },
+    {
+     "id": "A4",
+     "from": 1000,
+     "to": 1000,
+     "add_max": 1,
+     "why": "gem_melee 0.1.32 (patch_0132_fauna.py; Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): [FaunaMelee] fauna as infantry: charge_note: a fauna target needs no stance",
+     "sha256": "0240824d4a6925684512512f3dea0affc6a3fbe759155d7a955260c335328689"
+    },
+    {
+     "id": "A5",
+     "from": 1043,
+     "to": 1043,
+     "add_max": 1,
+     "why": "gem_melee 0.1.32 (patch_0132_fauna.py; Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): [FaunaMelee] fauna as infantry: charge_note: the player's own fauna target needs no stance",
+     "sha256": "fe1d70e827596a60f4f3c771207ad823e04b85452317c41ae391482a1d1c5f5e"
+    },
+    {
+     "id": "A6",
+     "from": 1091,
+     "to": 1091,
+     "add_max": 1,
+     "why": "gem_melee 0.1.32 (patch_0132_fauna.py; Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): [FaunaMelee] fauna as infantry: charge_note: an auto-drawn unit fights a fauna inside the fauna range",
+     "sha256": "789667dc1e11abec7f2095c8390c1fccc291b90225192f46541a498fd8468da0"
+    },
+    {
+     "id": "A7",
+     "from": 1283,
+     "to": 1283,
+     "add_max": 2,
+     "why": "gem_melee 0.1.32 (patch_0132_fauna.py; Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): [FaunaMelee] fauna as infantry: scan_note: fauna pass the infantry-only test",
+     "sha256": "0b3cd5d950dd9cf3837afe2581ed876dc6a91a71889015ec93a4b44862ac2db8"
+    },
+    {
+     "id": "A8",
+     "from": 1285,
+     "to": 1285,
+     "add_max": 3,
+     "why": "gem_melee 0.1.32 (patch_0132_fauna.py; Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): [FaunaMelee] fauna as infantry: scan_note: ally test for fauna, linked test for humans only, the range `ad`",
+     "sha256": "68ae04f913f9e992a0ab576230266ba0446b453cd6161bbee7075ff8bbf9e872"
+    },
+    {
+     "id": "A9",
+     "from": 1293,
+     "to": 1294,
+     "add_max": 2,
+     "why": "gem_melee 0.1.32 (patch_0132_fauna.py; Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): [FaunaMelee] fauna as infantry: scan_note: fauna never count as infantry seen; draw range `ad`",
+     "sha256": "0769a4cdffd01f0c3389b3766838a545e70cc71e68d382cfd9d30a82ec3d76d9"
+    },
+    {
+     "id": "A10",
+     "from": 1299,
+     "to": 1299,
+     "add_max": 1,
+     "why": "gem_melee 0.1.32 (patch_0132_fauna.py; Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): [FaunaMelee] fauna as infantry: scan_note: adiag line inside `ad`",
+     "sha256": "2e1ff6c6ab526848735f7d6a017a72902ab7e1615faae5958edb85cba15c9ecf"
+    },
+    {
+     "id": "A11",
+     "from": 1307,
+     "to": 1307,
+     "add_max": 1,
+     "why": "gem_melee 0.1.32 (patch_0132_fauna.py; Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): [FaunaMelee] fauna as infantry: scan_note: adiag line prints `ad`",
+     "sha256": "45dccab9712763670f8061502a8e8323517f83a8bf241526b26b4e63714cc745"
+    },
+    {
+     "id": "A12",
+     "from": 1312,
+     "to": 1312,
+     "add_max": 1,
+     "why": "gem_melee 0.1.32 (patch_0132_fauna.py; Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): [FaunaMelee] fauna as infantry: scan_note: probe inside `ad`",
+     "sha256": "a4cefe61420e6f01a78feaa805dc34bf26076f5294fcc1a3db35d8509bef27c4"
+    },
+    {
+     "id": "A13",
+     "from": 1405,
+     "to": 1405,
+     "add_max": 2,
+     "why": "gem_melee 0.1.32 (patch_0132_fauna.py; Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): [FaunaMelee] fauna as infantry: order_pick: fauna pass",
+     "sha256": "48c0ff3912d1a3ddf24697da968304a32d0fe7a679baa1479eb8ea023eee2ee3"
+    },
+    {
+     "id": "A14",
+     "from": 1410,
+     "to": 1410,
+     "add_max": 1,
+     "why": "gem_melee 0.1.32 (patch_0132_fauna.py; Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): [FaunaMelee] fauna as infantry: order_pick: fauna range",
+     "sha256": "9ae194ada4bd674a6d7001fc1e388a771876dae094f629dc04f6fdcc4c693aa6"
+    },
+    {
+     "id": "A15",
+     "from": 3058,
+     "to": 3057,
+     "add_max": 4,
+     "why": "gem_melee 0.1.32 (patch_0132_fauna.py; Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): [FaunaMelee] fauna as infantry: load_ini: [FaunaMelee] Enabled / Prop / DrawExtra",
+     "sha256": "f98d73bd3decd6064ed64d7198fd785b491ec0d633cde4781229e0d38ac436cb"
+    },
+    {
+     "id": "A16",
+     "from": 3242,
+     "to": 3241,
+     "add_max": 1,
+     "why": "gem_melee 0.1.32 (patch_0132_fauna.py; Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): [FaunaMelee] fauna as infantry: install log line",
+     "sha256": "5e4dd8bac7533511fa3fd9d1bcfba770d9aa4722c28378223c07674dc3de0fdc"
+    },
+    {
+     "id": "QC43_stance_201",
+     "from": 201,
+     "to": 201,
+     "add_max": 5,
+     "why": "0.1.43 suite: unit hash and oldest record replacement",
+     "sha256": "9fdcc56c93adf815d9b2ebb6fb711e2b93f416dbd710b9a752d12d8837d0f23e"
+    },
+    {
+     "id": "QC43_stance_208",
+     "from": 208,
+     "to": 209,
+     "add_max": 2,
+     "why": "0.1.43 suite: unit hash and oldest record replacement",
+     "sha256": "ff4cbded661fa2c7dc670aeaebf23ba95199d97264465bd61324a0d8aabd8ed5"
+    },
+    {
+     "id": "QC43_stance_212",
+     "from": 212,
+     "to": 212,
+     "add_max": 3,
+     "why": "0.1.43 suite: unit hash and oldest record replacement",
+     "sha256": "0326d1acb0b7435e76390e801d40f450e4125845dd423c7c5639f02971482cfc"
+    },
+    {
+     "id": "QC43_stance_214",
+     "from": 214,
+     "to": 213,
+     "add_max": 1,
+     "why": "0.1.43 suite: unit hash and oldest record replacement",
+     "sha256": "14028370c364e861c398b16c29fa4fca8d77249c85bf7b9f4a5b1065165d837c"
+    },
+    {
+     "id": "QC43_stance_220",
+     "from": 220,
+     "to": 220,
+     "add_max": 1,
+     "why": "0.1.43 suite: unit hash and oldest record replacement",
+     "sha256": "fcac715def0e1197ab64a589795e28c63f0cc25715e5100e4300f446528182de"
+    },
+    {
+     "id": "QC43_stance_328",
+     "from": 328,
+     "to": 328,
+     "add_max": 1,
+     "why": "0.1.43 suite: unit hash and oldest record replacement",
+     "sha256": "aa59ceae19a61cce86e965bfeadca0a54034a285d57be2d13d6b364536da30b2"
+    },
+    {
+     "id": "QC43_stance_332",
+     "from": 332,
+     "to": 333,
+     "add_max": 2,
+     "why": "0.1.43 suite: unit hash and oldest record replacement",
+     "sha256": "0e982691e2ff0d6fcc02efee8219626a2b5ce51814bce11f08e6370177e2641a"
+    },
+    {
+     "id": "QC43_stance_342",
+     "from": 342,
+     "to": 341,
+     "add_max": 1,
+     "why": "0.1.43 suite: unit hash and oldest record replacement",
+     "sha256": "699cc990ca48e17a0f2b16db7c8e414dc7e887ec6b57cd2ce6009eacbe6d612a"
+    },
+    {
+     "id": "QC43_stance_344",
+     "from": 344,
+     "to": 344,
+     "add_max": 1,
+     "why": "0.1.43 suite: unit hash and oldest record replacement",
+     "sha256": "e2052d27c9e87a46793ff8ab43dcfcad169151b74f8708eaf880da68dc6f1c02"
+    },
+    {
+     "id": "QC43_stance_548",
+     "from": 548,
+     "to": 548,
+     "add_max": 4,
+     "why": "0.1.43 suite: own order identity and reused units",
+     "sha256": "c9e966d5987102333e9d9a7407d20caf93e209d97645dc89d7a4fedffa4cb49b"
+    },
+    {
+     "id": "QC43_stance_550",
+     "from": 550,
+     "to": 550,
+     "add_max": 12,
+     "why": "0.1.43 suite: own order identity and reused units",
+     "sha256": "c42b6bf74d78d058f47b1d5d6d7c953788ae99d69177889db311308c8c1d9061"
+    },
+    {
+     "id": "QC43_stance_574",
+     "from": 574,
+     "to": 574,
+     "add_max": 1,
+     "why": "0.1.43 suite: own order identity and reused units",
+     "sha256": "1d92a79cddd26a2d9a350b64735bdc96d1a275ed99a17633efbad264f57a8b54"
+    },
+    {
+     "id": "QC43_stance_626",
+     "from": 626,
+     "to": 629,
+     "add_max": 1,
+     "why": "0.1.43 suite: own order identity and reused units",
+     "sha256": "9398e6309a3424ce3b5b0688fc475fca112ea051132a860a561f99ec84c33b3f"
+    },
+    {
+     "id": "QC43_stance_851",
+     "from": 851,
+     "to": 851,
+     "add_max": 2,
+     "why": "0.1.43 suite: charge records and order ownership",
+     "sha256": "16af82b3a87f43bede9c47084257be5ba4b91305bfc2c730c789d36d2db7b86f"
+    },
+    {
+     "id": "QC43_stance_858",
+     "from": 858,
+     "to": 859,
+     "add_max": 21,
+     "why": "0.1.43 suite: charge records and order ownership",
+     "sha256": "2504e663888816adb13043e6624b5a93f3f08421074eae87dd2e959a2114240b"
+    },
+    {
+     "id": "QC43_stance_932",
+     "from": 932,
+     "to": 932,
+     "add_max": 3,
+     "why": "0.1.43 suite: charge records and order ownership",
+     "sha256": "a7f6369035bfabe28a71f3e2c2828902b8f9c298c89d038e9c05b2fbfe6eb494"
+    },
+    {
+     "id": "QC43_stance_1648",
+     "from": 1648,
+     "to": 1650,
+     "add_max": 11,
+     "why": "0.1.43 suite: own orders and jump scan",
+     "sha256": "aaaae818642b6aed817f077fc721d466680bf31319dded11518acb15d5ffcdbc"
+    },
+    {
+     "id": "QC43_stance_1719",
+     "from": 1719,
+     "to": 1718,
+     "add_max": 428,
+     "why": "0.1.43 suite: own orders and jump scan",
+     "sha256": "ed3481c0d896187b2a2d9eafcae5508afb0257f07e63f8c49a4901c45805943b"
+    },
+    {
+     "id": "QC43_stance_1731",
+     "from": 1731,
+     "to": 1730,
+     "add_max": 2,
+     "why": "0.1.43 suite: per-battle client gate and loading thread retry",
+     "sha256": "d9eefd6b272b39b8cc7727bcc6a93392ffe5704bce949be03f75a809f20fe3db"
+    },
+    {
+     "id": "QC43_stance_1740",
+     "from": 1740,
+     "to": 1740,
+     "add_max": 1,
+     "why": "0.1.43 suite: per-battle client gate and loading thread retry",
+     "sha256": "38650a87806336473a5d9353e870182d8bb6717ba6426a17ac0b559ff8ba2760"
+    },
+    {
+     "id": "QC43_stance_1805",
+     "from": 1805,
+     "to": 1804,
+     "add_max": 6,
+     "why": "0.1.43 suite: per-battle client gate and loading thread retry",
+     "sha256": "84b4a80ea7a0848bc3b544049aa9c6482a4cefbf2fd75cbc7d0cc0f718c065a8"
+    },
+    {
+     "id": "QC43_stance_1807",
+     "from": 1807,
+     "to": 1807,
+     "add_max": 2,
+     "why": "0.1.43 suite: per-battle client gate and loading thread retry",
+     "sha256": "36b883263db7efb823d2d063648bf06042d9306f46153390213c6d7989e322e2"
+    },
+    {
+     "id": "QC43_stance_1850",
+     "from": 1850,
+     "to": 1850,
+     "add_max": 5,
+     "why": "0.1.43 suite: per-battle client gate and loading thread retry",
+     "sha256": "b5ad536d6a156e279caffe7f0b201951f2418886fce4632ea3e5d4f27dfb4314"
+    },
+    {
+     "id": "QC43_stance_1872",
+     "from": 1872,
+     "to": 1872,
+     "add_max": 0,
+     "why": "0.1.43 suite: per-battle client gate and loading thread retry",
+     "sha256": "20456530a3cd35d387dd8df3560a3da8c62cdf98de8fd811964c9db0072d3fd4"
+    },
+    {
+     "id": "QC43_stance_1874",
+     "from": 1874,
+     "to": 1873,
+     "add_max": 1,
+     "why": "0.1.43 suite: per-battle client gate and loading thread retry",
+     "sha256": "b9b0707318ef05d4f12f3db1b303e27433bb21ea63c61a96795a82c1c080ca5b"
+    },
+    {
+     "id": "QC43_stance_1875",
+     "from": 1875,
+     "to": 1875,
+     "add_max": 1,
+     "why": "0.1.43 suite: per-battle client gate and loading thread retry",
+     "sha256": "178cfce5906b29d29ae912adfdb5f3c994c9acc052d8c114efd9fb1abe9d4e4a"
+    },
+    {
+     "id": "QC43_stance_1989",
+     "from": 1989,
+     "to": 1988,
+     "add_max": 1,
+     "why": "0.1.43 suite: unit identity and client gate reset",
+     "sha256": "42ad5e7ac9b9991d8e095f64f1cda86f8adad1b2b146094e545b2d611872eaaa"
+    },
+    {
+     "id": "QC43_stance_1997",
+     "from": 1997,
+     "to": 1997,
+     "add_max": 1,
+     "why": "0.1.43 suite: unit identity and client gate reset",
+     "sha256": "9e48411b0815bcb8bbaa66e32ef790442c4764d01aa6c6388389a18d26d5a3cc"
+    },
+    {
+     "id": "QC43_stance_2004",
+     "from": 2004,
+     "to": 2004,
+     "add_max": 2,
+     "why": "0.1.43 suite: unit identity and client gate reset",
+     "sha256": "315c99ac016993d77b4f3bbb9f044ab43fe0118d918040b9c575d3d32b16c49e"
+    },
+    {
+     "id": "QC43_stance_2269",
+     "from": 2269,
+     "to": 2268,
+     "add_max": 1,
+     "why": "0.1.43 suite: clear reused unit ids",
+     "sha256": "46ca0681e82ab81e6cdd65fce9f2a1ce46cc3773ba415a07012276bef94d1c76"
+    },
+    {
+     "id": "QC43_stance_3028",
+     "from": 3028,
+     "to": 3028,
+     "add_max": 1,
+     "why": "0.1.43 suite: empty BlowReach default",
+     "sha256": "c9f3c852891a134d813cee255a8c51e20cf15a8c97778009660958aa8cb35390"
+    },
+    {
+     "id": "QC43_stance_3597",
+     "from": 3597,
+     "to": 3597,
+     "add_max": 1,
+     "why": "0.1.43 suite: order identity tests",
+     "sha256": "56de1ae60d12cbc0a37a01b4a56e77336c2331f263ca3c19c3d77671c451b404"
+    },
+    {
+     "id": "QC43_stance_3733",
+     "from": 3733,
+     "to": 3733,
+     "add_max": 1,
+     "why": "0.1.43 suite: order identity tests",
+     "sha256": "283c4fbac5cf083cccdec1d0107a7883fd261b8ece28989a4873921191ee0322"
+    },
+    {
+     "id": "QC43_stance_3901",
+     "from": 3901,
+     "to": 3901,
+     "add_max": 1,
+     "why": "0.1.43 suite: gate, 600-unit and reuse tests",
+     "sha256": "a0f41094f1e62b9711eb6c75fc15f202f447407dab98754e01059e090175950b"
+    },
+    {
+     "id": "QC43_stance_3903",
+     "from": 3903,
+     "to": 3903,
+     "add_max": 1,
+     "why": "0.1.43 suite: gate, 600-unit and reuse tests",
+     "sha256": "5ea3a3dac42dd901ecea61baf9da6fba5cfaff5f23ee47c6f20636c6e46b7de6"
+    },
+    {
+     "id": "QC43_stance_3905",
+     "from": 3905,
+     "to": 3905,
+     "add_max": 1,
+     "why": "0.1.43 suite: gate, 600-unit and reuse tests",
+     "sha256": "6d1073ef0730b4e0dd66588bdbd3d65f2a9966d0a00ddab23d4be682159ce223"
+    },
+    {
+     "id": "QC43_stance_3907",
+     "from": 3907,
+     "to": 3907,
+     "add_max": 1,
+     "why": "0.1.43 suite: gate, 600-unit and reuse tests",
+     "sha256": "5f648256e1b363b2d8bc7b9c582556966a7cc9950e9ac2d205e3a2dd1b227bc4"
+    },
+    {
+     "id": "QC43_stance_3923",
+     "from": 3923,
+     "to": 3922,
+     "add_max": 44,
+     "why": "0.1.43 suite: gate, 600-unit and reuse tests",
+     "sha256": "0142e11c24e0626a2573fd30ff9d82705501c1b5bcbe75b766e0dd38daedfda3"
     }
    ]
   }

@@ -18,6 +18,20 @@ toolchain `zig cc` wraps, same flags as build.bat, no warnings; imports only KER
 
 ## Changes
 
+**0.2.21** (Dec 17 2026, dll QC small items, cleared by Alex; offline check OK, NOT run in game)
+- 512 units may be in the air at once (was 64: the 65th was neither locked nor invulnerable).
+- `default_*` values in the ini outside what an action file may say are refused with a log line and the built-in value is used.
+
+**0.2.20** (Dec 17 2026, dll QC, cleared by Alex; offline check OK, NOT run in game)
+- Every human lands at the ground height of the point he really lands on. The scatter moves him away from the click, and only clamped
+  jumps asked for the height there, so on a slope he ended in or over the ground. SetPos knows the terrain only, so the dll also asks for the terrain
+  height at the clicked point: when the click is more than 10 units (0.5 m) off it, it was on a bridge, a roof or a platform and the click's height
+  stays, as in 0.2.19 (`tp_land_z`).
+- `teleport_aim_begin` / `_end`: the unit is looked up by its id in the engine's id -> entity map first (finder `find_entity_map`, the one of GEM
+  ScriptTags). Before, the end event could be fired on a unit that was already deleted.
+- Aim slots and landing height are in `src\tp\aim.c`, which the offline test runs as it is.
+- Stack overflow: one fixed log line, the engine's own crash report stays intact.
+
 **0.2.19** (Dec 12 2026, Alex: rear members of a selected group did not jump; offline check OK, not run in game)
 - New `{teleport}` parameter `{far_clamp 1}`: a unit farther than `max_radius` from the click is no longer refused; it
   lands at `max_radius` on the line unit -> click (then scattered). The simulation side (execute, engine-thread

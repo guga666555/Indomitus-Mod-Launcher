@@ -1,4 +1,9 @@
-# GEM UserControl 0.1
+# GEM UserControl 0.2
+
+**0.2** (Dec 17 2026, dll QC, cleared by Alex; offline tests ALL OK on the three exes, NOT run in game): a bought unit belongs to player 0 for a moment
+while it is made. 0.1 took that for an unknown owner and gave the unit to a human's control, bots' units too, so the bot call-in triggers skipped
+them. Now a unit whose owner is not one of the match's players keeps the tag and waits until it belongs to one. Without a player list (editor) the
+rule is as before. The mod's `{delay 0.3 {tags add "user_control"}}` work-around may stay. Neutral units keep the tag.
 
 Replaces the mission trigger `40k_triggers/user_control` (the loop that ran every 1 s in battle zones /
 frontlines and every 3 s in conquest).

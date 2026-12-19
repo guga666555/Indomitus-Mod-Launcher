@@ -1,4 +1,15 @@
-# GEM Fauna 0.14.8
+# GEM Fauna 0.14.10
+
+0.14.10 (Dec 17 2026, dll QC small items, cleared by Alex; offline tests OK, NOT run in game):
+- vehicle panel: the kept widget pointers (health / stamina rows, the hidden speed row) are looked up again for every newly selected unit. A panel
+  built again for the next battle at the old address had its old widgets touched when a plain vehicle was selected first (never seen to crash).
+- an ini value longer than its buffer is cut; it had no end before.
+
+0.14.9 = Guga's 0.14.8 + two fixes (Dec 17 2026, dll QC, cleared by Alex; all offline tests OK, NOT run in game):
+- "is a fauna" and the dodge size were remembered per def address for the whole session. Defs are freed between battles, so another unit's def at the
+  same address could be taken for a fauna (or a fauna for a vehicle) for a whole battle. An answer now counts only while the def's props are
+  the same ones (`prop_sig`).
+- Stack overflow: one fixed log line, the engine's own crash report stays intact.
 
 Engine extension DLL for Call to Arms: Gates of Hell (GEM; checked on 1.069) that makes **fauna** - vehicle-class units whose def
 carries `{props "fauna_main"}` - behave like infantry in the HUD and in squads. Split out of GEM ScriptExt 0.7.0 (the fauna

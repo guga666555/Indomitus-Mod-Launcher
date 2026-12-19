@@ -138,6 +138,77 @@
  *   place moves to a free unsealed place of the same group if there is one, else is hidden; placer refresh exe+0x790840
  *   keeps sealed places sealed); the sealable bit is read only by seal-all, that refresh and the def reader. The last of
  *   hatch_close / hatch_open / hatch_seal in one action wins.
+ * 0.12 (Dec 14 2026, Alex: Terminator deep strikes kept in the conquest army, one marker per squad) [Squad]: a carrier
+ *   whose def has places named <Place><n> (ds_seat1, ds_seat2 ...) takes a whole squad. (1) The MP / conquest content
+ *   spawn links every non-human named inside a vehicle's brackets to that vehicle with LinkTrailer (game exe+0x78D360,
+ *   call site exe+0xD20233 in the content parser exe+0xD1F61B; one trailer per tower, and a second one fails). That
+ *   call site is sent through the dll: when the tower has a free squad place, the unit goes into it with the engine's
+ *   ePlacer::Collect instead (the 0.9 call), and carrier and unit get the same squad key tag <Key><8 hex> (the carrier
+ *   keeps its first key). Else the engine's LinkTrailer runs as before. (2) Saves keep tags but not a set-down squad's
+ *   places, so a carrier that runs {tags add "<Gather>"} pulls in every actor carrying its key tag that is not in one of
+ *   its places yet, while it has free squad places (looked up in the id -> entity map of 0.7). Script asks at the start
+ *   of each battle; dead units are not told apart: ask only before the squad has fought. The request tag goes off again.
+ *   A carrier without a key (one the campaign refilled after its squad's strike: the marker deletes itself, as a
+ *   Marauder run's aircraft) first takes the key of the nearest unit of its own player (owner byte) whose key no other
+ *   squad carrier holds. {tags add "<Unkey>"} takes every key tag off a unit (Terminator death), so corpses are never
+ *   adopted or gathered. Place reads only on entities whose places object is an ePlacer (its vtable, 0.10).
+ *   The call site patch acts where the content spawn runs (host / single player); the gather runs inside the script
+ *   action on every machine.
+ * 0.13 (Dec 14 2026, Alex: "build the hook" - Terminators back into their marker the way crews board their vehicle)
+ *   [Squad] Deploy: the campaign deploy (mp_game_campaign.cpp, game exe+0x4335E0) walks a squad's member ids: a man is
+ *   boarded into the current vehicle (Board, the call the content spawn uses), a vehicle is placed on its own and becomes
+ *   the current vehicle. Its vehicle branch (test byte [rdi+0x30],8 ; je MAN ; mov [rsp+0x48],rdi: game exe+0x433865,
+ *   server exe+0x285245) jumps to a stub: a vehicle member goes into the current vehicle's first free squad place
+ *   (ePlacer::Collect, key as the spawn) and continues on the man's path (mov r14,rdi ; jmp after Board), without
+ *   becoming the current vehicle; a member that has squad places itself (the carrier) gets the tag <Fresh>, which tells
+ *   the script a fresh deploy from the army from a save load (the deploy never runs on a load). The editor has no campaign.
+ *
+ * 0.14 (Dec 14 2026, Alex: a deep strike marker deletes itself once all the Terminators it brought have died)
+ *   [Squad] Check: {tags add "<Check>"} on a squad carrier. With a squad key and no other actor (eflags bit 1) in the
+ *   id -> entity map carrying it, the carrier gets the tag <None>; while one does, <None> goes off. The request tag goes
+ *   off again. Dead men are told apart only by their key: the script takes it off at death (<Unkey>). Fails closed: no
+ *   key, no map, or a map walk that does not end -> no <None>. Runs inside the script action on every machine.
+ *
+ * 0.17 (Dec 18 2026, Alex: "crashed server on spawning those terms") [Squad] (1): the MP purchase's content spawn no longer
+ *   seats a unit. ePlacer::Collect inside the spawn crashed the host server (null owner read at +0x568, server exe+0x5AC4F4,
+ *   under Collect exe+0x5A3830, after "No valid ev.actor in eGenericCombatGame::HandleStatsEvent"): the unit is not a full
+ *   actor yet. The hook now only gives carrier and unit the squad key and skips the engine's LinkTrailer (a second trailer
+ *   fails anyway); the carrier's script seats its key holders a moment later with {tags add "<Gather>"}, which calls Collect
+ *   inside a script action as [Cargo] does. A carrier with no free squad place still leaves the unit to the engine's hitch;
+ *   more units than places are all keyed and the gather seats what fits (rosters never buy more men than seats).
+ * 0.22 (Dec 19 2026, Alex: a deep strike squad's man "came unloaded, i think it was the casualty i replenishjed")
+ *   [Squad] Deploy: with 0.21 the first Terminator seated became the current vehicle, so the next ones met a current
+ *   vehicle with no squad places and were not keyed (men still keyed from the last battle were gathered later; a
+ *   replacement had no key). Now the deploy remembers the last unit it seated and its carrier: a member whose current
+ *   vehicle is that unit goes into that carrier as before 0.21. Men of a seated vehicle (crews) take the man path and
+ *   never reach the hook, so they still board the seated vehicle.
+ * 0.21 (Dec 19 2026, Alex: Thunderhawk transports "dropped with no crews", a crewman "t posing and following" the carrier,
+ *   "the thunderfire didnt spawn the techmarine") [Squad] Deploy: a vehicle member the deploy seats now also becomes the
+ *   deploy's current vehicle ([rsp+0x48], the slot the vehicle path writes and the loop reloads into rbx at its end), so
+ *   the men after it in the squad (its crew) board it. Before, they boarded the carrier. CurrentSeated=0: 0.20 behaviour.
+ * 0.20 (Dec 18 2026, Alex: "CRASHED AGAIN", then "Build seat-free") [Squad]: ePlacer::Collect crashes on a unit that has no seat
+ *   part of its own: the entity keeps the engine's shared stand-in at +<places>+8 (set in the entity constructor:
+ *   mov [rdi+places],rax ; lea rax,[stand-in] ; mov [rdi+places+8],rax), Collect reaches it (server exe+0x5B3950 ->
+ *   +0x5AC4F0, [stand-in+0x58] = null -> read at +0x568). Terminators are such units; the 0.16 spawn crash and the 0.19
+ *   gather crash were both this. Nothing is ever seated without a seat part now (spawn, deploy, gather, [Cargo]).
+ *   A unit WITH a seat part is seated again at the spawn and at the campaign deploy (0.16 behaviour, conquest dread pods).
+ *   A unit without one gets the squad key and the tag <Hold>; the engine places it (deploy: it becomes the current
+ *   vehicle, so the next member is keyed from it). {tags add "<Release>"} on the carrier moves its first living
+ *   <Hold> key holder next to it with Entity::SetPos (GEM Teleport's finder: the e_teleport action's first call):
+ *   the first onto the carrier, the next ones on a ring of <Radius> along the carrier's own axes; <Hold> off, <Drop>
+ *   on, and every carrier tag <Copy><x> becomes tag <x> on it. One unit per request. Runs inside the script action
+ *   on every machine.
+ * 0.19 (Dec 18 2026, Alex: "fix the conquest deploy the same way too") [Squad] Deploy: the campaign deploy no longer seats
+ *   a unit either (ePlacer::Collect inside the deploy is the 0.17 crash pattern). A vehicle member gets the squad key only
+ *   and goes on the engine's vehicle path (placed on its own, becomes the deploy's current vehicle); the carrier's script
+ *   seats its key holders with {tags add "<Gather>"} a moment after spawn. Because each placed man becomes the current
+ *   vehicle, a member whose current vehicle has no squad places but a squad key (the man before it) gets that key too.
+ *   The hook never returns "seated" now. A carrier still gets <Fresh>.
+ * 0.16 (Dec 17 2026, dll QC small items): a no_target slot remembers the unit's id, so a new unit at a deleted one's address never
+ *   inherits it (a crew seat's own "not targetable" was switched back on).
+ * 0.15 (Dec 17 2026, dll QC): a carrier without a key that takes in a unit with one takes over the unit's key. Before, it
+ *   made a new key and the unit kept both: in the campaign the rest of the squad, saved with the old key, then counted as
+ *   another squad ("is not carrier's") and was placed by the engine instead of being seated.
  *
  * Build: build.bat   Offline finder + logic test: build.bat test
  */
@@ -148,8 +219,9 @@
 #include <string.h>
 #include <stdarg.h>
 #include <ctype.h>
+#include <stdlib.h>
 
-#define ST_VERSION "0.11"
+#define ST_VERSION "0.22"
 #define ST_SECT    "SensorTags"
 
 typedef struct { union { char buf[16]; char *ptr; } u; size_t size, cap; } MsString;
@@ -178,6 +250,25 @@ static char cfg_trlpre[32] = "to_trailer_"; /* Prefix: on the tower */
 static size_t cfg_trlprelen = 11;
 static int  cfg_cargo = 1;                   /* 0.9 [Cargo] Enabled */
 static char cfg_cgpre[32] = "cargo_load_";  /* Prefix: on the carrier, followed by the place name */
+static int  cfg_squad = 1;                   /* 0.12 [Squad] Enabled */
+static char cfg_sqplace[32] = "ds_seat";     /* Place: squad place names start with it */
+static char cfg_sqkey[32] = "dsq_";          /* Key: squad key tag prefix */
+static char cfg_sqgather[32] = "cargo_gather"; /* Gather: request tag on the carrier */
+static char cfg_squnkey[32] = "cargo_unkey";  /* Unkey: request tag on a unit: its key tags go */
+static size_t cfg_sqplacelen = 7, cfg_sqkeylen = 4, cfg_sqgatherlen = 12, cfg_squnkeylen = 11;
+static char cfg_sqcheck[32] = "cargo_check";  /* 0.14 Check: request tag on the carrier */
+static char cfg_sqnone[32] = "cargo_none";    /* 0.14 None: answer tag, no man of its squad is left */
+static size_t cfg_sqchecklen = 11, cfg_sqnonelen = 10;
+static int  cfg_sqdeploy = 1;                /* 0.13 [Squad] Deploy */
+static int  cfg_sqcur = 1;                   /* 0.21 [Squad] CurrentSeated */
+static char cfg_sqhold[32] = "ds_wait";       /* 0.20 Hold: on a keyed unit that cannot sit in a place */
+static char cfg_sqdrop[32] = "ds_drop";       /* 0.20 Drop: on such a unit once a Release has moved it */
+static char cfg_sqrel[32] = "cargo_release";  /* 0.20 Release: request tag on the carrier */
+static char cfg_sqcopy[32] = "dsc_";          /* 0.20 Copy: carrier tag <Copy><x> -> tag <x> on a released unit */
+static size_t cfg_sqholdlen = 7, cfg_sqdroplen = 7, cfg_sqrellen = 13, cfg_sqcopylen = 4;
+static float cfg_sqradius = 60.0f;            /* 0.20 Radius: ring around the carrier, units */
+static char cfg_sqfresh[32] = "ds_fresh";    /* Fresh: tag on a squad carrier deployed from the army ("" = none) */
+static size_t cfg_sqfreshlen = 8;
 static size_t cfg_cgprelen = 11;
 static int  cfg_hatch = 1;                   /* 0.10 [Hatch] Enabled */
 static char cfg_hclose[32] = "hatch_close"; /* Close: tag that closes the vehicle's hatch */
@@ -786,12 +877,152 @@ static const char *find_cargo(void)
     return NULL;
 }
 
+/* 0.12 [Squad]: the content parser's LinkTrailer call. Pattern (game 1.069 exe+0xD20206): test byte [rbx+0x30],4 ;
+   je NOTHUMAN ; ... call Board ; jmp ; NOTHUMAN: xor r8d,r8d ; mov rdx,<unit> ; mov rcx,<vehicle> ; call LinkTrailer.
+   LinkTrailer (exe+0x78D360): saves rbx at [rsp+8], keeps r8b (movzx r14d,r8b) and looks both bones up through
+   [entity+0xB0] (mov rcx,[rcx+0xB0] / mov rcx,[rbx+0xB0]). Exactly one such site, or nothing is patched. */
+typedef uint64_t (*LinkFn)(uint8_t *tower, uint8_t *trailer, uint8_t check);
+static void   **vt_placer;                  /* 0.10 [Hatch] finds it; 0.12 checks places objects against it */
+static LinkFn   f_link, orig_link;
+static uint8_t *g_linksite;
+static const char *g_squad_err = "not looked for";
+static int is_linktrailer(uint8_t *t)
+{
+    static const uint8_t pro[] = { 0x48, 0x89, 0x5C, 0x24, 0x08 };
+    if (!in_text(t) || memcmp(t, pro, sizeof pro)) return 0;
+    int keep = 0, views = 0;
+    for (uint8_t *q = t; q < t + 0x50; q++) {
+        if ((q[0] & 0xFB) == 0x41 && q[1] == 0x0F && q[2] == 0xB6 && (q[3] & 0xC7) == 0xC0) keep = 1;   /* movzx r?d,r8b */
+        if (q[0] == 0x48 && q[1] == 0x8B && (q[2] & 0xC0) == 0x80 && (q[2] & 0x38) == 0x08 && *(uint32_t *)(q + 3) == 0xB0) views++;
+    }
+    return keep && views >= 2;
+}
+static const char *find_squad(void)
+{
+    f_link = NULL; g_linksite = NULL;
+    if (g_cargo_err) return "needs the cargo part (ePlacer::Collect, place layout)";
+    int n = 0;
+    for (uint8_t *p = g_text.p + 0x40; p + 16 <= g_text.p + g_text.n; p++) {
+        if (p[0] != 0x45 || p[1] != 0x33 || p[2] != 0xC0) continue;                /* xor r8d,r8d */
+        uint8_t *c = NULL;
+        for (uint8_t *q = p + 3; q < p + 12; q++) if (q[0] == 0xE8) { c = q; break; }
+        if (!c) continue;
+        int movs = 0;                                                            /* two reg-reg movs into rdx / rcx */
+        for (uint8_t *q = p + 3; q + 3 <= c; q++)
+            if ((q[0] & 0xF8) == 0x48 && q[1] == 0x8B && (q[2] & 0xC0) == 0xC0 && ((q[2] & 0x38) == 0x10 || (q[2] & 0x38) == 0x08)) movs++;
+        if (movs < 2) continue;
+        int human = 0;                                                           /* test byte [reg+0x30],4 shortly before */
+        for (uint8_t *q = p - 0x40; q < p; q++)
+            if (q[0] == 0xF6 && (q[1] & 0xF8) == 0x40 && (q[1] & 7) != 4 && q[2] == 0x30 && q[3] == 0x04) human = 1;
+        if (!human) continue;
+        uint8_t *t = rel32(c, 5);
+        if (!is_linktrailer(t)) continue;
+        if (g_linksite != c) { g_linksite = c; f_link = (LinkFn)t; n++; }
+    }
+    if (n != 1) { f_link = NULL; g_linksite = NULL; return n ? "content spawn LinkTrailer call ambiguous" : "content spawn LinkTrailer call not found"; }
+    return NULL;
+}
+
+/* 0.20: the shared stand-in an entity keeps at +<places>+8 when it has no seat part of its own (entity constructor:
+   mov [rdi+places],rax ; lea rax,[stand-in] ; mov [rdi+places+8],rax), and Entity::SetPos (GEM Teleport's finder) */
+typedef void (*SetPosFn)(void *entity, const float *pos, int flag);
+static uint8_t *g_seatph;
+static SetPosFn f_setpos;
+static const char *g_seat_err = "not looked for", *g_setpos_err = "not looked for";
+static const char *find_seat(void)
+{
+    g_seatph = NULL; f_setpos = NULL; g_setpos_err = "e_teleport action not found";
+    void **tv = find_vtable(".?AUe_teleport@Action@Interface@@");
+    if (tv && in_text(tv[17])) {
+        uint8_t *f = next_call((uint8_t *)tv[17], 0x30, NULL);
+        static const uint8_t pro[] = { 0x40,0x53,0x48,0x83,0xEC,0x50 }, c1[] = { 0xFF,0x90,0xC8,0x00,0x00,0x00 }, c2[] = { 0xFF,0x90,0x08,0x01,0x00,0x00 };
+        if (f && !memcmp(f, pro, 6) && find_bytes(f, 0x80, c1, 6) && find_bytes(f, 0x80, c2, 6)) { f_setpos = (SetPosFn)f; g_setpos_err = NULL; }
+        else g_setpos_err = "Entity::SetPos not recognised";
+    }
+    if (!o_places) return "needs the cargo part (places offset)";
+    uint8_t pa[7] = { 0x48,0x89,0x87 }, pb[7] = { 0x48,0x89,0x87 };
+    *(uint32_t *)(pa + 3) = o_places; *(uint32_t *)(pb + 3) = o_places + 8;
+    int n = 0; uint8_t *ph = NULL;
+    for (uint8_t *q = g_text.p; q + 21 <= g_text.p + g_text.n; q++) {
+        if (q[0] != 0x48 || memcmp(q, pa, 7) || q[7] != 0x48 || q[8] != 0x8D || q[9] != 0x05 || memcmp(q + 14, pb, 7)) continue;
+        ph = rel32(q + 7, 7); n++;
+    }
+    if (n != 1) return n ? "seat stand-in ambiguous" : "seat stand-in not found";
+    if (ph < g_data.p || ph >= g_data.p + g_data.n) return "seat stand-in not in .data";
+    g_seatph = ph;
+    return NULL;
+}
+/* 1 = x has a seat part of its own (Collect may take it). Stand-in, none, or the stand-in not found: 0 */
+static int can_sit(const uint8_t *x)
+{
+    if (!g_seatph) return 0;
+    const uint8_t *pt = *(uint8_t *const *)(x + o_places + 8);
+    return pt && pt != g_seatph && *(void *const *)(pt + 0x58);
+}
+
+/* 0.13 [Squad] Deploy: the campaign deploy's vehicle branch. Board = the call just before the content parser's
+   xor r8d,r8d (call Board ; jmp). Site: test byte [rdi+0x30],8 ; je MAN ; mov [rsp+0x48],rdi, where MAN starts
+   test rbx,rbx ; je and calls Board within 0x30 bytes, followed by mov r14,rdi ; jmp CONT. Exactly one, or nothing. */
+static uint8_t *g_depsite, *g_dep_h, *g_dep_c, *g_dep_v;
+static const char *g_dep_err = "not looked for";
+static const char *find_deploy(void)
+{
+    g_depsite = g_dep_h = g_dep_c = g_dep_v = NULL;
+    if (g_squad_err || !g_linksite) return "needs the squad spawn site (its Board call)";
+    uint8_t *x = NULL;
+    for (uint8_t *q = g_linksite - 3; q > g_linksite - 0x18; q--) if (q[0] == 0x45 && q[1] == 0x33 && q[2] == 0xC0) { x = q; break; }
+    if (!x) return "content parser xor r8d,r8d not found";
+    uint8_t *bc = x[-2] == 0xEB ? x - 7 : (x[-5] == 0xE9 ? x - 10 : NULL);
+    if (!bc || bc[0] != 0xE8) return "content parser Board call not found";
+    uint8_t *board = rel32(bc, 5);
+    static const uint8_t sig[] = { 0xF6, 0x47, 0x30, 0x08, 0x0F, 0x84 }, sig2[] = { 0x48, 0x89, 0x7C, 0x24, 0x48 };
+    int n = 0;
+    for (uint8_t *p = g_text.p; p + 0x40 <= g_text.p + g_text.n; p++) {
+        if (memcmp(p, sig, sizeof sig) || memcmp(p + 10, sig2, sizeof sig2)) continue;
+        uint8_t *h = rel32(p + 4, 6);
+        if (!in_text(h) || h + 0x40 > g_text.p + g_text.n || h[0] != 0x48 || h[1] != 0x85 || h[2] != 0xDB || h[3] != 0x0F || h[4] != 0x84) continue;
+        uint8_t *c = NULL;
+        for (uint8_t *q = h + 9; q < h + 0x30; q++)
+            if (q[0] == 0xE8 && rel32(q, 5) == board && q[5] == 0x4C && q[6] == 0x8B && q[7] == 0xF7 && q[8] == 0xE9) { c = rel32(q + 8, 5); break; }
+        if (!c || !in_text(c)) continue;
+        g_depsite = p; g_dep_h = h; g_dep_c = c; g_dep_v = p + 10; n++;
+    }
+    if (n != 1) { g_depsite = g_dep_h = g_dep_c = g_dep_v = NULL; return n ? "campaign deploy vehicle branch ambiguous" : "campaign deploy vehicle branch not found"; }
+    return NULL;
+}
+/* the stub: test byte [rdi+0x30],8 ; jne VEH ; jmp [MAN] ; VEH: volatile registers saved, al = hook(rbx, rdi),
+   restored ; test al,al ; je ORIG ; [cur: mov [rsp+0x48],rdi] ; mov r14,rdi ; jmp [CONT] ; ORIG: jmp [site+10].
+   rsp is 16-aligned at the site. cur (0.21): the seated vehicle becomes the current vehicle, as the vehicle path does. */
+static size_t build_deploy_stub(uint8_t *s, uint8_t *man, uint8_t *cont, uint8_t *veh, void *hook, int cur)
+{
+    size_t k = 0;
+    #define SB(...) do { static const uint8_t b_[] = { __VA_ARGS__ }; memcpy(s + k, b_, sizeof b_); k += sizeof b_; } while (0)
+    #define SQ(x) do { uint64_t q_ = (uint64_t)(uintptr_t)(x); memcpy(s + k, &q_, 8); k += 8; } while (0)
+    SB(0xF6, 0x47, 0x30, 0x08, 0x75, 0x0E, 0xFF, 0x25, 0, 0, 0, 0); SQ(man);
+    SB(0x48, 0x81, 0xEC, 0xB0, 0, 0, 0);
+    SB(0x48, 0x89, 0x4C, 0x24, 0x20, 0x48, 0x89, 0x54, 0x24, 0x28, 0x4C, 0x89, 0x44, 0x24, 0x30,
+       0x4C, 0x89, 0x4C, 0x24, 0x38, 0x4C, 0x89, 0x54, 0x24, 0x40, 0x4C, 0x89, 0x5C, 0x24, 0x48);
+    SB(0xF3, 0x0F, 0x7F, 0x44, 0x24, 0x50, 0xF3, 0x0F, 0x7F, 0x4C, 0x24, 0x60, 0xF3, 0x0F, 0x7F, 0x54, 0x24, 0x70,
+       0xF3, 0x0F, 0x7F, 0x9C, 0x24, 0x80, 0, 0, 0, 0xF3, 0x0F, 0x7F, 0xA4, 0x24, 0x90, 0, 0, 0, 0xF3, 0x0F, 0x7F, 0xAC, 0x24, 0xA0, 0, 0, 0);
+    SB(0x48, 0x89, 0xD9, 0x48, 0x89, 0xFA, 0x48, 0xB8); SQ(hook); SB(0xFF, 0xD0);
+    SB(0x48, 0x8B, 0x4C, 0x24, 0x20, 0x48, 0x8B, 0x54, 0x24, 0x28, 0x4C, 0x8B, 0x44, 0x24, 0x30,
+       0x4C, 0x8B, 0x4C, 0x24, 0x38, 0x4C, 0x8B, 0x54, 0x24, 0x40, 0x4C, 0x8B, 0x5C, 0x24, 0x48);
+    SB(0xF3, 0x0F, 0x6F, 0x44, 0x24, 0x50, 0xF3, 0x0F, 0x6F, 0x4C, 0x24, 0x60, 0xF3, 0x0F, 0x6F, 0x54, 0x24, 0x70,
+       0xF3, 0x0F, 0x6F, 0x9C, 0x24, 0x80, 0, 0, 0, 0xF3, 0x0F, 0x6F, 0xA4, 0x24, 0x90, 0, 0, 0, 0xF3, 0x0F, 0x6F, 0xAC, 0x24, 0xA0, 0, 0, 0);
+    if (cur) { SB(0x48, 0x81, 0xC4, 0xB0, 0, 0, 0, 0x84, 0xC0, 0x74, 0x16, 0x48, 0x89, 0x7C, 0x24, 0x48, 0x4C, 0x8B, 0xF7, 0xFF, 0x25, 0, 0, 0, 0); }
+    else     { SB(0x48, 0x81, 0xC4, 0xB0, 0, 0, 0, 0x84, 0xC0, 0x74, 0x11, 0x4C, 0x8B, 0xF7, 0xFF, 0x25, 0, 0, 0, 0); }
+    SQ(cont);
+    SB(0xFF, 0x25, 0, 0, 0, 0); SQ(veh);
+    #undef SB
+    #undef SQ
+    return k;
+}
+
 /* 0.10 [Hatch]: the hatch command's seal-all function (places, close) and the ePlacer vtable */
 typedef void (*SealAllFn)(uint8_t *places, uint8_t close);   /* dl: 1 = close (seal), 0 = open */
 #define PLACE_SEALABLE 0x80000u             /* place flag bit 19: {sealable} */
 #define PLACE_SEALED   0x100000u            /* place flag bit 20: sealed (hatch closed) */
 static SealAllFn  f_sealall;
-static void     **vt_placer;
 static uint32_t   o_pman;                   /* place +0x240: tested with the occupant before a sealable place is sealed */
 static const char *g_hatch_err = "not looked for";
 
@@ -830,6 +1061,55 @@ static const char *find_hatch(void)
     return NULL;
 }
 
+
+/* 0.18: same extender lookup as the smoke control, same ammo and cooldown query
+   as GEM SmokeLauncher. Use neither the weapon nor the crew gate for artwork.
+   No new hooks. Ignore flare extenders even if the panel returns one. */
+typedef uint8_t *(*SmokeGetFn)(uint8_t *);
+typedef uint8_t (*SmokeReadyFn)(uint8_t *);
+static SmokeGetFn smoke_get;
+static SmokeReadyFn smoke_ready;
+static void **smoke_vt;
+static const char *smoke_err;
+static unsigned smoke_owner;
+static const char *find_smoke(void)
+{
+    smoke_vt = find_vtable(".?AVeSmokeScreenExtender@Entity@@");
+    if (!smoke_vt) return "smokescreen class";
+    /* SmokeLauncher also owns this method. Locate the original by its owner 
+       and placer checks, never by the current contents of slot 9. */
+    uint8_t *get = NULL, *can = NULL;
+    const uint8_t can_start[] = {0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9,0x48,0x8b,0x49};
+    const uint8_t get_start[] = {0x48,0x89,0x5c,0x24,8,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x81,0xec,0xa0,0,0,0};
+    uint8_t *name = find_bytes(g_rdata.p,g_rdata.n,"smokescreen",12);
+    if (!name) return "smokescreen name";
+    for (uint8_t *p=g_text.p; p+96<=g_text.p+g_text.n; ++p) {
+        if (*p==0x40 && !memcmp(p,can_start,sizeof can_start) && p[12]==p[53] &&
+            !memcmp(p+13,"\x48\x85\xc9\x74\x06\xf6\x41",7) && p[33]==0xe8 &&
+            !memcmp(p+50,"\x48\x8b\x43",3) && !memcmp(p+71,"\x48\x8b\xcb\xe8",4) &&
+            p[79]==0x84 && p[80]==0xc0) {
+            if (can) return "multiple smoke controls";
+            can=p;
+        }
+        if (*p!=0x48 || memcmp(p,get_start,sizeof get_start)) continue;
+        uint8_t *q=p+18;
+        if (!memcmp(q,"\x48\x8b\xf1",3)) q+=3;
+        if (memcmp(q,"\x48\x8d\x05",3) || rel32(q,7)!=name) continue;
+        for (uint8_t *r=q+7;r<q+28;r++) {
+            if (memcmp(r,"\x48\x8d\x05",3)) continue;
+            uint8_t *word=rel32(r,7);
+            if (word<g_rdata.p || word>g_rdata.p+g_rdata.n-6 || memcmp(word,"flare",6)) continue;
+            if (get) return "multiple extender getters";
+            get=p;
+        }
+    }
+    if (!get || !can || !in_text(rel32(can+74,5)) || can[12]!=0x18) return "smoke interface unavailable";
+    smoke_owner=can[12];
+    smoke_get=(SmokeGetFn)get;
+    smoke_ready=(SmokeReadyFn)rel32(can+74,5);
+    return NULL;
+}
+
 static const char *find_all(uint8_t *base)
 {
     o_off = o_owner = o_sensor = o_tags = s_quant = 0;
@@ -843,6 +1123,10 @@ static const char *find_all(uint8_t *base)
     g_trl_err = find_trailer();
     g_cargo_err = find_cargo();
     g_hatch_err = find_hatch();
+    smoke_err = find_smoke();
+    g_squad_err = find_squad();
+    g_dep_err = find_deploy();
+    g_seat_err = find_seat();                                            /* 0.20 */
     return NULL;
 }
 
@@ -903,21 +1187,22 @@ static volatile LONG g_forced;                                          /* senso
    ever compared, never read through. An actor that dies while held leaves its slot behind: it is dropped when another
    actor turns up at that address untagged, and with the table full the slot unused for longest is taken over. */
 #define NT_N 512
-static struct { uint8_t *e; uint32_t at; } g_nt[NT_N];
+#define NT_ID 0xC0                           /* 0.16: entity id */
+static struct { uint8_t *e; uint32_t at, id; } g_nt[NT_N];
 static volatile LONG g_nt_held;
 static uint32_t nt_now(void);
 static uint32_t nt_home(const uint8_t *e) { return ((uint32_t)((uintptr_t)e >> 4) * 2654435761u) >> 23; }   /* top 9 bits */
-static int nt_find(const uint8_t *e, int add)
+static int nt_find(const uint8_t *e, int add, uint32_t id)
 {
     uint32_t h = nt_home(e), old = h, now = nt_now();
     for (uint32_t i = 0; i < NT_N; i++) {
         uint32_t k = (h + i) & (NT_N - 1);
-        if (g_nt[k].e == e) { g_nt[k].at = now; return (int)k; }
-        if (!g_nt[k].e) { if (!add) return -1; g_nt[k].e = (uint8_t *)e; g_nt[k].at = now; return (int)k; }
+        if (g_nt[k].e == e) { g_nt[k].at = now; if (add) g_nt[k].id = id; return (int)k; }
+        if (!g_nt[k].e) { if (!add) return -1; g_nt[k].e = (uint8_t *)e; g_nt[k].at = now; g_nt[k].id = id; return (int)k; }
         if ((uint32_t)(now - g_nt[k].at) > (uint32_t)(now - g_nt[old].at)) old = k;
     }
     if (!add) return -1;
-    g_nt[old].e = (uint8_t *)e; g_nt[old].at = now; return (int)old;
+    g_nt[old].e = (uint8_t *)e; g_nt[old].at = now; g_nt[old].id = id; return (int)old;
 }
 static void nt_drop(int k)                   /* linear-probe delete: later entries of the run move back over the hole */
 {
@@ -934,16 +1219,20 @@ static void nt_sync(uint8_t *e, int tagged)
     if (!cfg_nt || !o_bflags) return;
     uint8_t *br = *(uint8_t **)(e + o_brain);
     if (!br) return;
-    uint32_t *fl = (uint32_t *)(br + o_bflags);
+    uint32_t *fl = (uint32_t *)(br + o_bflags), id = *(const uint32_t *)(e + NT_ID);
+    if (g_nt_held) {                                                             /* 0.16: the slot of a deleted unit that stood at this address */
+        int k = nt_find(e, 0, id);
+        if (k >= 0 && g_nt[k].id != id) { nt_drop(k); InterlockedDecrement(&g_nt_held); if (cfg_log) logf_("no-target: slot of a deleted unit at %p dropped (%ld held)", (void *)e, g_nt_held); }
+    }
     if (tagged) {
-        if (!(*fl & B_TARGETABLE)) { if (g_nt_held) nt_find(e, 0); return; }     /* off already (ours, or a crew seat's) */
+        if (!(*fl & B_TARGETABLE)) { if (g_nt_held) nt_find(e, 0, id); return; }     /* off already (ours, or a crew seat's) */
         *fl &= ~B_TARGETABLE;
-        int was = nt_find(e, 0) >= 0;                                            /* held before: the engine set the bit again (seat exit) */
-        nt_find(e, 1);
+        int was = nt_find(e, 0, id) >= 0;                                            /* held before: the engine set the bit again (seat exit) */
+        nt_find(e, 1, id);
         if (!was) InterlockedIncrement(&g_nt_held);
         if (cfg_log) logf_("no-target on:  entity %p (%ld held)", (void *)e, g_nt_held);
     } else if (g_nt_held) {
-        int k = nt_find(e, 0);
+        int k = nt_find(e, 0, id);
         if (k < 0) return;
         nt_drop(k);
         InterlockedDecrement(&g_nt_held);
@@ -1219,6 +1508,7 @@ static void cargo_pass(uint8_t *e, const uint8_t *actc)
         else if (*(uint8_t **)(pe + o_occ)) { why = "the place holds something already (marked loaded)"; quiet = held = 1; }
         else if (!tr) { why = "no trailer"; quiet = 1; }                    /* a script retries until its tank is hitched */
         else if (*(uint32_t *)(pe + o_pflags) & PLACE_OFF) why = "the place is switched off";
+        else if (g_seatph && !can_sit(tr)) why = "the trailer has no seat part (it would crash the engine): left hitched";   /* 0.20 */
         else {
             void *ctx[2] = { e, NULL };
             f_unhitch(NULL, ctx, e);
@@ -1235,6 +1525,371 @@ static void cargo_pass(uint8_t *e, const uint8_t *actc)
         }
     }
 }
+/* 0.12 [Squad] */
+static volatile LONG g_sq_calls;
+static int g_sq_lines;
+static uint32_t g_sq_seq;
+/* e's squad places (name <Place><something>, any case): the first free one that is not switched off, how many there are
+   and how many are free; 0 = none free (or none at all, total 0) */
+static uint8_t *places_of(uint8_t *e)                                     /* NULL unless an ePlacer (when its vtable is known) */
+{
+    uint8_t *pl = *(uint8_t **)(e + o_places);
+    if (!pl || (vt_placer && *(void ***)pl != vt_placer)) return NULL;
+    return pl;
+}
+static int squad_free(uint8_t *e, uint32_t *idx, int *total, int *nfree)
+{
+    *total = *nfree = 0;
+    uint8_t *pl = places_of(e);
+    if (!pl) return 0;
+    uint8_t *b = *(uint8_t **)(pl + o_pbeg), *end = *(uint8_t **)(pl + o_pbeg + 8);
+    if (!b || end < b || (size_t)(end - b) % o_pstride || (size_t)(end - b) / o_pstride > 256) return 0;
+    int first = -1;
+    for (uint8_t *q = b; q < end; q += o_pstride) {
+        const MsString *s = (const MsString *)(q + PLACE_NAME);
+        if (s->size <= cfg_sqplacelen || s->cap < 15 || s->size > 64) continue;
+        const char *t = ms_cstr(s);
+        size_t i = 0;
+        while (i < cfg_sqplacelen && tolower((unsigned char)t[i]) == cfg_sqplace[i]) i++;
+        if (i < cfg_sqplacelen) continue;
+        (*total)++;
+        if (*(uint8_t **)(q + o_occ) || (*(uint32_t *)(q + o_pflags) & PLACE_OFF)) continue;
+        (*nfree)++;
+        if (first < 0) first = (int)((size_t)(q - b) / o_pstride);
+    }
+    if (first < 0) return 0;
+    *idx = (uint32_t)first;
+    return 1;
+}
+/* x sits in one of e's places */
+static int squad_holds(uint8_t *e, const uint8_t *x)
+{
+    uint8_t *pl = places_of(e);
+    if (!pl) return 0;
+    uint8_t *b = *(uint8_t **)(pl + o_pbeg), *end = *(uint8_t **)(pl + o_pbeg + 8);
+    if (!b || end < b || (size_t)(end - b) % o_pstride || (size_t)(end - b) / o_pstride > 256) return 0;
+    for (uint8_t *q = b; q < end; q += o_pstride) if (*(const uint8_t **)(q + o_occ) == x) return 1;
+    return 0;
+}
+/* e's squad key tag <Key><something> (copied), 0 = none */
+static int squad_key(const uint8_t *e, char *out, size_t cap)
+{
+    const uint8_t *c = e + o_tags;
+    if (!tc_ok(c)) return 0;
+    const uint8_t *b = *(uint8_t *const *)(c + TC_VEC_BEG), *end = *(uint8_t *const *)(c + TC_VEC_END);
+    if (!b || end < b || (size_t)(end - b) > 4096 * TAG_SIZE) return 0;
+    for (const uint8_t *t = b; t < end; t += TAG_SIZE) {
+        const MsString *s = (const MsString *)(t + TAG_STR);
+        if (s->size <= cfg_sqkeylen || s->size >= cap || memcmp(ms_cstr(s), cfg_sqkey, cfg_sqkeylen)) continue;
+        memcpy(out, ms_cstr(s), s->size); out[s->size] = 0;
+        return 1;
+    }
+    return 0;
+}
+/* 0.16 / 0.20 (units with a seat part only): the content spawn or the deploy hands x to e: into e's first free squad place, both tagged with e's key (e has none: x's, 0.15; neither
+   has one: made now) */
+static int squad_take(uint8_t *e, uint8_t *x, const char *how)
+{
+    uint32_t idx = 0; int total, nfree;
+    if (!squad_free(e, &idx, &total, &nfree)) {
+        if (total && g_sq_lines < 400) { g_sq_lines++; logf_("squad: carrier %p is full (%d places), unit %p left to the engine's hitch", (void *)e, total, (void *)x); }
+        return 0;
+    }
+    if (!f_collect(*(uint8_t **)(e + o_places), x, idx)) {
+        if (g_sq_lines < 400) { g_sq_lines++; logf_("squad: carrier %p, the engine refused place %u for unit %p (left to the hitch)", (void *)e, idx, (void *)x); }
+        return 0;
+    }
+    char key[80];
+    if (!squad_key(e, key, sizeof key) && squad_key(x, key, sizeof key)) tag_edit(e, key, 1);             /* 0.15 */
+    else if (!squad_key(e, key, sizeof key)) {
+        g_sq_seq = g_sq_seq ? g_sq_seq + 1 : ((uint32_t)GetTickCount() ^ (uint32_t)(uintptr_t)e ^ (GetCurrentProcessId() * 2654435761u));
+        snprintf(key, sizeof key, "%s%08x", cfg_sqkey, g_sq_seq);
+        tag_edit(e, key, 1);
+    }
+    if (!ent_has(x, key, strlen(key), "", 0)) tag_edit(x, key, 1);
+    InterlockedIncrement(&g_sq_calls);
+    if (g_sq_lines < 400) { g_sq_lines++; logf_("squad: %s: carrier %p took unit %p into place %u (%s, %d of %d free before) (call %ld)",
+                                                how, (void *)e, (void *)x, idx, key, nfree, total, g_sq_calls); }
+    return 1;
+}
+/* 0.17: the content spawn hands x to e: key only (e's key; e has none: x's; neither: made now), seated later by e's Gather */
+static int squad_mark(uint8_t *e, uint8_t *x, const char *how)
+{
+    uint32_t idx = 0; int total, nfree;
+    if (!squad_free(e, &idx, &total, &nfree)) return 0;          /* no free squad place: the engine's hitch, as before */
+    char key[80];
+    if (!squad_key(e, key, sizeof key) && squad_key(x, key, sizeof key)) tag_edit(e, key, 1);
+    else if (!squad_key(e, key, sizeof key)) {
+        g_sq_seq = g_sq_seq ? g_sq_seq + 1 : ((uint32_t)GetTickCount() ^ (uint32_t)(uintptr_t)e ^ (GetCurrentProcessId() * 2654435761u));
+        snprintf(key, sizeof key, "%s%08x", cfg_sqkey, g_sq_seq);
+        tag_edit(e, key, 1);
+    }
+    if (!ent_has(x, key, strlen(key), "", 0)) tag_edit(x, key, 1);
+    InterlockedIncrement(&g_sq_calls);
+    if (g_sq_lines < 400) { g_sq_lines++; logf_("squad: %s: unit %p keyed to carrier %p (%s, %d of %d places free), no seat part: tagged %s (call %ld)",
+                                                how, (void *)x, (void *)e, key, nfree, total, cfg_sqhold, g_sq_calls); }
+    return 1;
+}
+/* 0.20: a keyed unit without a seat part: <Hold> on (the script hides it), last battle's <Drop> off */
+static void squad_hold(uint8_t *x)
+{
+    if (cfg_sqholdlen && !ent_has(x, cfg_sqhold, cfg_sqholdlen, "", 0)) tag_edit(x, cfg_sqhold, 1);
+    if (cfg_sqdroplen && ent_has(x, cfg_sqdrop, cfg_sqdroplen, "", 0)) tag_edit(x, cfg_sqdrop, 0);
+}
+static uint64_t hk_link(uint8_t *tower, uint8_t *trailer, uint8_t check)
+{
+    if (cfg_squad && f_collect && tower && trailer) {                    /* the call site ignores rax */
+        if (can_sit(trailer)) { if (squad_take(tower, trailer, "spawn")) return 0; }
+        else if (squad_mark(tower, trailer, "spawn")) { squad_hold(trailer); return 0; }
+    }
+    return orig_link(tower, trailer, check);
+}
+/* 0.13: the campaign deploy's vehicle member (unit) with the squad's current vehicle (carrier, NULL before the first);
+   1 = seated (the deploy goes on as for a boarded man), 0 = the engine places it.
+   0.20: a member with a seat part is seated (0.16); one without is keyed + <Hold> and placed by the engine, and then is the
+   current vehicle, so the next such member is keyed from it */
+static uint8_t *g_dep_last, *g_dep_lastc;                              /* 0.22: last unit the deploy seated, its carrier */
+static uint8_t hk_deploy(uint8_t *carrier, uint8_t *unit)
+{
+    if (!cfg_squad || !cfg_sqdeploy || !unit) return 0;
+    if (carrier && carrier == g_dep_last && g_dep_lastc && carrier != unit) {      /* 0.22: back to the seated unit's carrier */
+        if (g_sq_lines < 400) { g_sq_lines++; logf_("squad: deploy: unit %p after seated %p goes to its carrier %p", (void *)unit, (void *)carrier, (void *)g_dep_lastc); }
+        carrier = g_dep_lastc;
+    }
+    uint32_t idx = 0; int total = 0, nfree = 0;
+    squad_free(unit, &idx, &total, &nfree);
+    if (total) {                                                         /* a squad carrier itself: fresh this battle */
+        if (cfg_sqfreshlen && !ent_has(unit, cfg_sqfresh, cfg_sqfreshlen, "", 0)) tag_edit(unit, cfg_sqfresh, 1);
+        if (g_sq_lines < 400) { g_sq_lines++; logf_("squad: deploy: carrier %p from the army (%d squad places), tagged %s", (void *)unit, total, cfg_sqfreshlen ? cfg_sqfresh : "nothing (Fresh= empty)"); }
+        g_dep_last = g_dep_lastc = NULL;                                 /* 0.22: a new squad */
+        return 0;
+    }
+    if (!carrier || carrier == unit) return 0;
+    char ck[80], uk[80];
+    int hc = squad_key(carrier, ck, sizeof ck), hu = squad_key(unit, uk, sizeof uk);
+    if (hc && hu && strcmp(ck, uk)) {
+        if (g_sq_lines < 400) { g_sq_lines++; logf_("squad: deploy: unit %p (%s) is not carrier %p's (%s): placed by the engine", (void *)unit, uk, (void *)carrier, ck); }
+        return 0;
+    }
+    int ct = 0, cf = 0; uint32_t ci = 0;
+    squad_free(carrier, &ci, &ct, &cf);
+    int sit = can_sit(unit);
+    if (ct) {
+        if (sit) {
+            uint8_t r_ = f_collect ? (uint8_t)squad_take(carrier, unit, "deploy") : 0;
+            if (r_) { g_dep_last = unit; g_dep_lastc = carrier; }        /* 0.22 */
+            return r_;
+        }
+        if (squad_mark(carrier, unit, "deploy")) squad_hold(unit);
+        return 0;
+    }
+    if (hc && !sit && cfg_sqholdlen && ent_has(carrier, cfg_sqhold, cfg_sqholdlen, "", 0)) {     /* the held man before it */
+        if (!hu) tag_edit(unit, ck, 1);
+        squad_hold(unit);
+        if (g_sq_lines < 400) { g_sq_lines++; logf_("squad: deploy: unit %p keyed like the held member before it (%s), tagged %s", (void *)unit, ck, cfg_sqhold); }
+    }
+    return 0;
+}
+/* a key-less carrier: the key of the nearest unit of e's player that no other squad carrier holds (0 = none) */
+static int squad_adopt(uint8_t *e, char *key, size_t cap, int *found)
+{
+    enum { KMAX = 16 };
+    static char ks[KMAX][80], hs[KMAX][80];
+    float kd[KMAX]; int nk = 0, nh = 0, n = 0;
+    *found = 0;
+    MapNode *head = *g_entmap;
+    const float *ep = (const float *)(e + E_POS);
+    for (MapNode *nd = head->left; nd != head && n < 1000000; nd = map_next(nd), n++) {
+        uint8_t *x = nd->val; char k[80]; uint32_t i_; int t_, f_;
+        if (!x || x == e || !(x[o_eflags] & 2) || x[o_player] != e[o_player] || !squad_key(x, k, sizeof k)) continue;
+        squad_free(x, &i_, &t_, &f_);
+        if (t_) { if (nh < KMAX) strcpy(hs[nh++], k); continue; }                 /* a squad carrier holds this key */
+        const float *xp = (const float *)(x + E_POS);
+        float dx = xp[0] - ep[0], dy = xp[1] - ep[1], d = dx * dx + dy * dy;
+        if (!(d >= 0.0f && d < 1.0e14f)) d = 1.0e14f;
+        int j = 0;
+        while (j < nk && strcmp(ks[j], k)) j++;
+        if (j == nk) { if (nk == KMAX) continue; strcpy(ks[nk], k); kd[nk++] = d; }
+        else if (d < kd[j]) kd[j] = d;
+    }
+    int best = -1;
+    for (int j = 0; j < nk; j++) {
+        int held = 0;
+        for (int h = 0; h < nh; h++) if (!strcmp(ks[j], hs[h])) held = 1;
+        if (held) continue;
+        (*found)++;
+        if (best < 0 || kd[j] < kd[best]) best = j;
+    }
+    if (best < 0 || strlen(ks[best]) >= cap) return 0;
+    strcpy(key, ks[best]);
+    return 1;
+}
+/* a {tags add} on e has run: <Unkey> takes e's squad key tags off (a dead unit is never gathered or adopted) */
+static void unkey_pass(uint8_t *e, const uint8_t *actc)
+{
+    if (!tc_ok(actc) || !tc_ok(e + o_tags)) return;
+    const uint8_t *b = *(uint8_t *const *)(actc + TC_VEC_BEG), *end = *(uint8_t *const *)(actc + TC_VEC_END);
+    if (!b || end < b || (size_t)(end - b) > 64 * TAG_SIZE) return;
+    int asked = 0;
+    for (const uint8_t *t = b; t < end; t += TAG_SIZE) {
+        const MsString *s = (const MsString *)(t + TAG_STR);
+        if (s->size == cfg_squnkeylen && !memcmp(ms_cstr(s), cfg_squnkey, cfg_squnkeylen)) asked = 1;
+    }
+    if (!asked) return;
+    tag_edit(e, cfg_squnkey, 0);
+    char ks[8][80]; int nk = 0;
+    const uint8_t *c = e + o_tags;
+    const uint8_t *tb = *(uint8_t *const *)(c + TC_VEC_BEG), *te = *(uint8_t *const *)(c + TC_VEC_END);
+    if (!tb || te < tb || (size_t)(te - tb) > 4096 * TAG_SIZE) return;
+    for (const uint8_t *t = tb; t < te && nk < 8; t += TAG_SIZE) {
+        const MsString *s = (const MsString *)(t + TAG_STR);
+        if (s->size <= cfg_sqkeylen || s->size >= sizeof ks[0] || memcmp(ms_cstr(s), cfg_sqkey, cfg_sqkeylen)) continue;
+        memcpy(ks[nk], ms_cstr(s), s->size); ks[nk][s->size] = 0; nk++;
+    }
+    for (int i = 0; i < nk; i++) tag_edit(e, ks[i], 0);
+    if (nk && cfg_log && g_sq_lines < 400) { g_sq_lines++; logf_("squad: unit %p dropped its key %s%s", (void *)e, ks[0], nk > 1 ? " (+ more)" : ""); }
+}
+/* a {tags add} on e has run: <Gather> pulls every actor with e's key that is not in e yet into e's free squad places */
+static void gather_pass(uint8_t *e, const uint8_t *actc)
+{
+    if (!tc_ok(actc) || !tc_ok(e + o_tags)) return;
+    const uint8_t *b = *(uint8_t *const *)(actc + TC_VEC_BEG), *end = *(uint8_t *const *)(actc + TC_VEC_END);
+    if (!b || end < b || (size_t)(end - b) > 64 * TAG_SIZE) return;
+    int asked = 0;
+    for (const uint8_t *t = b; t < end; t += TAG_SIZE) {
+        const MsString *s = (const MsString *)(t + TAG_STR);
+        if (s->size == cfg_sqgatherlen && !memcmp(ms_cstr(s), cfg_sqgather, cfg_sqgatherlen)) asked = 1;
+    }
+    if (!asked) return;
+    tag_edit(e, cfg_sqgather, 0);
+    char key[80]; uint32_t idx; int total, nfree, got = 0, seen = 0, adopted = 0, orphans = 0, nosit = 0;
+    const char *why = NULL;
+    if (!squad_free(e, &idx, &total, &nfree)) why = total ? NULL : "no squad places";
+    else if (!g_entmap || !*g_entmap || !(*g_entmap)->isnil) why = "entity map not found";
+    else if (!squad_key(e, key, sizeof key)) {
+        if (!squad_adopt(e, key, sizeof key, &orphans)) why = "no squad key, and no unit of its player with a free key";
+        else { tag_edit(e, key, 1); adopted = 1; }
+    }
+    if (!why && total && nfree) {
+        MapNode *head = *g_entmap; int n = 0;
+        size_t kl = strlen(key);
+        for (MapNode *nd = head->left; nd != head && n < 1000000; nd = map_next(nd), n++) {
+            uint8_t *x = nd->val;
+            if (!x || x == e || !(x[o_eflags] & 2) || !ent_has(x, key, kl, "", 0) || squad_holds(e, x)) continue;
+            seen++;
+            if (!can_sit(x)) { nosit++; continue; }                     /* 0.20: Collect would crash */
+            if (!squad_free(e, &idx, &total, &nfree)) break;
+            if (f_collect(*(uint8_t **)(e + o_places), x, idx)) got++;
+        }
+    }
+    InterlockedIncrement(&g_sq_calls);
+    if (g_sq_lines < 400 && (got || seen || (why && cfg_log))) {
+        g_sq_lines++;
+        if (why) logf_("squad: gather: carrier %p: %s (call %ld)", (void *)e, why, g_sq_calls);
+        else logf_("squad: gather: carrier %p %s%s: %d of %d unit(s) taken in, %d without a seat part left out (call %ld)", (void *)e, key,
+                   adopted ? (orphans > 1 ? " (adopted: nearest of several free keys)" : " (adopted)") : "", got, seen, nosit, g_sq_calls);
+    }
+}
+
+/* 0.20: a {tags add} on e has run: <Release> moves e's first living <Hold> key holder next to e (SetPos), <Hold> -> <Drop>,
+   e's <Copy><x> tags -> <x> on it. Slot = how many living key holders already carry <Drop>: 0 = on e, then a ring */
+static void release_pass(uint8_t *e, const uint8_t *actc)
+{
+    if (!tc_ok(actc) || !tc_ok(e + o_tags)) return;
+    const uint8_t *b = *(uint8_t *const *)(actc + TC_VEC_BEG), *end = *(uint8_t *const *)(actc + TC_VEC_END);
+    if (!b || end < b || (size_t)(end - b) > 64 * TAG_SIZE) return;
+    int asked = 0;
+    for (const uint8_t *t = b; t < end; t += TAG_SIZE) {
+        const MsString *s = (const MsString *)(t + TAG_STR);
+        if (s->size == cfg_sqrellen && !memcmp(ms_cstr(s), cfg_sqrel, cfg_sqrellen)) asked = 1;
+    }
+    if (!asked) return;
+    tag_edit(e, cfg_sqrel, 0);
+    char key[80]; const char *why = NULL; uint8_t *pick = NULL; int held = 0, dropped = 0;
+    if (!g_entmap || !*g_entmap || !(*g_entmap)->isnil) why = "entity map not found";
+    else if (!squad_key(e, key, sizeof key)) why = "no squad key";
+    else {
+        MapNode *head = *g_entmap; int n = 0; size_t kl = strlen(key);
+        for (MapNode *nd = head->left; nd != head && n < 1000000; nd = map_next(nd), n++) {
+            uint8_t *x = nd->val;
+            if (!x || x == e || !(x[o_eflags] & 2) || !ent_has(x, key, kl, "", 0)) continue;
+            if (ent_has(x, cfg_sqhold, cfg_sqholdlen, "", 0)) { held++; if (!pick) pick = x; }
+            else if (cfg_sqdroplen && ent_has(x, cfg_sqdrop, cfg_sqdroplen, "", 0)) dropped++;
+        }
+        if (!pick) why = "no held unit left";
+    }
+    float pos[3] = { 0 };
+    if (pick) {
+        static const float ring[8][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 0.7071f, 0.7071f }, { -0.7071f, -0.7071f }, { -0.7071f, 0.7071f }, { 0.7071f, -0.7071f } };
+        const float *ep = (const float *)(e + E_POS), *ax = (const float *)(e + 0x50), *ay = (const float *)(e + 0x5C);
+        float ox = 0, oy = 0;
+        if (dropped > 0) { float r = cfg_sqradius * (float)(1 + (dropped - 1) / 8); ox = ring[(dropped - 1) % 8][0] * r; oy = ring[(dropped - 1) % 8][1] * r; }
+        for (int i = 0; i < 3; i++) pos[i] = ep[i] + ax[i] * ox + ay[i] * oy;
+        if (f_setpos) f_setpos(pick, pos, 0);
+        tag_edit(pick, cfg_sqhold, 0);
+        if (cfg_sqdroplen) tag_edit(pick, cfg_sqdrop, 1);
+        if (cfg_sqcopylen) {
+            char cp[8][64]; int nc = 0;
+            const uint8_t *c = e + o_tags;
+            const uint8_t *tb = *(uint8_t *const *)(c + TC_VEC_BEG), *te = *(uint8_t *const *)(c + TC_VEC_END);
+            if (tb && te >= tb && (size_t)(te - tb) <= 4096 * TAG_SIZE)
+                for (const uint8_t *t = tb; t < te && nc < 8; t += TAG_SIZE) {
+                    const MsString *s = (const MsString *)(t + TAG_STR);
+                    if (s->size <= cfg_sqcopylen || s->size - cfg_sqcopylen >= sizeof cp[0] || memcmp(ms_cstr(s), cfg_sqcopy, cfg_sqcopylen)) continue;
+                    memcpy(cp[nc], ms_cstr(s) + cfg_sqcopylen, s->size - cfg_sqcopylen); cp[nc][s->size - cfg_sqcopylen] = 0; nc++;
+                }
+            for (int i = 0; i < nc; i++) if (!ent_has(pick, cp[i], strlen(cp[i]), "", 0)) tag_edit(pick, cp[i], 1);
+        }
+    }
+    InterlockedIncrement(&g_sq_calls);
+    if (g_sq_lines < 400 && (pick || cfg_log)) {
+        g_sq_lines++;
+        if (pick) logf_("squad: release: carrier %p %s: unit %p to slot %d (%.0f %.0f %.0f)%s, %d held before (call %ld)", (void *)e, key, (void *)pick,
+                        dropped, pos[0], pos[1], pos[2], f_setpos ? "" : " - NOT moved: no SetPos", held, g_sq_calls);
+        else logf_("squad: release: carrier %p: %s (call %ld)", (void *)e, why, g_sq_calls);
+    }
+}
+
+/* 0.14: a {tags add} on e has run: <Check> tags e <None> when no other actor carries e's squad key */
+static void check_pass(uint8_t *e, const uint8_t *actc)
+{
+    if (!tc_ok(actc) || !tc_ok(e + o_tags)) return;
+    const uint8_t *b = *(uint8_t *const *)(actc + TC_VEC_BEG), *end = *(uint8_t *const *)(actc + TC_VEC_END);
+    if (!b || end < b || (size_t)(end - b) > 64 * TAG_SIZE) return;
+    int asked = 0;
+    for (const uint8_t *t = b; t < end; t += TAG_SIZE) {
+        const MsString *s = (const MsString *)(t + TAG_STR);
+        if (s->size == cfg_sqchecklen && !memcmp(ms_cstr(s), cfg_sqcheck, cfg_sqchecklen)) asked = 1;
+    }
+    if (!asked) return;
+    tag_edit(e, cfg_sqcheck, 0);
+    char key[80]; const char *why = NULL; int alive = 0, done = 0;
+    if (!g_entmap || !*g_entmap || !(*g_entmap)->isnil) why = "entity map not found";
+    else if (!squad_key(e, key, sizeof key)) why = "no squad key";
+    else {
+        MapNode *head = *g_entmap; int n = 0; size_t kl = strlen(key);
+        MapNode *nd = head->left;
+        for (; nd != head && n < 1000000; nd = map_next(nd), n++) {
+            uint8_t *x = nd->val;
+            if (!x || x == e || !(x[o_eflags] & 2) || !ent_has(x, key, kl, "", 0)) continue;
+            alive++;
+        }
+        done = nd == head;
+        if (!done) why = "entity map walk did not end";
+    }
+    if (!why && cfg_sqnonelen) {
+        int had = ent_has(e, cfg_sqnone, cfg_sqnonelen, "", 0);
+        if (!alive && !had) tag_edit(e, cfg_sqnone, 1);
+        if (alive && had) tag_edit(e, cfg_sqnone, 0);
+    }
+    InterlockedIncrement(&g_sq_calls);
+    if (g_sq_lines < 400 && ((why && cfg_log) || (!why && !alive))) {
+        g_sq_lines++;
+        if (why) logf_("squad: check: carrier %p: %s (call %ld)", (void *)e, why, g_sq_calls);
+        else logf_("squad: check: carrier %p %s: no man of its squad left -> %s (call %ld)", (void *)e, key, cfg_sqnone, g_sq_calls);
+    }
+}
+
 /* 0.10 [Hatch] */
 static volatile LONG g_ht_calls;
 static int g_ht_lines;
@@ -1299,15 +1954,46 @@ static void hatch_pass(uint8_t *e, const uint8_t *actc)
         else logf_("hatch: entity %p %s, %d place(s) changed (pass %ld)", (void *)e, force ? "sealed" : want ? "closed" : "opened", nchg, g_ht_calls);
     }
 }
+
+static int smoke_loaded(uint8_t *e)
+{
+    uint8_t *ext=smoke_get(e);
+    return ext && *(void ***)ext==smoke_vt && *(uint8_t **)(ext+smoke_owner)==e && smoke_ready(ext);
+}
+static void smoke_pass(uint8_t *e, const uint8_t *actc)
+{
+    static char request[]="iv_smoke_query", answer[]="iv_smoke_loaded";
+    if (!tc_ok(actc) || tc_count(actc)!=1) return;
+    const uint8_t *b=*(uint8_t *const *)(actc+TC_VEC_BEG);
+    if (!b) return;
+    const MsString *s=(const MsString *)(b+TAG_STR);
+    if (s->size!=sizeof request-1 || memcmp(ms_cstr(s),request,sizeof request-1)) return;
+    if (!tc_ok(e+o_tags)) return;
+    int ready=smoke_loaded(e);
+    tag_edit(e,request,0);
+    if (ready) tag_edit(e,answer,1);
+}
+#ifdef ST_TEST
+static uint8_t *st_ext;
+static uint8_t st_load;
+static uint8_t *st_get(uint8_t *e) { (void)e; return st_ext; }
+static uint8_t st_ready(uint8_t *e) { return e==st_ext && st_load; }
+#endif
+
 static TagsExecFn orig_tagsexec;
 static uint64_t hk_tagsexec(void *action, void *ctx, void *c, void *d)
 {
     uint64_t r = orig_tagsexec(action, ctx, c, d);
-    if ((cfg_trl || cfg_cargo || cfg_hatch) && ctx && ((uint8_t *)action)[o_addflag]) {
+    if ((cfg_trl || cfg_cargo || cfg_hatch || cfg_squad || smoke_get) && ctx && ((uint8_t *)action)[o_addflag]) {
         uint8_t *e = *(uint8_t **)ctx;
+        if (e && smoke_get) smoke_pass(e, (uint8_t *)action + o_actcont);
         if (e && cfg_trl) trailer_pass(e, (uint8_t *)action + o_actcont);
         if (e && cfg_cargo && f_collect && f_unhitch) cargo_pass(e, (uint8_t *)action + o_actcont);
         if (e && cfg_hatch && f_sealall) hatch_pass(e, (uint8_t *)action + o_actcont);
+        if (e && cfg_squad && cfg_squnkeylen) unkey_pass(e, (uint8_t *)action + o_actcont);                 /* 0.12 */
+        if (e && cfg_squad && f_collect && cfg_sqgatherlen) gather_pass(e, (uint8_t *)action + o_actcont);
+        if (e && cfg_squad && cfg_sqchecklen) check_pass(e, (uint8_t *)action + o_actcont);                 /* 0.14 */
+        if (e && cfg_squad && cfg_sqrellen) release_pass(e, (uint8_t *)action + o_actcont);                 /* 0.20 */
     }
     return r;
 }
@@ -1434,6 +2120,43 @@ static void load_ini(const char *ini)
         while (k && (buf[k - 1] == ' ' || buf[k - 1] == '\t')) buf[--k] = 0;
         if (k && k < sizeof cfg_hseal) { for (size_t i = 0; i < k; i++) buf[i] = (char)tolower((unsigned char)buf[i]); strcpy(cfg_hseal, buf); }
         cfg_hslen = strlen(cfg_hseal); }
+    cfg_squad = GetPrivateProfileIntA("Squad", "Enabled", 1, ini);                             /* 0.12 */
+    {   char *dst[4] = { cfg_sqplace, cfg_sqkey, cfg_sqgather, cfg_squnkey }; const char *nm[4] = { "Place", "Key", "Gather", "Unkey" };
+        size_t *ln[4] = { &cfg_sqplacelen, &cfg_sqkeylen, &cfg_sqgatherlen, &cfg_squnkeylen };
+        for (int j = 0; j < 4; j++) {
+            GetPrivateProfileStringA("Squad", nm[j], dst[j], buf, sizeof buf, ini);
+            size_t k = strlen(buf);
+            while (k && (buf[k - 1] == ' ' || buf[k - 1] == '\t')) buf[--k] = 0;
+            if (k && k < 32) { for (size_t i = 0; i < k; i++) buf[i] = (char)tolower((unsigned char)buf[i]); strcpy(dst[j], buf); }
+            *ln[j] = strlen(dst[j]);
+        } }
+    {   char *dst[2] = { cfg_sqcheck, cfg_sqnone }; const char *nm[2] = { "Check", "None" };      /* 0.14 */
+        size_t *ln[2] = { &cfg_sqchecklen, &cfg_sqnonelen };
+        for (int j = 0; j < 2; j++) {
+            GetPrivateProfileStringA("Squad", nm[j], dst[j], buf, sizeof buf, ini);
+            size_t k = strlen(buf);
+            while (k && (buf[k - 1] == ' ' || buf[k - 1] == '\t')) buf[--k] = 0;
+            if (k < 32) { for (size_t i = 0; i < k; i++) buf[i] = (char)tolower((unsigned char)buf[i]); strcpy(dst[j], buf); }
+            *ln[j] = strlen(dst[j]);
+        } }
+    {   char *dst[4] = { cfg_sqhold, cfg_sqdrop, cfg_sqrel, cfg_sqcopy }; const char *nm[4] = { "Hold", "Drop", "Release", "Copy" };   /* 0.20 */
+        size_t *ln[4] = { &cfg_sqholdlen, &cfg_sqdroplen, &cfg_sqrellen, &cfg_sqcopylen };
+        for (int j = 0; j < 4; j++) {
+            GetPrivateProfileStringA("Squad", nm[j], dst[j], buf, sizeof buf, ini);
+            size_t k = strlen(buf);
+            while (k && (buf[k - 1] == ' ' || buf[k - 1] == '\t')) buf[--k] = 0;
+            if (k < 32) { for (size_t i = 0; i < k; i++) buf[i] = (char)tolower((unsigned char)buf[i]); strcpy(dst[j], buf); }
+            *ln[j] = strlen(dst[j]);
+        }
+        GetPrivateProfileStringA("Squad", "Radius", "60", buf, sizeof buf, ini);
+        { float r = (float)atof(buf); if (r >= 0.0f && r <= 1000.0f) cfg_sqradius = r; } }
+    cfg_sqdeploy = GetPrivateProfileIntA("Squad", "Deploy", 1, ini);                          /* 0.13 */
+    cfg_sqcur = GetPrivateProfileIntA("Squad", "CurrentSeated", 1, ini);                      /* 0.21 */
+    GetPrivateProfileStringA("Squad", "Fresh", cfg_sqfresh, buf, sizeof buf, ini);
+    {   size_t k = strlen(buf);
+        while (k && (buf[k - 1] == ' ' || buf[k - 1] == '\t')) buf[--k] = 0;
+        if (k < sizeof cfg_sqfresh) { for (size_t i = 0; i < k; i++) buf[i] = (char)tolower((unsigned char)buf[i]); strcpy(cfg_sqfresh, buf); }
+        cfg_sqfreshlen = strlen(cfg_sqfresh); }
     GetPrivateProfileStringA("NoTarget", "Tag", cfg_nttag, buf, sizeof buf, ini);
     {   size_t k = strlen(buf);
         while (k && (buf[k - 1] == ' ' || buf[k - 1] == '\t')) buf[--k] = 0;
@@ -1450,6 +2173,81 @@ static void load_ini(const char *ini)
 }
 
 #ifndef ST_TEST
+/* 0.12: the content spawn's LinkTrailer call sent to hk_link through a 14-byte stub within rel32 reach */
+static const char *patch_link(void)
+{
+    uint8_t *p = g_linksite;
+    if (!p || p[0] != 0xE8 || rel32(p, 5) != (uint8_t *)f_link) return "the call site no longer calls LinkTrailer";
+    uint8_t *stub = NULL;
+    SYSTEM_INFO si; GetSystemInfo(&si);
+    uintptr_t gran = si.dwAllocationGranularity ? si.dwAllocationGranularity : 0x10000;
+    uintptr_t start = ((uintptr_t)g_base & ~(gran - 1));
+    for (uintptr_t d = gran; d < 0x70000000u && !stub; d += gran) {
+        if (start > d) stub = VirtualAlloc((void *)(start - d), 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        if (!stub) {
+            uintptr_t up = ((uintptr_t)(g_text.p + g_text.n) + d) & ~(gran - 1);
+            stub = VirtualAlloc((void *)up, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        }
+        if (stub) {
+            long long a = (long long)(stub - (p + 5));
+            if (a < INT32_MIN || a > INT32_MAX) { VirtualFree(stub, 0, MEM_RELEASE); stub = NULL; }
+        }
+    }
+    if (!stub) return "no memory near the exe for the stub";
+    stub[0] = 0xFF; stub[1] = 0x25; *(uint32_t *)(stub + 2) = 0;
+    *(uint64_t *)(stub + 6) = (uint64_t)(uintptr_t)hk_link;
+    DWORD old;
+    VirtualProtect(stub, 0x1000, PAGE_EXECUTE_READ, &old);
+    FlushInstructionCache(GetCurrentProcess(), stub, 14);
+    orig_link = f_link;
+    if (!VirtualProtect(p + 1, 4, PAGE_EXECUTE_READWRITE, &old)) return "VirtualProtect on the call site failed";
+    *(int32_t *)(p + 1) = (int32_t)(stub - (p + 5));
+    VirtualProtect(p + 1, 4, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, 5);
+    return NULL;
+}
+
+/* 0.13: an executable page within rel32 reach of p */
+static uint8_t *alloc_near(uint8_t *p)
+{
+    SYSTEM_INFO si; GetSystemInfo(&si);
+    uintptr_t gran = si.dwAllocationGranularity ? si.dwAllocationGranularity : 0x10000;
+    uintptr_t start = ((uintptr_t)g_base & ~(gran - 1));
+    uint8_t *stub = NULL;
+    for (uintptr_t d = gran; d < 0x70000000u && !stub; d += gran) {
+        if (start > d) stub = VirtualAlloc((void *)(start - d), 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        if (!stub) {
+            uintptr_t up = ((uintptr_t)(g_text.p + g_text.n) + d) & ~(gran - 1);
+            stub = VirtualAlloc((void *)up, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        }
+        if (stub) {
+            long long a = (long long)(stub - (p + 5));
+            if (a < INT32_MIN || a > INT32_MAX) { VirtualFree(stub, 0, MEM_RELEASE); stub = NULL; }
+        }
+    }
+    return stub;
+}
+/* 0.13: the deploy's vehicle branch (10 bytes: test + je) becomes jmp stub + 5 nops */
+static const char *patch_deploy(void)
+{
+    uint8_t *p = g_depsite;
+    static const uint8_t sig[] = { 0xF6, 0x47, 0x30, 0x08, 0x0F, 0x84 };
+    if (!p || memcmp(p, sig, sizeof sig) || rel32(p + 4, 6) != g_dep_h) return "the deploy branch bytes changed (another hook?)";
+    uint8_t *stub = alloc_near(p);
+    if (!stub) return "no memory near the exe for the stub";
+    size_t n = build_deploy_stub(stub, g_dep_h, g_dep_c, g_dep_v, (void *)hk_deploy, cfg_sqcur);
+    DWORD old;
+    VirtualProtect(stub, 0x1000, PAGE_EXECUTE_READ, &old);
+    FlushInstructionCache(GetCurrentProcess(), stub, n);
+    if (!VirtualProtect(p, 10, PAGE_EXECUTE_READWRITE, &old)) return "VirtualProtect on the deploy branch failed";
+    uint8_t b[10] = { 0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90, 0x90 };
+    *(int32_t *)(b + 1) = (int32_t)(stub - (p + 5));
+    memcpy(p, b, 10);
+    VirtualProtect(p, 10, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, 10);
+    return NULL;
+}
+
 static int patch_slot(void **slot, void *hook)
 {
     DWORD old;
@@ -1545,6 +2343,8 @@ static void install(void)
     else logf_("  recon ON: a unit tagged %s<key> flies the engine's airstrike (set-up exe+0x%llX, %g s) to the unit tagged %s<key> | "
                "entity map exe+0x%llX, actor flag +0x%X, owner +0x%X, start %g units up",
                cfg_rgo, OFF(f_recon), cfg_rsec, cfg_rat, OFF(g_entmap), o_eflags, o_player, cfg_ralt);
+    if (smoke_err || g_trl_err) { smoke_get=NULL; logf_("  smoke unavailable: %s",smoke_err ? smoke_err : g_trl_err); }
+    else { g_trl_hook=1; logf_("  smoke ON: control +0x%llX ready +0x%llX", OFF(smoke_get), OFF(smoke_ready)); }
     if (!cfg_trl) logf_("  trailer: Enabled=0");
     else if (g_trl_err) logf_("  trailer NOT active: %s", g_trl_err);
     else {
@@ -1568,6 +2368,28 @@ static void install(void)
               "{tags add \"%s\"} seals every manned place, {sealable} or not "
               "(seal-all exe+0x%llX, ePlacer vtable exe+0x%llX | place man +0x%X, sealable bit 19, sealed bit 20)",
               cfg_hclose, cfg_hopen, cfg_hseal, OFF(f_sealall), OFF(vt_placer), o_pman);
+    }
+    if (!cfg_squad) logf_("  squad: Enabled=0");
+    else if (g_cargo_err || !f_collect) { cfg_squad = 0; logf_("  squad NOT active: needs the cargo part"); }
+    else {
+        const char *pe = g_squad_err ? g_squad_err : patch_link();
+        g_trl_hook = 1;
+        if (pe) logf_("  squad spawn NOT active: %s (gather still on)", pe);
+        else logf_("  squad ON: the content spawn's LinkTrailer call exe+0x%llX (LinkTrailer exe+0x%llX) puts a unit into its vehicle's first free "
+                   "place named %s<n> (key tag %s<hex> on both); {tags add \"%s\"} pulls in the carrier's key holders%s",
+                   OFF(g_linksite), OFF(f_link), cfg_sqplace, cfg_sqkey, cfg_sqgather, g_entmap ? "" : " - NOT: no entity map");
+        if (g_seat_err) logf_("  squad seat check NOT found: %s - nothing is seated by the squad part (keys + %s only)", g_seat_err, cfg_sqhold);
+        else logf_("  squad seat check ON: stand-in exe+0x%llX at +0x%X: a unit with it is never seated, it gets %s; {tags add \"%s\"} sets the next one down "
+                   "next to its carrier (%s, radius %.0f, copy %s<x>)", OFF(g_seatph), o_places + 8, cfg_sqhold, cfg_sqrel,
+                   f_setpos ? "SetPos found" : g_setpos_err, cfg_sqradius, cfg_sqcopy);
+        if (!cfg_sqdeploy) logf_("  squad deploy: Deploy=0");
+        else {
+            const char *de = g_dep_err ? g_dep_err : patch_deploy();
+            if (de) logf_("  squad deploy NOT active: %s", de);
+            else logf_("  squad deploy ON: the campaign deploy's vehicle branch exe+0x%llX (man path exe+0x%llX, after Board exe+0x%llX) seats a "
+                       "vehicle member in its squad vehicle's free %s<n> place; a squad carrier deployed from the army gets tag %s",
+                       OFF(g_depsite), OFF(g_dep_h), OFF(g_dep_c), cfg_sqplace, cfg_sqfresh[0] ? cfg_sqfresh : "(none)");
+        }
     }
 }
 
@@ -1595,6 +2417,24 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
 /* ---------------------------------------------------------------- offline test */
 /* build.bat test -> st_test.exe <exe>: the finders on that mapped exe, then the hold/restore logic
    on a fake sensor + actor (engine functions are not called offline). */
+/* 0.13: run the deploy stub as the engine would (rdi = unit, rbx = current vehicle, rsp 16-aligned, r8-r11 live);
+   the three exits land here: 1 = man path, 2 = after Board with r14 = unit (9 if not), 3 = engine's vehicle path,
+   8 = r8-r11 not kept. st_probe_hk: notes rsp & 15 at its entry and its arguments, wrecks the volatile registers. */
+uint64_t st_probe_rsp, st_probe_c, st_probe_u, st_probe_cur; uint32_t st_probe_ret, st_probe_n;
+extern int st_run_stub(void *stub, void *unit, void *carrier);
+extern char st_land_h[], st_land_c[], st_land_v[], st_probe_hk[];
+__asm__(".text\n.globl st_run_stub\n.globl st_land_h\n.globl st_land_c\n.globl st_land_v\n.globl st_probe_hk\n"
+"st_run_stub:\n push %rbx\n push %rdi\n push %r14\n sub $0x50,%rsp\n movq $0,0x48(%rsp)\n mov %rdx,%rdi\n mov %r8,%rbx\n xor %r14d,%r14d\n mov %rcx,%rax\n"
+" mov $0x1111,%r8\n mov $0x2222,%r9\n mov $0x3333,%r10\n mov $0x4444,%r11\n jmp *%rax\n"
+"st_land_h:\n mov $1,%eax\n jmp st_chk\n"
+"st_land_c:\n mov $2,%eax\n cmp %rdi,%r14\n je st_chk\n mov $9,%eax\n jmp st_done\n"
+"st_land_v:\n mov $3,%eax\n"
+"st_chk:\n cmp $0x1111,%r8\n jne st_bad\n cmp $0x2222,%r9\n jne st_bad\n cmp $0x3333,%r10\n jne st_bad\n cmp $0x4444,%r11\n jne st_bad\n jmp st_done\n"
+"st_bad:\n mov $8,%eax\n"
+"st_done:\n mov 0x48(%rsp),%rcx\n mov %rcx,st_probe_cur(%rip)\n add $0x50,%rsp\n pop %r14\n pop %rdi\n pop %rbx\n ret\n"
+"st_probe_hk:\n mov %rsp,%rax\n and $15,%rax\n mov %rax,st_probe_rsp(%rip)\n mov %rcx,st_probe_c(%rip)\n mov %rdx,st_probe_u(%rip)\n"
+" incl st_probe_n(%rip)\n mov $0xdead,%r8\n mov $0xdead,%r9\n mov $0xdead,%r10\n mov $0xdead,%r11\n mov $0xdead,%rcx\n mov $0xdead,%rdx\n"
+" mov st_probe_ret(%rip),%eax\n ret\n");
 static int g_clears;
 static void fake_clear(void *s) { (void)s; g_clears++; }
 static uint64_t fake_quant(void *s) { (void)s; return 0; }
@@ -1657,6 +2497,9 @@ static void fake_tcdtor(void *c) { (void)c; g_dtors++; }
 static int g_fdeny;
 static void fake_unhitch(void *a, void *ctx, uint8_t *e)
 { (void)a; strcat(g_oplog, "unhitch:"); strcat(g_oplog, (ctx && *(uint8_t **)ctx == e && e == g_ftower) ? "tower;" : "WRONG;"); if (e == g_ftower) g_fhas = NULL; }
+static __attribute__((aligned(16))) uint8_t g_fpart[0x100], g_fph[0x100];   /* 0.20: a seat part / the stand-in */
+static void fake_setpos(void *ent, const float *pos, int flag)
+{ (void)flag; char t[64]; snprintf(t, sizeof t, "setpos:%s:%.0f,%.0f;", (uint8_t *)ent == g_ftower ? "tower" : (uint8_t *)ent == g_ftrailer ? "trailer" : "other", pos[0], pos[1]); strcat(g_oplog, t); }
 static uint8_t fake_collect(uint8_t *places, uint8_t *child, uint32_t idx)
 {
     char t[48]; snprintf(t, sizeof t, "collect:%s:%u;", child == g_ftrailer ? "trailer" : "other", idx & 0xFFFF); strcat(g_oplog, t);
@@ -1666,6 +2509,8 @@ static uint8_t fake_collect(uint8_t *places, uint8_t *child, uint32_t idx)
     return 1;
 }
 /* 0.10 [Hatch] fake: what the engine's seal-all does to the place flags */
+static uint64_t fake_link(uint8_t *tower, uint8_t *trailer, uint8_t check)
+{ (void)tower; (void)trailer; char t[24]; snprintf(t, sizeof t, "link:%u;", check); strcat(g_oplog, t); return 0; }
 static void fake_sealall(uint8_t *places, uint8_t close)
 {
     char t[32]; snprintf(t, sizeof t, "sealall:%u;", close); strcat(g_oplog, t);
@@ -1714,7 +2559,29 @@ int main(int argc, char **argv)
             printf("  FAIL cargo part not found as in 1.069\n"); bad = 1; }
         printf("  hatch: seal-all exe+0x%llX ePlacer vtable exe+0x%llX place man +0x%X %s\n",
                f_sealall ? OFF(f_sealall) : 0ull, vt_placer ? OFF(vt_placer) : 0ull, o_pman, g_hatch_err ? g_hatch_err : "");
+        if (smoke_err) { printf("  FAIL smoke: %s\n",smoke_err); bad=1; }
+        else printf("  smoke: control +0x%llX ready +0x%llX\n",OFF(smoke_get),OFF(smoke_ready));
         if (g_hatch_err || o_pman != 0x240) { printf("  FAIL hatch part not found as in 1.069\n"); bad = 1; }
+        printf("  squad: content spawn call exe+0x%llX LinkTrailer exe+0x%llX %s\n", g_linksite ? OFF(g_linksite) : 0ull,
+               f_link ? OFF(f_link) : 0ull, g_squad_err ? g_squad_err : "");
+        if (g_squad_err && !strstr(argv[1], "_ed.exe")) { printf("  FAIL squad call site not found\n"); bad = 1; }
+        if (g_squad_err && strstr(argv[1], "_ed.exe")) printf("  squad: the editor has no purchase content spawn (LinkTrailer only from the map loader / net): gather only\n");
+        printf("  squad deploy: vehicle branch exe+0x%llX man exe+0x%llX after Board exe+0x%llX vehicle path exe+0x%llX %s\n",
+               g_depsite ? OFF(g_depsite) : 0ull, g_dep_h ? OFF(g_dep_h) : 0ull, g_dep_c ? OFF(g_dep_c) : 0ull, g_dep_v ? OFF(g_dep_v) : 0ull,
+               g_dep_err ? g_dep_err : "");
+        if (g_dep_err && !strstr(argv[1], "_ed.exe")) { printf("  FAIL squad deploy branch not found\n"); bad = 1; }
+        if (g_dep_err && strstr(argv[1], "_ed.exe")) printf("  squad deploy: the editor has no campaign deploy\n");
+        printf("  seat stand-in exe+0x%llX SetPos exe+0x%llX %s %s\n", g_seatph ? OFF(g_seatph) : 0ull, f_setpos ? OFF(f_setpos) : 0ull,
+               g_seat_err ? g_seat_err : "", g_setpos_err ? g_setpos_err : "");
+        if (g_seat_err) { printf("  FAIL seat stand-in: %s\n", g_seat_err); bad = 1; }
+        if (g_setpos_err) { printf("  FAIL SetPos: %s\n", g_setpos_err); bad = 1; }
+        if (strstr(argv[1], "_server.exe") && g_seatph && OFF(g_seatph) != 0x11E39A0) { printf("  FAIL seat stand-in differs from the 1.069 server crash read (exe+0x11E39A0)\n"); bad = 1; }
+        if (!g_dep_err && strstr(argv[1], "call_to_arms.exe") && (OFF(g_depsite) != 0x433865 || OFF(g_dep_h) != 0x433964 || OFF(g_dep_c) != 0x433AF0 || OFF(g_dep_v) != 0x43386F)) {
+            printf("  FAIL squad deploy differs from the 1.069 game exe read (exe+0x433865 / 433964 / 433AF0 / 43386F)\n"); bad = 1; }
+        if (!g_dep_err && strstr(argv[1], "_server.exe") && (OFF(g_depsite) != 0x285245 || OFF(g_dep_h) != 0x285344 || OFF(g_dep_c) != 0x2854D0 || OFF(g_dep_v) != 0x28524F)) {
+            printf("  FAIL squad deploy differs from the 1.069 server exe read (exe+0x285245 / 285344 / 2854D0 / 28524F)\n"); bad = 1; }
+        if (!g_squad_err && strstr(argv[1], "call_to_arms.exe") && (OFF(g_linksite) != 0xD20233 || OFF(f_link) != 0x78D360)) {
+            printf("  FAIL squad call site differs from the 1.069 game exe read (exe+0xD20233 -> exe+0x78D360)\n"); bad = 1; }
     } else { o_off = 0x18; o_owner = 0x260; o_sensor = 0xDD0; o_tags = 0x1D0; }
     if (!o_bflags) { o_brain = 0xDC8; o_bflags = 0x398; }
     *(uint8_t **)(g_actor + o_brain) = g_brain; *(uint32_t *)(g_brain + o_bflags) = 0x8001;
@@ -1813,6 +2680,13 @@ int main(int argc, char **argv)
         NK("both tags removed (pod landed)", FL == 0x8001 && g_sensor[o_off] == 0 && g_nt_held == 0);
         set_tags(2, nt); hk_quant(g_sensor); FL = 0x8001; set_tags(1, plain); hk_quant(g_sensor);
         NK("no-target: stale slot (new actor at the address) dropped", FL == 0x8001 && g_nt_held == 0);
+        {   /* 0.16: the held unit is deleted, a seated crewman (bit off by his seat) comes to its address */
+            uint32_t *idp = (uint32_t *)(g_actor + NT_ID), id0 = *idp;
+            FL = 0x8001; set_tags(2, nt); hk_quant(g_sensor); int h1 = g_nt_held == 1;
+            *idp = id0 + 77; FL = 0x0001; set_tags(1, plain); hk_quant(g_sensor);
+            NK("no-target: new seated unit at a deleted one's address keeps its bit off", h1 && FL == 0x0001 && g_nt_held == 0);
+            *idp = id0; FL = 0x8001;
+        }
         cfg_nt = 0; set_tags(2, nt); hk_quant(g_sensor);
         NK("no-target: Enabled=0 does nothing", FL == 0x8001 && g_nt_held == 0);
         cfg_nt = 1; *(uint8_t **)(g_actor + o_brain) = NULL; hk_quant(g_sensor);
@@ -1826,14 +2700,14 @@ int main(int argc, char **argv)
         {   /* the held table on its own: 400 addresses in, every second one out, the rest still found, then all out */
             int okc = g_nt_held == 0;
             #define AD(i) ((uint8_t *)(uintptr_t)(0x10000 + (i) * 0x1510))
-            for (int i = 0; i < 400; i++) nt_find(AD(i), 1);
-            for (int i = 0; i < 400; i++) if (nt_find(AD(i), 0) < 0) okc = 0;
-            for (int i = 0; i < 400; i += 2) nt_drop(nt_find(AD(i), 0));
-            for (int i = 1; i < 400; i += 2) if (nt_find(AD(i), 0) < 0) okc = 0;
-            for (int i = 0; i < 400; i += 2) if (nt_find(AD(i), 0) >= 0) okc = 0;
-            for (int i = 1; i < 400; i += 2) nt_drop(nt_find(AD(i), 0));
+            for (int i = 0; i < 400; i++) nt_find(AD(i), 1, 1);
+            for (int i = 0; i < 400; i++) if (nt_find(AD(i), 0, 1) < 0) okc = 0;
+            for (int i = 0; i < 400; i += 2) nt_drop(nt_find(AD(i), 0, 1));
+            for (int i = 1; i < 400; i += 2) if (nt_find(AD(i), 0, 1) < 0) okc = 0;
+            for (int i = 0; i < 400; i += 2) if (nt_find(AD(i), 0, 1) >= 0) okc = 0;
+            for (int i = 1; i < 400; i += 2) nt_drop(nt_find(AD(i), 0, 1));
             int left = 0; for (int i = 0; i < NT_N; i++) if (g_nt[i].e) left++;
-            for (int i = 0; i < 700; i++) nt_find(AD(i), 1);                                    /* more than NT_N: the oldest are taken over */
+            for (int i = 0; i < 700; i++) nt_find(AD(i), 1, 1);                                    /* more than NT_N: the oldest are taken over */
             int full = 0; for (int i = 0; i < NT_N; i++) if (g_nt[i].e) full++;
             memset(g_nt, 0, sizeof g_nt);
             NK("no-target: held table add / find / delete / overflow", okc && left == 0 && full == NT_N);
@@ -2041,6 +2915,8 @@ int main(int argc, char **argv)
                 *(uint8_t **)(pent[0] + o_occ) = g_actor; *(uint32_t *)(pent[2] + o_pflags) = PLACE_OFF | 4; g_fhas = trailer; g_fdeny = 0; } while (0)
             *(uint8_t **)(tower + o_places) = plc; *(uint8_t **)(plc + o_pbeg) = pent[0]; *(uint8_t **)(plc + o_pbeg + 8) = pent[0] + 3 * o_pstride;
             f_collect = (CollectFn)fake_collect; f_unhitch = fake_unhitch; cfg_cargo = 1; cfg_trl = 1;
+            uint8_t *keepph = g_seatph; g_seatph = g_fph; *(void **)(g_fpart + 0x58) = g_fpart;
+            *(uint8_t **)(trailer + o_places + 8) = g_fpart;                                          /* 0.20: the trailer can sit */
             const char *c_load[] = { "cargo_load_cargo" }, *c_up[] = { "cargo_load_CARGO" }, *c_none[] = { "cargo_load_hold" },
                        *c_taken[] = { "cargo_load_gun" }, *c_off[] = { "cargo_load_seat2" }, *c_bare[] = { "cargo_load_", "cargo_loadx" },
                        *c_both[] = { "to_trailer_th_cargo", "cargo_load_cargo" };
@@ -2049,6 +2925,9 @@ int main(int argc, char **argv)
                "tower:-cargo_load_cargo ;unhitch:tower;collect:trailer:1;tower:+cargo_in_cargo ;");
             PRESET(); ACT(1, 1, c_up); hk_tagsexec(act, ctx, NULL, NULL);
             TK("cargo: place name in any case", *(uint8_t **)(pent[1] + o_occ) == trailer, "tower:-cargo_load_CARGO ;unhitch:tower;collect:trailer:1;tower:+cargo_in_CARGO ;");
+            PRESET(); *(uint8_t **)(trailer + o_places + 8) = g_fph; ACT(1, 1, c_load); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("cargo: trailer with the seat stand-in -> not unhitched, not seated (0.20)", g_fhas == trailer && *(uint8_t **)(pent[1] + o_occ) == NULL, "tower:-cargo_load_cargo ;");
+            *(uint8_t **)(trailer + o_places + 8) = g_fpart;
             PRESET(); g_fhas = NULL; ACT(1, 1, c_load); hk_tagsexec(act, ctx, NULL, NULL);
             TK("cargo: no trailer -> only the request off", *(uint8_t **)(pent[1] + o_occ) == NULL, "tower:-cargo_load_cargo ;");
             PRESET(); ACT(1, 1, c_none); hk_tagsexec(act, ctx, NULL, NULL);
@@ -2079,7 +2958,7 @@ int main(int argc, char **argv)
             *(uint8_t **)(plc + o_pbeg + 8) = pent[0] + 3 * o_pstride;
             *(uint8_t **)(tower + o_places) = NULL; PRESET(); ACT(1, 1, c_load); hk_tagsexec(act, ctx, NULL, NULL);
             TK("cargo: carrier without places -> not unhitched", g_fhas == trailer, "tower:-cargo_load_cargo ;");
-            f_collect = (CollectFn)keepc; f_unhitch = (UnhitchFn)keepu;
+            f_collect = (CollectFn)keepc; f_unhitch = (UnhitchFn)keepu; g_seatph = keepph;
             #undef PRESET
         }
 
@@ -2098,6 +2977,23 @@ int main(int argc, char **argv)
                 *(void ***)hpl = pvt; *(uint8_t **)(tower + o_places) = hpl; \
                 *(uint8_t **)(hpl + o_pbeg) = hent[0]; *(uint8_t **)(hpl + o_pbeg + 8) = hent[0] + 3 * o_pstride; \
                 g_fhas = trailer; } while (0)
+            {
+                SmokeGetFn saved=smoke_get; SmokeReadyFn prev=smoke_ready;
+                uint8_t ext[128]={0};
+                smoke_get=st_get; smoke_ready=st_ready; st_ext=ext;
+                *(void ***)ext=smoke_vt; *(uint8_t **)(ext+smoke_owner)=tower;
+                const char *ask[]={"iv_smoke_query"};
+                for (int i=0;i<6;i++) {
+                    HPRESET(0); st_load=i==1 || i>=3;
+                    if (i==3) *(uint8_t **)(ext+smoke_owner)=NULL;
+                    if (i==4) { *(uint8_t **)(ext+smoke_owner)=tower; *(void ***)ext=NULL; }
+                    if (i==5) st_ext=NULL;
+                    ACT(1,1,ask); hk_tagsexec(act,ctx,NULL,NULL);
+                    TK("smoke: empty/ready/cooldown/foreign/flare/absent",g_execs==1,
+                       i==1 ? "tower:-iv_smoke_query ;tower:+iv_smoke_loaded ;" : "tower:-iv_smoke_query ;");
+                }
+                smoke_get=saved; smoke_ready=prev;
+            }
             #define SEALED(i) (!!(*(uint32_t *)(hent[i] + o_pflags) & PLACE_SEALED))
             vt_placer = pvt; f_sealall = fake_sealall; cfg_hatch = 1; cfg_trl = 1; cfg_cargo = 1;
             const char *h_seal[] = { "hatch_seal" }, *h_cs[] = { "hatch_close", "hatch_seal" }, *h_sc[] = { "hatch_seal", "hatch_close" },
@@ -2179,6 +3075,291 @@ int main(int argc, char **argv)
             #undef SEALABLE
             #undef SEALED
             #undef HPRESET
+        }
+
+        /* 0.12 [Squad]: the tower gets four places: "Gun" (taken), "ds_seat1", "DS_SEAT2", "ds_seat3" (switched off) */
+        {
+            static __attribute__((aligned(16))) uint8_t spl[0x80], sent[4][0x298], other[0x1000], ttag[2][TAG_SIZE], otag[2][TAG_SIZE];
+            static MapNode shead, snd[5];
+            static MapNode *sheadp = &shead;
+            static __attribute__((aligned(16))) uint8_t xe[3][0x1000], xtag[3][2][TAG_SIZE];
+            MapNode **keepmap = g_entmap; uint8_t *keepc = (uint8_t *)f_collect;
+            const char *sn[4] = { "Gun", "ds_seat1", "DS_SEAT2", "ds_seat3" };
+            #define SPRESET() do { memset(sent, 0, sizeof sent); for (int i_ = 0; i_ < 4; i_++) { MsString *m_ = (MsString *)(sent[i_] + PLACE_NAME); \
+                m_->size = strlen(sn[i_]); memcpy(m_->u.buf, sn[i_], m_->size + 1); m_->cap = 15; } \
+                *(uint8_t **)(sent[0] + o_occ) = g_actor; *(uint32_t *)(sent[3] + o_pflags) = PLACE_OFF; \
+                *(uint8_t **)(tower + o_places) = spl; *(uint8_t **)(spl + o_pbeg) = sent[0]; *(uint8_t **)(spl + o_pbeg + 8) = sent[0] + 4 * o_pstride; \
+                g_fdeny = 0; g_oplog[0] = 0; g_pend[0] = 0; } while (0)
+            #define CONT(ent_, store_, n_, names) do { uint8_t *c_ = (ent_) + o_tags; *(uint8_t **)(c_ + TC_SELF_A) = c_; *(uint8_t **)(c_ + TC_SELF_B) = c_; \
+                for (int i_ = 0; i_ < (n_); i_++) { MsString *s_ = (MsString *)((store_)[i_] + TAG_STR); memset(s_, 0, sizeof *s_); s_->size = strlen((names)[i_]); \
+                    memcpy(s_->u.buf, (names)[i_], s_->size + 1); s_->cap = 15; } \
+                *(uint8_t **)(c_ + TC_VEC_BEG) = (store_)[0]; *(uint8_t **)(c_ + TC_VEC_END) = (store_)[n_]; } while (0)
+            #define OCC(i) (*(uint8_t **)(sent[i] + o_occ))
+            const char *k_none[] = { "x" }, *k_abc[] = { "dsq_abc" }, *k_xyz[] = { "dsq_xyz" };
+            static void *spvt[4];
+            void **keepvt2 = vt_placer; vt_placer = spvt; *(void ***)spl = spvt;
+            f_collect = (CollectFn)fake_collect; orig_link = fake_link; cfg_squad = 1;
+            uint8_t *keepph2 = g_seatph; g_seatph = g_fph; *(void **)(g_fpart + 0x58) = g_fpart;
+            #define SIT(ent_, yes_) (*(uint8_t **)((ent_) + o_places + 8) = (yes_) ? g_fpart : g_fph)
+            SIT(trailer, 1); SIT(other, 1); SIT(xe[0], 1); SIT(xe[1], 1); SIT(xe[2], 1);
+            CONT(tower, ttag, 0, k_none); CONT(trailer, otag, 0, k_none); CONT(other, otag, 0, k_none);
+            SPRESET(); g_sq_seq = 0x100; hk_link(tower, trailer, 0);
+            TK("squad: spawn -> first free squad place (index 1), new key on both", OCC(1) == trailer && OCC(2) == NULL,
+               "collect:trailer:1;tower:+dsq_00000101 ;trailer:+dsq_00000101 ;");
+            CONT(tower, ttag, 1, k_abc); g_oplog[0] = 0; hk_link(tower, other, 0);
+            TK("squad: second unit -> next place (name in any case), carrier's key kept", OCC(2) == other, "collect:other:2;other:+dsq_abc ;");
+            g_oplog[0] = 0; hk_link(tower, trailer, 1);
+            TK("squad: full (third place switched off) -> engine's hitch", 1, "link:1;");
+            SPRESET(); g_fdeny = 1; hk_link(tower, trailer, 0);
+            TK("squad: engine refuses the place -> engine's hitch", OCC(1) == NULL, "collect:trailer:1;link:0;");
+            SPRESET(); CONT(other, otag, 1, k_abc); hk_link(tower, other, 0);
+            TK("squad: unit has the key already -> not tagged twice", OCC(1) == other, "collect:other:1;");
+            CONT(tower, ttag, 0, k_none); SPRESET(); hk_link(tower, other, 0);                              /* 0.15 */
+            TK("squad: spawn, unit keyed, carrier not -> the carrier takes the unit's key", OCC(1) == other, "collect:other:1;tower:+dsq_abc ;");
+            CONT(tower, ttag, 1, k_abc);
+            SPRESET(); *(uint8_t **)(tower + o_places) = NULL; hk_link(tower, trailer, 0);
+            TK("squad: tower without places -> engine's hitch", 1, "link:0;");
+            SPRESET(); for (int i = 1; i < 4; i++) { MsString *m_ = (MsString *)(sent[i] + PLACE_NAME); memcpy(m_->u.buf, "cargo", 6); m_->size = 5; }
+            hk_link(tower, trailer, 0);
+            TK("squad: no squad places (a plain cargo carrier) -> engine's hitch", 1, "link:0;");
+            SPRESET(); for (int i = 1; i < 4; i++) { MsString *m_ = (MsString *)(sent[i] + PLACE_NAME); memcpy(m_->u.buf, "ds_seat", 8); m_->size = 7; }
+            hk_link(tower, trailer, 0);
+            TK("squad: bare prefix is no squad place -> engine's hitch", 1, "link:0;");
+            SPRESET(); cfg_squad = 0; hk_link(tower, trailer, 0);
+            TK("squad: Enabled=0 -> engine's hitch", OCC(1) == NULL, "link:0;");
+            cfg_squad = 1;
+
+            /* 0.13 deploy: hk_deploy(current vehicle, vehicle member) */
+            {   uint8_t r;
+                CONT(tower, ttag, 0, k_none); CONT(trailer, otag, 0, k_none); *(uint8_t **)(trailer + o_places) = NULL;
+                SPRESET(); g_sq_seq = 0x200; r = hk_deploy(NULL, tower);
+                TK("deploy: the carrier itself -> tagged ds_fresh, placed by the engine", r == 0, "tower:+ds_fresh ;");
+                {   const char *k_fr[] = { "ds_fresh" }; CONT(tower, ttag, 1, k_fr); SPRESET(); r = hk_deploy(NULL, tower);
+                    TK("deploy: carrier already ds_fresh -> not tagged twice", r == 0, ""); }
+                CONT(tower, ttag, 0, k_none); SPRESET(); r = hk_deploy(tower, trailer);
+                TK("deploy: member, carrier with a free seat, no keys -> seated, new key", r == 1 && OCC(1) == trailer,
+                   "collect:trailer:1;tower:+dsq_00000201 ;trailer:+dsq_00000201 ;");
+                CONT(tower, ttag, 1, k_abc); CONT(trailer, otag, 1, k_abc); SPRESET(); r = hk_deploy(tower, trailer);
+                TK("deploy: same key -> seated, nothing tagged", r == 1 && OCC(1) == trailer, "collect:trailer:1;");
+                {   int ok22 = g_dep_last == trailer && g_dep_lastc == tower; uint8_t *sv = g_dep_last;
+                    printf("  %-58s %s\n", "deploy 0.22: seated unit + its carrier remembered", ok22 ? "OK" : "FAIL"); if (!ok22) bad = 1;
+                    g_dep_last = sv; }
+                CONT(tower, ttag, 0, k_none); SPRESET(); r = hk_deploy(tower, trailer);                     /* 0.15 */
+                TK("deploy: member keyed, carrier without key -> seated, carrier takes the member's key", r == 1 && OCC(1) == trailer, "collect:trailer:1;tower:+dsq_abc ;");
+                CONT(tower, ttag, 1, k_abc);
+                CONT(trailer, otag, 1, k_xyz); SPRESET(); r = hk_deploy(tower, trailer);
+                TK("deploy: another squad's key -> placed by the engine", r == 0 && OCC(1) == NULL, "");
+                CONT(trailer, otag, 0, k_none); SPRESET(); r = hk_deploy(tower, trailer);
+                TK("deploy: member without key, carrier keyed -> seated, key copied", r == 1 && OCC(1) == trailer, "collect:trailer:1;trailer:+dsq_abc ;");
+                {   SPRESET(); g_sq_seq = 0x200; (void)hk_deploy(NULL, tower); int ok22 = g_dep_last == NULL && g_dep_lastc == NULL;
+                    printf("  %-58s %s\n", "deploy 0.22: next squad's carrier clears it", ok22 ? "OK" : "FAIL"); if (!ok22) bad = 1;
+                    CONT(tower, ttag, 0, k_none); }
+                SPRESET(); r = hk_deploy(NULL, trailer);
+                TK("deploy: no current vehicle -> placed by the engine", r == 0, "");
+                SPRESET(); *(uint8_t **)(tower + o_places) = NULL; r = hk_deploy(tower, trailer);
+                TK("deploy: current vehicle without places -> placed by the engine", r == 0, "");
+                SPRESET(); OCC(1) = other; OCC(2) = other; r = hk_deploy(tower, trailer);
+                TK("deploy: carrier full -> placed by the engine", r == 0, "");
+                SPRESET(); g_fdeny = 1; r = hk_deploy(tower, trailer);
+                TK("deploy: engine refuses the place -> placed by the engine", r == 0 && OCC(1) == NULL, "collect:trailer:1;");
+                SPRESET(); cfg_sqdeploy = 0; r = hk_deploy(tower, trailer);
+                TK("deploy: Deploy=0 -> placed by the engine", r == 0, ""); cfg_sqdeploy = 1;
+                SPRESET(); cfg_squad = 0; r = hk_deploy(NULL, tower);
+                TK("deploy: Enabled=0 -> nothing, carrier not tagged", r == 0, ""); cfg_squad = 1;
+                SPRESET(); char keepf[32]; strcpy(keepf, cfg_sqfresh); cfg_sqfresh[0] = 0; cfg_sqfreshlen = 0; r = hk_deploy(NULL, tower);
+                TK("deploy: Fresh= empty -> carrier not tagged", r == 0, ""); strcpy(cfg_sqfresh, keepf); cfg_sqfreshlen = strlen(cfg_sqfresh);
+                SPRESET();
+            }
+            /* 0.20: a unit without a seat part (stand-in, none, stand-in not found) is keyed + ds_wait, never Collected */
+            {   uint8_t r; const char *k_aw[] = { "dsq_abc", "ds_wait" }, *k_dr[] = { "ds_drop" };
+                static __attribute__((aligned(16))) uint8_t htag[3][TAG_SIZE], dtag[2][TAG_SIZE];
+                CONT(tower, ttag, 0, k_none); CONT(trailer, otag, 0, k_none); SIT(trailer, 0); SPRESET(); g_sq_seq = 0x150; hk_link(tower, trailer, 0);
+                TK("squad 0.20: spawn, unit with the stand-in -> keys + ds_wait, no Collect, no hitch", OCC(1) == NULL, "tower:+dsq_00000151 ;trailer:+dsq_00000151 ;trailer:+ds_wait ;");
+                *(uint8_t **)(trailer + o_places + 8) = NULL; CONT(tower, ttag, 1, k_abc); SPRESET(); hk_link(tower, trailer, 0);
+                TK("squad 0.20: spawn, unit without any part -> key + ds_wait", OCC(1) == NULL, "trailer:+dsq_abc ;trailer:+ds_wait ;");
+                SIT(trailer, 1); g_seatph = NULL; SPRESET(); hk_link(tower, trailer, 0);
+                TK("squad 0.20: spawn, stand-in not found -> nothing seated, key + ds_wait", OCC(1) == NULL, "trailer:+dsq_abc ;trailer:+ds_wait ;");
+                g_seatph = g_fph; SIT(trailer, 0); CONT(trailer, dtag, 1, k_dr); SPRESET(); hk_link(tower, trailer, 0);
+                TK("squad 0.20: spawn, last battle's ds_drop -> off again", OCC(1) == NULL, "trailer:+dsq_abc ;trailer:+ds_wait ;trailer:-ds_drop ;");
+                CONT(trailer, otag, 0, k_none); *(uint8_t **)(trailer + o_places) = NULL;
+                CONT(tower, ttag, 0, k_none); SPRESET(); g_sq_seq = 0x300; r = hk_deploy(tower, trailer);
+                TK("squad 0.20: deploy, member without a seat part -> keys + ds_wait, engine places it", r == 0 && OCC(1) == NULL,
+                   "tower:+dsq_00000301 ;trailer:+dsq_00000301 ;trailer:+ds_wait ;");
+                CONT(tower, ttag, 1, k_abc); SPRESET(); r = hk_deploy(tower, trailer);
+                TK("squad 0.20: deploy, carrier keyed -> key copied + ds_wait", r == 0 && OCC(1) == NULL, "trailer:+dsq_abc ;trailer:+ds_wait ;");
+                CONT(other, htag, 2, k_aw); *(uint8_t **)(other + o_places) = NULL; SPRESET(); r = hk_deploy(other, trailer);
+                TK("squad 0.20: deploy, current vehicle = the held man before it -> key + ds_wait", r == 0, "trailer:+dsq_abc ;trailer:+ds_wait ;");
+                CONT(other, otag, 1, k_abc); SPRESET(); r = hk_deploy(other, trailer);
+                TK("squad 0.20: deploy, current vehicle keyed but not held -> nothing", r == 0, "");
+                CONT(other, htag, 2, k_aw); SIT(trailer, 1); SPRESET(); r = hk_deploy(other, trailer);
+                TK("squad 0.20: deploy, held man before it, member can sit -> nothing", r == 0, "");
+                CONT(other, otag, 0, k_none); CONT(trailer, otag, 0, k_none); CONT(tower, ttag, 0, k_none); SIT(trailer, 1); SPRESET();
+            }
+            /* 0.13 deploy stub, run for real on an executable page with st_probe_hk as the hook */
+            {   uint8_t *stub = VirtualAlloc(NULL, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+                static __attribute__((aligned(16))) uint8_t su[0x40], sc[0x40];
+                size_t sn = stub ? build_deploy_stub(stub, (uint8_t *)st_land_h, (uint8_t *)st_land_c, (uint8_t *)st_land_v, st_probe_hk, cfg_sqcur) : 0;
+                #define SK(what, cond) do { int ok_ = (cond); printf("  %-58s %s\n", what, ok_ ? "OK" : "FAIL"); if (!ok_) bad = 1; } while (0)
+                SK("deploy stub: built (under 0x100 bytes)", stub && sn > 0x40 && sn < 0x100);
+                if (stub) {
+                    int rr;
+                    su[0x30] = 4; st_probe_n = 0; rr = st_run_stub(stub, su, sc);
+                    SK("deploy stub: a man -> man path, hook not called, r8-r11 kept", rr == 1 && st_probe_n == 0);
+                    su[0x30] = 8; st_probe_ret = 1; st_probe_rsp = 99; rr = st_run_stub(stub, su, sc);
+                    SK("deploy stub: vehicle, hook says seated -> after Board, r14 = unit", rr == 2 && st_probe_n == 1);
+                    SK("deploy stub 0.21: seated -> current vehicle slot [rsp+0x48] = unit", st_probe_cur == (uint64_t)(uintptr_t)su);
+                    SK("deploy stub: hook gets (current vehicle, unit), rsp 8 mod 16", st_probe_c == (uint64_t)(uintptr_t)sc && st_probe_u == (uint64_t)(uintptr_t)su && st_probe_rsp == 8);
+                    st_probe_ret = 0x100; rr = st_run_stub(stub, su, sc);
+                    SK("deploy stub: hook returns 0 in al (0x100) -> engine's vehicle path, r8-r11 kept", rr == 3 && st_probe_n == 2);
+                    st_probe_ret = 0; rr = st_run_stub(stub, su, NULL);
+                    SK("deploy stub: no current vehicle -> hook still asked (carrier tag)", rr == 3 && st_probe_n == 3 && st_probe_c == 0);
+                    su[0x30] = 0x0C; st_probe_ret = 1; rr = st_run_stub(stub, su, sc);
+                    SK("deploy stub: flags 0x0C (vehicle bit set) -> vehicle branch", rr == 2 && st_probe_n == 4);
+                    VirtualFree(stub, 0, MEM_RELEASE);
+                }
+                #undef SK
+            }
+
+            /* gather: map of five: x0 (key abc, actor), carrier, x1 (key abc, no actor), x2 (key xyz), other (key abc, actor) */
+            memset(&shead, 0, sizeof shead); memset(snd, 0, sizeof snd);
+            shead.isnil = 1; shead.parent = &snd[0]; shead.left = &snd[0]; shead.right = &snd[4];
+            for (int i = 0; i < 5; i++) { snd[i].left = &shead; snd[i].right = i < 4 ? &snd[i + 1] : &shead; snd[i].parent = i ? &snd[i - 1] : &shead; snd[i].key = 0x9000 + (uint32_t)i; }
+            uint8_t *gv[5] = { xe[0], tower, xe[1], xe[2], other };
+            for (int i = 0; i < 5; i++) snd[i].val = gv[i];
+            CONT(xe[0], xtag[0], 1, k_abc); CONT(xe[1], xtag[1], 1, k_abc); CONT(xe[2], xtag[2], 1, k_xyz); CONT(other, otag, 1, k_abc);
+            xe[0][o_eflags] = 2; xe[1][o_eflags] = 0; xe[2][o_eflags] = 2; other[o_eflags] = 2; tower[o_eflags] = 2;
+            g_entmap = &sheadp;
+            const char *g_req[] = { "cargo_gather" }, *g_near[] = { "cargo_gathers" };
+            SPRESET(); CONT(tower, ttag, 1, k_abc); ACT(1, 1, g_req); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("gather: both actors with the key taken in, non-actor / other key left", OCC(1) == xe[0] && OCC(2) == other,
+               "tower:-cargo_gather ;collect:other:1;collect:other:2;");
+            ACT(1, 1, g_req); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("gather: again -> nothing new (full)", OCC(1) == xe[0] && OCC(2) == other, "tower:-cargo_gather ;");
+            SIT(xe[0], 0); SPRESET(); CONT(tower, ttag, 1, k_abc); ACT(1, 1, g_req); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("gather 0.20: a man with the seat stand-in is left out (no Collect)", OCC(1) == other && OCC(2) == NULL, "tower:-cargo_gather ;collect:other:1;");
+            SIT(xe[0], 1);
+            SPRESET(); CONT(tower, ttag, 1, k_abc); *(uint8_t **)(sent[1] + o_occ) = other; ACT(1, 1, g_req); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("gather: one already aboard -> only the other one", OCC(1) == other && OCC(2) == xe[0], "tower:-cargo_gather ;collect:other:2;");
+            SPRESET(); CONT(tower, ttag, 0, k_none); ACT(1, 1, g_req); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("gather: carrier without a key adopts its player's free key (abc, first of equals)", OCC(1) == xe[0] && OCC(2) == other,
+               "tower:-cargo_gather ;tower:+dsq_abc ;collect:other:1;collect:other:2;");
+            SPRESET(); CONT(tower, ttag, 1, k_abc); ACT(1, 1, g_near); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("gather: near name -> nothing", OCC(1) == NULL, "");
+            SPRESET(); CONT(tower, ttag, 1, k_abc); ACT(0, 1, g_req); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("gather: {tags remove} of a request -> nothing", OCC(1) == NULL, "");
+            SPRESET(); CONT(tower, ttag, 1, k_abc); g_entmap = NULL; ACT(1, 1, g_req); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("gather: no entity map -> request off only", OCC(1) == NULL, "tower:-cargo_gather ;");
+            g_entmap = &sheadp; SPRESET(); CONT(tower, ttag, 1, k_abc); cfg_squad = 0; ACT(1, 1, g_req); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("gather: Enabled=0 -> engine only (request stays)", OCC(1) == NULL, "");
+            cfg_squad = 1;
+
+            /* adoption: the carrier has no key. x0 abc (owner 1, far), x1 is a second squad carrier holding xyz,
+               x2 xyz (owner 1, near: held), other def (owner 1, nearer than x0) */
+            static __attribute__((aligned(16))) uint8_t c2pl[0x80], c2ent[1][0x298];
+            const char *k_def[] = { "dsq_def" };
+            #define POS(ent_, x_) do { float p_[3] = { (x_), 0.0f, 0.0f }; memcpy((ent_) + E_POS, p_, sizeof p_); } while (0)
+            #define ADOPTSET() do { SPRESET(); CONT(tower, ttag, 0, k_none); CONT(xe[0], xtag[0], 1, k_abc); CONT(xe[1], xtag[1], 1, k_xyz); \
+                CONT(xe[2], xtag[2], 1, k_xyz); CONT(other, otag, 1, k_def); \
+                xe[0][o_eflags] = 2; xe[1][o_eflags] = 2; xe[2][o_eflags] = 2; other[o_eflags] = 2; \
+                tower[o_player] = 1; xe[0][o_player] = 1; xe[1][o_player] = 1; xe[2][o_player] = 1; other[o_player] = 1; \
+                POS(tower, 0.0f); POS(xe[0], 900.0f); POS(xe[1], 5.0f); POS(xe[2], 10.0f); POS(other, 300.0f); \
+                memset(c2ent, 0, sizeof c2ent); { MsString *m_ = (MsString *)(c2ent[0] + PLACE_NAME); memcpy(m_->u.buf, "ds_seat1", 9); m_->size = 8; m_->cap = 15; } \
+                *(void ***)c2pl = spvt; *(uint8_t **)(c2pl + o_pbeg) = c2ent[0]; *(uint8_t **)(c2pl + o_pbeg + 8) = c2ent[0] + o_pstride; \
+                *(uint8_t **)(xe[1] + o_places) = c2pl; *(uint8_t **)(xe[0] + o_places) = NULL; *(uint8_t **)(xe[2] + o_places) = NULL; \
+                *(uint8_t **)(other + o_places) = NULL; g_oplog[0] = 0; } while (0)
+            ADOPTSET(); ACT(1, 1, g_req); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("adopt: key-less carrier takes the nearest free key (def), not the held one (xyz)", OCC(1) == other && OCC(2) == NULL,
+               "tower:-cargo_gather ;tower:+dsq_def ;collect:other:1;");
+            ADOPTSET(); other[o_player] = 2; ACT(1, 1, g_req); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("adopt: another player's key is never taken -> abc", OCC(1) == xe[0], "tower:-cargo_gather ;tower:+dsq_abc ;collect:other:1;");
+            ADOPTSET(); other[o_player] = 2; xe[0][o_player] = 2; ACT(1, 1, g_req); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("adopt: only held / foreign keys -> request off only", OCC(1) == NULL, "tower:-cargo_gather ;");
+            ADOPTSET(); *(void ***)c2pl = NULL; ACT(1, 1, g_req); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("adopt: places object that is no ePlacer is no carrier -> xyz is free and nearest", OCC(1) == xe[1] && OCC(2) == xe[2],
+               "tower:-cargo_gather ;tower:+dsq_xyz ;collect:other:1;collect:other:2;");
+            /* unkey */
+            const char *u_req[] = { "cargo_unkey" }, *u_tags[] = { "dsq_abc", "soldier", "dsq_def" };
+            CONT(tower, ttag, 2, u_tags); ACT(1, 1, u_req); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("unkey: request off, the key tag off, other tag kept", 1, "tower:-cargo_unkey ;tower:-dsq_abc ;");
+            {   static __attribute__((aligned(16))) uint8_t t3[3][TAG_SIZE]; CONT(tower, t3, 3, u_tags); }
+            ACT(1, 1, u_req); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("unkey: two keys + another tag -> both keys off, the other kept", 1, "tower:-cargo_unkey ;tower:-dsq_abc ;tower:-dsq_def ;");
+            CONT(tower, ttag, 1, k_none); ACT(1, 1, u_req); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("unkey: no key -> request off only", 1, "tower:-cargo_unkey ;");
+            cfg_squad = 0; ACT(1, 1, u_req); hk_tagsexec(act, ctx, NULL, NULL);
+            TK("unkey: Enabled=0 -> nothing", 1, "");
+            cfg_squad = 1;
+            /* 0.14 check */
+            {   const char *c_req[] = { "cargo_check" }, *k_qqq[] = { "dsq_qqq" }, *k_qn[] = { "dsq_qqq", "cargo_none" }, *k_an[] = { "dsq_abc", "cargo_none" };
+                static __attribute__((aligned(16))) uint8_t t4[4][TAG_SIZE];
+                CONT(xe[0], xtag[0], 1, k_abc); CONT(xe[1], xtag[1], 1, k_abc); CONT(xe[2], xtag[2], 1, k_xyz); CONT(other, otag, 1, k_abc);
+                CONT(tower, ttag, 1, k_abc); ACT(1, 1, c_req); hk_tagsexec(act, ctx, NULL, NULL);
+                TK("check: two men alive with the key -> request off only", 1, "tower:-cargo_check ;");
+                CONT(tower, ttag, 1, k_qqq); ACT(1, 1, c_req); hk_tagsexec(act, ctx, NULL, NULL);
+                TK("check: nobody carries the key -> cargo_none", 1, "tower:-cargo_check ;tower:+cargo_none ;");
+                CONT(tower, t4, 2, k_qn); ACT(1, 1, c_req); hk_tagsexec(act, ctx, NULL, NULL);
+                TK("check: nobody, already cargo_none -> request off only", 1, "tower:-cargo_check ;");
+                CONT(tower, t4, 2, k_an); ACT(1, 1, c_req); hk_tagsexec(act, ctx, NULL, NULL);
+                TK("check: men alive again, had cargo_none -> cargo_none off", 1, "tower:-cargo_check ;tower:-cargo_none ;");
+                {   uint8_t fl[5]; for (int i = 0; i < 5; i++) { fl[i] = snd[i].val ? snd[i].val[o_eflags] : 0; if (snd[i].val && snd[i].val != tower) snd[i].val[o_eflags] = 0; }
+                    CONT(tower, ttag, 1, k_abc); ACT(1, 1, c_req); hk_tagsexec(act, ctx, NULL, NULL);
+                    TK("check: key only on non-actors -> cargo_none", 1, "tower:-cargo_check ;tower:+cargo_none ;");
+                    for (int i = 0; i < 5; i++) if (snd[i].val) snd[i].val[o_eflags] = fl[i]; }
+                CONT(tower, ttag, 1, k_xyz); ACT(1, 1, c_req); hk_tagsexec(act, ctx, NULL, NULL);
+                TK("check: one man with key xyz -> request off only", 1, "tower:-cargo_check ;");
+                CONT(tower, ttag, 0, k_none); ACT(1, 1, c_req); hk_tagsexec(act, ctx, NULL, NULL);
+                TK("check: carrier without a key -> request off only (fails closed)", 1, "tower:-cargo_check ;");
+                {   MapNode **km = g_entmap; g_entmap = NULL; CONT(tower, ttag, 1, k_qqq); ACT(1, 1, c_req); hk_tagsexec(act, ctx, NULL, NULL);
+                    TK("check: no entity map -> request off only (fails closed)", 1, "tower:-cargo_check ;"); g_entmap = km; }
+                cfg_squad = 0; CONT(tower, ttag, 1, k_qqq); ACT(1, 1, c_req); hk_tagsexec(act, ctx, NULL, NULL);
+                TK("check: Enabled=0 -> nothing", 1, ""); cfg_squad = 1;
+                (void)t4;
+            }
+            /* 0.20 release: map x0, tower, x1, x2, other */
+            {   const char *r_req[] = { "cargo_release" }, *k_ah[] = { "dsq_abc", "ds_wait" }, *k_ad[] = { "dsq_abc", "ds_drop" };
+                const char *k_cp[] = { "dsq_abc", "dsc_bot_free_go", "dsc_", "soldier" };
+                static __attribute__((aligned(16))) uint8_t r0[3][TAG_SIZE], r1[3][TAG_SIZE], r2[3][TAG_SIZE], rt[5][TAG_SIZE];
+                SetPosFn keepsp = f_setpos; f_setpos = fake_setpos;
+                for (int i = 0; i < 5; i++) if (snd[i].val) snd[i].val[o_eflags] = 2;
+                float m[12] = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 100, 200, 5 }; memcpy(tower + 0x50, m, sizeof m);
+                #define RSET() do { CONT(xe[0], r0, 2, k_ah); CONT(xe[1], r1, 2, k_ad); CONT(xe[2], xtag[2], 1, k_xyz); CONT(other, r2, 2, k_ah); \
+                    CONT(tower, ttag, 1, k_abc); g_oplog[0] = 0; } while (0)
+                RSET(); ACT(1, 1, r_req); hk_tagsexec(act, ctx, NULL, NULL);
+                TK("release: first held man, one dropped before -> ring slot 1, Hold -> Drop", 1, "tower:-cargo_release ;setpos:other:160,200;other:-ds_wait ;other:+ds_drop ;");
+                RSET(); CONT(tower, rt, 4, k_cp); ACT(1, 1, r_req); hk_tagsexec(act, ctx, NULL, NULL);
+                TK("release: carrier's dsc_<x> tags -> <x> on the man (bare dsc_ ignored)", 1,
+                   "tower:-cargo_release ;setpos:other:160,200;other:-ds_wait ;other:+ds_drop ;other:+bot_free_go ;");
+                RSET(); CONT(xe[1], r1, 1, k_abc); ACT(1, 1, r_req); hk_tagsexec(act, ctx, NULL, NULL);
+                TK("release: nobody dropped yet -> onto the carrier", 1, "tower:-cargo_release ;setpos:other:100,200;other:-ds_wait ;other:+ds_drop ;");
+                RSET(); CONT(xe[0], r0, 2, k_ad); ACT(1, 1, r_req); hk_tagsexec(act, ctx, NULL, NULL);
+                TK("release: second held man, two dropped -> ring slot 2", 1, "tower:-cargo_release ;setpos:other:40,200;other:-ds_wait ;other:+ds_drop ;");
+                {   float m2[6] = { 0, 1, 0, -1, 0, 0 }; memcpy(tower + 0x50, m2, sizeof m2);
+                    RSET(); ACT(1, 1, r_req); hk_tagsexec(act, ctx, NULL, NULL);
+                    TK("release: turned carrier -> ring along its own axes", 1, "tower:-cargo_release ;setpos:other:100,260;other:-ds_wait ;other:+ds_drop ;");
+                    memcpy(tower + 0x50, m, sizeof m); }
+                RSET(); xe[0][o_eflags] = 0; other[o_eflags] = 0; ACT(1, 1, r_req); hk_tagsexec(act, ctx, NULL, NULL);
+                TK("release: held men dead -> request off only", 1, "tower:-cargo_release ;");
+                xe[0][o_eflags] = 2; other[o_eflags] = 2;
+                RSET(); CONT(tower, ttag, 0, k_none); ACT(1, 1, r_req); hk_tagsexec(act, ctx, NULL, NULL);
+                TK("release: carrier without a key -> request off only", 1, "tower:-cargo_release ;");
+                RSET(); f_setpos = NULL; ACT(1, 1, r_req); hk_tagsexec(act, ctx, NULL, NULL);
+                TK("release: no SetPos -> tags only (set down where he stands)", 1, "tower:-cargo_release ;other:-ds_wait ;other:+ds_drop ;");
+                f_setpos = fake_setpos;
+                RSET(); cfg_squad = 0; ACT(1, 1, r_req); hk_tagsexec(act, ctx, NULL, NULL);
+                TK("release: Enabled=0 -> nothing", 1, ""); cfg_squad = 1;
+                #undef RSET
+                f_setpos = keepsp; memset(tower + 0x50, 0, sizeof m);
+            }
+            g_seatph = keepph2;
+            #undef SIT
+            vt_placer = keepvt2;
+            *(uint8_t **)(xe[1] + o_places) = NULL;
+            #undef ADOPTSET
+            #undef POS
+            g_entmap = keepmap; f_collect = (CollectFn)keepc; *(uint8_t **)(tower + o_places) = NULL;
+            #undef OCC
+            #undef CONT
+            #undef SPRESET
         }
         #undef ACT
         #undef TK

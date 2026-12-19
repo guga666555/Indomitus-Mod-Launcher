@@ -622,9 +622,10 @@ static Chase g_ch[MAX_CHASE];
 static int g_chHigh;                                                   /* slots [0, g_chHigh) may be used */
 static volatile LONG g_chLive;                                         /* number of used slots (fast path when 0) */
 static CRITICAL_SECTION g_cs;                                          /* g_ch and g_tr; 0.1.34-g3: the swing trace tables */
-static int g_swingTrace = 1;                                           /* gem_melee 0.1.34-g3: [meleechase] swing_trace (log only) */
+static int g_swingTrace = 0;                                           /* gem_melee 0.1.34-g3: [meleechase] swing_trace (log only) */
 static void sw_follow(uint8_t *e);
 static void sw_reset(void);
+static void pc_reset(void);
 static volatile LONG g_regLogged, g_repLogged, g_stopLogged, g_pursueLogged;
 static _Thread_local void *t_apOrder;
 static _Thread_local float t_apX, t_apY, t_apR;
@@ -673,6 +674,7 @@ static void mission_check(void)
             int live = (int)g_chLive;
             memset(g_ch, 0, sizeof g_ch); g_chHigh = 0; InterlockedExchange(&g_chLive, 0);
             memset(g_tr, 0, sizeof g_tr);
+            pc_reset();                                                 /* 0.1.42 */
             sw_reset();                                                 /* 0.1.34-g3 */
             g_epochLast = now ? now : 1;
             if (g_logChase && InterlockedIncrement(&g_epochLogged) <= 20)
@@ -1252,6 +1254,8 @@ static int player_charge(uint8_t *brain, uint8_t *e, float tx, float ty, float m
 #define ADIAG_UNITS 32
 static volatile LONG g_adiagLines;
 static struct { const uint8_t *e; uint32_t ms; float x, y; } g_adiag[ADIAG_UNITS];
+/* 0.1.42: a new mission: caller holds g_cs (mission_check) */
+static void pc_reset(void) { memset(g_pc, 0, sizeof g_pc); memset(g_adiag, 0, sizeof g_adiag); }
 static unsigned long long adiag_vt(const void *o)
 {
     const uint8_t *vt = o ? *(const uint8_t *const *)o : NULL;
@@ -1259,7 +1263,7 @@ static unsigned long long adiag_vt(const void *o)
 }
 static void adiag_log(uint8_t *brain, uint8_t *e, void *o, float ap0, void *ord0, int prio, float mel, float rng, float dc, int pc)
 {
-    if (g_adiagLines >= ADIAG_MAX || !g_simTime) return;
+    if (!g_swingTrace || g_adiagLines >= ADIAG_MAX || !g_simTime) return;      /* 0.1.43: a test log, with swing_trace */
     uint32_t now = *g_simTime;
     float *p = (float *)(e + ENT_POS), moved = -1.0f;
     EnterCriticalSection(&g_cs);
@@ -1800,7 +1804,7 @@ static volatile LONG st_swAll, st_swEng, st_swInf, st_swHull, st_swUnk, st_swNoT
 static volatile LONG st_swFront, st_swSide, st_swBehind, st_swNoHead;
 static volatile LONG st_swFollowed, st_swAwayPlace, st_swAwayTgt, st_swStill, st_swTurned;
 static volatile LONG st_wtAll, st_wtSwing, st_wt1s, st_wt3s;
-static char g_swingTag[64] = "sc_tp_Request_tag_mp_melee_sync_anm_is_playing";   /* [meleechase] swing_trace_anim_tag (logged only; empty = not looked at) */
+static char g_swingTag[64] = "melee_sync_anm_is_playing";   /* [meleechase] swing_trace_anim_tag (logged only; empty = not looked at) */
 static void **g_vtShooter;                                           /* Weapon::eBulletShooter's vftable: only such a shooter is read */
 static uint32_t o_wShooter, o_shotCount;                             /* weapon -> its shooter; shooter -> shots made (find_shots) */
 static int g_okShots;                                                /* the shot counter was found: the trace runs */

@@ -15,7 +15,7 @@ import os
 import struct
 import sys
 
-DEFAULT_BIN = r"C:\Program Files (x86)\Steam\steamapps\common\Call to Arms - Gates of Hell\binaries\x64"
+DEFAULT_BIN = r"D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64"
 EXES = ("call_to_arms.exe", "call_to_arms_ed.exe", "call_to_arms_server.exe")
 NAME = b".?AUeMoveTask@Order@@\0"
 

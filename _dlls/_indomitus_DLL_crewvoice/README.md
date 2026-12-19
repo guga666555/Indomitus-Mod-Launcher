@@ -1,4 +1,4 @@
-# GEM CrewVoice 0.2
+# GEM CrewVoice 0.1
 
 Engine voice lines for vehicles that have no crew (walkers, drones, daemon engines).
 
@@ -33,7 +33,6 @@ A unit with prop `tank` uses the `tank_*` talks, one with prop `cannon` the `can
 | Enabled | 1 | 0 = do nothing |
 | Prefix | voice_ | start of the def prop that names the language |
 | Server | 1 | also patch the dedicated server exe |
-| ChorusMs | 100 | a line from another crewless unit started within this many ms of the last one stays silent, so a group select / order gives one voice, not one per unit (0.2). 0 = off |
 | Log | 0 | 1 = log the first 300 lines spoken this way |
 
 Log file: `gem_crewvoice.log` (editor `gem_crewvoice_editor.log`, server `gem_crewvoice_server.log`) next to the

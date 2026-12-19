@@ -32,6 +32,8 @@ typedef int (*SelftestFn)(uint8_t *base, const char *exePath, void ***hooked, in
 int converge_selftest(uint8_t *base, const char *exePath, void ***hooked, int *nhooked, GemFound *found);
 int overcharge_selftest(uint8_t *base, const char *exePath, void ***hooked, int *nhooked, GemFound *found);
 int guidance_selftest(uint8_t *base, const char *exePath, void ***hooked, int *nhooked, GemFound *found);
+int ammoswitch_selftest(uint8_t *base, const char *exePath, void ***hooked, int *nhooked, GemFound *found);   /* 1.1.18: own functions, run after the other three */
+int ammoswitch_logic_test(void);
 
 static const struct { const char *name; SelftestFn fn; } k_dlls[3] = {
     { "converge", converge_selftest }, { "overcharge", overcharge_selftest }, { "guidance", guidance_selftest } };
@@ -146,21 +148,36 @@ int main(int argc, char **argv)
                     counts[j]++;
                 }
             }
+            {
+                void **h; int nh; GemFound fnd;
+                int r = ammoswitch_selftest(g_img, argv[1], &h, &nh, &fnd);
+                printf("  -> ammoswitch: %s, %d hook(s)\n", r ? "ON" : "OFF", nh);
+                if (!r || nh != 4) ok = 0;
+                for (int i = 0; i < nh; i++) {
+                    int j = 0; while (j < nt && targets[j] != h[i]) j++;
+                    if (j == nt) { targets[nt] = h[i]; counts[nt++] = 0; }
+                    counts[j]++;
+                }
+            }
             if (foreign) {   /* the dlls must have hooked the ORIGINAL functions, not the swapped slot */
                 int seen = 0;
                 for (int j = 0; j < nt; j++) if (targets[j] == found0.launch) seen = 1;
                 if (!seen) { printf("  Launch (from the exe file) was not hooked\n"); ok = 0; }
             }
             for (int j = 0; j < nt; j++) {
-                int depth, good = walk((uint8_t *)targets[j], &depth, foreign);
+                uint8_t *tj = (uint8_t *)targets[j];
+                int planted = foreign && (tj == found0.launch || tj == found0.spawnBullet || tj == found0.bulletLaunch || tj == found0.bulletQuant);
+                int depth, good = walk(tj, &depth, planted);
                 printf("  chain exe+0x%llX: %d hook(s), %s\n", (unsigned long long)((uint8_t *)targets[j] - g_img), depth,
-                       good && depth == counts[j] ? (foreign ? "ends in the foreign jump" : "original bytes intact") : "BROKEN");
+                       good && depth == counts[j] ? (planted ? "ends in the foreign jump" : "original bytes intact") : "BROKEN");
                 if (!good || depth != counts[j]) ok = 0;
             }
             printf("  order %d: %s\n", o + 1, ok ? "OK" : "FAILED");
             if (!ok) allOk = 0;
         }
     }
+    printf("\n=== ammoswitch logic (fake objects)\n");
+    if (!ammoswitch_logic_test()) allOk = 0;
     printf(allOk ? "\nALL OK\n" : "\nFAILED\n");
     return !allOk;
 }

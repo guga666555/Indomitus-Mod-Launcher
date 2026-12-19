@@ -9,14 +9,13 @@
  * so a swap that only lived inside the shot gave overcharge speed/tracer but standard penetration/damage); the first
  * shot after the tag is gone puts the standard magazine back. Everything keyed by the ammo follows: weapon
  * {parameters "<x>"} blocks (picked per shot by the loaded ammo's name/{tag}s), bullet stuff, tracer, hit fx.
- * An overcharge shot costs one magazine round, like a standard shot (the engine's own consume step takes nothing
- * while the sibling is loaded, so the dll takes it).
+ * An overcharge shot costs one round, like a standard shot (the engine takes it).
  *
- * Hooks (chainable, see common\gem_common.h): eBulletShooter::Launch (the swap + round cost), SpawnBullet (shared
+ * Hooks (chainable, see common\gem_common.h): eBulletShooter::Launch (the swap), SpawnBullet (shared
  * with GEM Converge / GEM Guidance; makes sure the right magazine is in when a bullet is created).
  */
 #define GEM_NAME    "GEM Overcharge"
-#define GEM_VERSION "1.1.1"
+#define GEM_VERSION "1.1.17"
 #define GEM_SECT    L"overcharge"
 #include "../common/gem_common.h"
 
@@ -25,7 +24,7 @@
    "No Stuff found for tags"; each eStuff keeps its set-file NAME tags ("ammo plasmagun_mag overcharge") in
    a Tags object whose vector sits at stuff+0xB80/0xB88 (the {tag} tags are the other Tags object, vector at
    +0x11E0). The weapon's loaded magazine is the weapon ITEM's filling: item+0x50 = ammo eStuff*, +0x58 =
-   rounds (eInventoryItem::Fill); eAmmo (weapon+0xB0) reaches the item through weapon vtable slot 3. */
+   size of the fill (eInventoryItem::Fill), +0xDC = rounds left; eAmmo (weapon+0xB0) reaches the item through weapon vtable slot 3. */
 static uint8_t *g_stuffReg;           /* {begin, end} of eStuff* */
 static uint32_t g_nameTagsOff;        /* eStuff: name-tag vector begin (end = +8) */
 static uint32_t g_weaponItemSlot;     /* weapon vtable byte offset of GetItem() */
@@ -215,7 +214,7 @@ static void join_tags(char out[][OC_TAGLEN], int n, char *dst, size_t cap)
 /* base stuff s <-> overcharge sibling t (NULL = none); the name strings guard against a stale pointer after a map reload
    (every eStuff is recreated, an old address can come back as a different stuff) */
 typedef struct { const void *s, *t; char sname[96], tname[96]; } OcCache;
-#define OC_CACHE 64
+#define OC_CACHE 256             /* 1.1.17: was 64, a battle has 70 and more ammo types in use */
 static OcCache g_ocCache[OC_CACHE];
 static int g_ocCacheN, g_ocCacheNext;
 
@@ -226,6 +225,13 @@ static int oc_name(const uint8_t *X, char *out, size_t cap)
     if (m <= 0) { out[0] = 0; return 0; }
     join_tags(xt, m, out, cap);
     return m;
+}
+
+/* 1.1.16: does the stuff at p still carry this name? (NULL = "no partner": always true) */
+static int oc_same(const void *p, const char *name)
+{
+    char now[96];
+    return !p || (oc_name((const uint8_t *)p, now, sizeof now) && !strcmp(now, name));
 }
 
 static void oc_cache_put(const void *s, const void *t, const char *sname, const char *tname)
@@ -247,7 +253,8 @@ static const uint8_t *oc_lookup(const uint8_t *S)
 {
     char now[96];
     for (int i = 0; i < g_ocCacheN; i++) if (g_ocCache[i].s == S) {
-        if (oc_name(S, now, sizeof now) && !strcmp(now, g_ocCache[i].sname)) return (const uint8_t *)g_ocCache[i].t;
+        /* 1.1.16: the partner is checked as well: after a map change the same base can stand at its old address and the partner elsewhere */
+        if (oc_name(S, now, sizeof now) && !strcmp(now, g_ocCache[i].sname) && oc_same(g_ocCache[i].t, g_ocCache[i].tname)) return (const uint8_t *)g_ocCache[i].t;
         g_ocCache[i] = g_ocCache[--g_ocCacheN]; break;      /* stale: forget it and look again */
     }
     const uint8_t *T = NULL;
@@ -290,7 +297,7 @@ static const uint8_t *oc_base(const uint8_t *T)
 {
     char now[96];
     for (int i = 0; i < g_ocCacheN; i++) if (g_ocCache[i].t == T) {
-        if (oc_name(T, now, sizeof now) && !strcmp(now, g_ocCache[i].tname)) return (const uint8_t *)g_ocCache[i].s;
+        if (oc_name(T, now, sizeof now) && !strcmp(now, g_ocCache[i].tname) && oc_same(g_ocCache[i].s, g_ocCache[i].sname)) return (const uint8_t *)g_ocCache[i].s;
         g_ocCache[i] = g_ocCache[--g_ocCacheN]; break;
     }
     char tt[OC_MAXTAGS][OC_TAGLEN], xt[OC_MAXTAGS][OC_TAGLEN], tname[256] = "?", sname[256] = "";
@@ -398,20 +405,13 @@ static char hook_launch(void *shooter)
         return g_launchOrig(shooter);
     }
     if (!c.sib) return g_launchOrig(shooter);
-    /* item+0x58 (right after the filling pointer) IS the magazine count, and with the sibling loaded the engine's own
-       consume step takes nothing at all, so the dll takes the round: one per shot, like a standard shot */
-    int *rounds = (int *)((uint8_t *)c.slot + 8);
-    int before = 0;
-    if (!rd_mem(rounds, &before, 4) || before < 1) return g_launchOrig(shooter);
+    /* 1.1.17: the engine takes the round itself, after Launch (exe+0x821EF0): the live count is item+0xDC, the second number
+       of a saved {Item .. filling .. 30 27}. item+0x58, the first number, is the size of the magazine: older versions took the
+       round off that as well, which no reload gives back */
     if (c.cur != c.sib) *c.slot = c.sib;        /* stays loaded */
     int spawnsBefore = g_ocSpawnCalls;
     char r = g_launchOrig(shooter);
-    int spawnsIn = g_ocSpawnCalls - spawnsBefore;
-    int after = before;
-    rd_mem(rounds, &after, 4);
-    int taken = (after < before) ? before - after : 0;
-    if (after > before - 1) *rounds = before - 1;
-    if (g_ocLog > 0) { g_ocLog--; int now = 0; rd_mem(rounds, &now, 4); logf_("shot: magazine %d -> %d (engine took %d in Launch, dll %d; %d SpawnBullet call(s) inside Launch)", before, now, taken, after - now, spawnsIn); }
+    if (g_ocLog > 0) { g_ocLog--; logf_("shot with the overcharge round (%d SpawnBullet call(s) inside Launch)", g_ocSpawnCalls - spawnsBefore); }
     return r;
 }
 

@@ -1,4 +1,4 @@
-# GEM BombBay 0.7 — Indomitus Launcher payload DLL
+# GEM BombBay 0.9 — Indomitus Launcher payload DLL
 
 Bomb-bay airstrikes for Call to Arms: Gates of Hell 1.067 (game, editor and dedicated server exes).
 A conquest/MP roster airstrike normally flies the plane over the click and the engine spawns ONE bomb
@@ -7,6 +7,41 @@ staggered, carrying the plane's speed, released early so the stick lands centred
 per-line altitude.
 
 Indomitus: `ig_marauder_bomb` with `{action "airstrike:marauder_bomb_1250ms_35m"}`.
+
+## 0.9 — bombs fly forward online too (Dec 17 2026, Alex: "why dont marauder bombs fly forwards in MP" -> do it)
+
+* Why they did not: the engine's synced drop (`eBombDropOrder::Execute` on the server, `eOrderBombDropCommand` on the players' PCs) only spawns
+  the bomb. Solo's `eBombShooter::Launch` additionally calls `SetVelocity(bomb body + 8, plane speed, 1)`. Now the server and every player's PC
+  make that call on the new bomb.
+* Same path on every PC: the speed travels inside the x/y of the drop message (positions snap to 4 units = 20 cm, the fraction holds the speed in
+  1/256 unit/ms; fraction 0 = no speed, written into every airstrike that is not a bay run). The server unpacks the same numbers it sends. On top
+  of that the engine's server sends the position of every moving entity each 150 ms.
+* The bomb leaves nose down (80 degrees) along the flight, as the bay's shooter bones hold it in solo.
+* The stick is released where solo releases it (same lead, `BombLeadDelay` counts online too).
+* New hooks: the spawn call inside each of the two drop functions (game exe+0x45CD8C and +0x45C45A; not the spawn function itself, whose first
+  bytes GEM Forcefield reads and hooks), `eOrderBombDropCommand` vtable slot 4. All found at run time; if one is
+  missing the bombs fall straight down as in 0.8 (log line `throw: ...` and `bombs there fall straight down`).
+* Host and players need the same launcher (an 0.8 player sees the bombs fall straight down and jump forward with the server's position updates).
+* Tests: finders on game / server OK (the editor has no such message and needs none); `test\bay_sim.c` 25 checks OK, incl. 400000 packed speeds,
+  server and player's PC bit-equal, landing point as solo. **NOT seen in game.**
+
+## 0.8 — four bombs in multiplayer and co-op (Dec 17 2026, Alex: "i want the marauder to drop its 4 bombs in MP and coop")
+
+0.7 shipped with `BombBayMultiplayer=0`: no run in a network game, and the drop order was swallowed because the action name is the
+dll's own, so the Marauder dropped nothing. The engine's `eBombShooter::Launch` sends nothing to the players, so the bay could not just
+be switched on.
+
+* In a network game only the server runs the stick. Each bomb goes through the engine's own `eBombDropOrder::Execute` with an order of our
+  own on the stack (`sync_drop`): carrier, the bomb's entity name (read from the loaded round; `sc_250_mp` when it cannot be read) and the point
+  `BombBayForward` (80) units ahead of the plane's origin. That spawns the bomb on the server and sends it to every player.
+* These bombs fall straight down; solo is unchanged (launched with the plane's speed). The release lead is computed for that, so the stick is
+  centred on the click in both cases.
+* `bomb_run` / `bomb_run_dropN` (bay doors, sound) are sent to the players as a net effect, as GEM Teleport does.
+* A joined player's PC drops nothing itself.
+* Times run on the battle clock, not the PC clock: pausing no longer loses bombs. Runs are cleared when a new battle starts.
+* Ini: `BombBayMultiplayer=1`, new `BombBayForward=80`.
+* Tests: finders on game / editor / server OK; `test\bay_sim.c` flies a simulated plane through the real hooks (solo, server, player, two planes,
+  6 s pause, new battle): 16 checks OK. **NOT seen in game, neither solo nor online.**
 
 ## 0.7 — what changed from the 0.6 VCOMP140 build
 
@@ -126,8 +161,8 @@ hooked it logs `(entry already hooked by another DLL)` and degrades (velocity / 
   hooked; when the name is a bay action the float is set to `_<N>m` / `BombAltitude` around the
   original call and restored after. The vanilla `airborne.ext` `MaxAirborneAltitude 100` may cap
   values above 100 m.
-* Host / single player only: orders do not exist on clients. `BombBayMultiplayer=0` keeps vanilla
-  behaviour in network games (whether eBombShooter bombs replicate to clients is untested). The
+* Orders do not exist on clients: the stick is run by the single-player game or the server (0.8: bombs then go out as synced drops, see
+  above). `BombBayMultiplayer=0` = no bomb at all from a bay action in network games. The
   payload is sealed, so every peer started through the launcher runs the same dll and ini.
 
 ## Log lines of a good run

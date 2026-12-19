@@ -225,26 +225,33 @@ enum { PASS = 0, REJECT = 1, MELEE = 2 };
 /* units whose weapon choice offered melee ammo recently (any scan lists every carried item, belt included);
  * the stance is only enforced on them, so a toggled unit without a melee weapon keeps shooting */
 typedef struct { const void *unit; uint32_t ms; } seen_t;
-#define NSEEN 512
+/* 0.1.42 (QC Dec 16 2026): human entities lie 0x1510 apart and the old hash (address * 2654435761 % 512) put neighbours into
+ * neighbouring slots, so the 16 probes of a unit filled up in big battles and living units lost their record (draw order again every
+ * 0.2-0.3 s beside the enemy, log 3572103b). High bits of a 64-bit product instead; a full chain gives up its OLDEST slot. */
+static uint32_t uhash(const void *p) { return (uint32_t)((((uint64_t)(uintptr_t)p >> 4) * 0x9E3779B97F4A7C15ull) >> 32); }
+#define NSEEN 1024
 #define SEEN_MS 20000
 static seen_t g_seen[NSEEN];
 static volatile uint32_t *g_clock;
 static uint32_t now_ms(void) { return g_clock ? *g_clock : 0; }
 static void melee_seen(const void *u)
 {
-    uint32_t h = (uint32_t)(((uintptr_t)u >> 4) * 2654435761u) % NSEEN, now = now_ms();
-    seen_t *slot = &g_seen[h];
+    uint32_t h = uhash(u) % NSEEN, now = now_ms();
+    seen_t *slot = NULL, *old = &g_seen[h];
     for (int i = 0; i < 16; i++) {
         seen_t *s = &g_seen[(h + i) % NSEEN];
-        if (s->unit == u || !s->unit || (uint32_t)(now - s->ms) > SEEN_MS) { slot = s; break; }
+        if (s->unit == u) { slot = s; break; }
+        if (!slot && (!s->unit || (uint32_t)(now - s->ms) > SEEN_MS)) slot = s;
+        if ((uint32_t)(now - s->ms) > (uint32_t)(now - old->ms)) old = s;
     }
+    if (!slot) slot = old;
     slot->unit = u; slot->ms = now;
 }
 static int g_seenlines, g_addiag;   /* 0.7.15 auto-draw diagnostic line caps (per mission) */
 static int carries_melee(const void *u)
 {
     if (!g_clock) return 1;                                  /* no clock found: old behaviour (always enforce) */
-    uint32_t h = (uint32_t)(((uintptr_t)u >> 4) * 2654435761u) % NSEEN, now = now_ms();
+    uint32_t h = uhash(u) % NSEEN, now = now_ms();
     for (int i = 0; i < 16; i++) {
         seen_t *s = &g_seen[(h + i) % NSEEN];
         if (s->unit == u) return (uint32_t)(now - s->ms) <= SEEN_MS;
@@ -352,12 +359,12 @@ typedef struct {
     int blind_ord;            /* 0.7.26: the blind draw replaced an attack order on that enemy (given back if no melee weapon shows) */
     uint32_t fr_ms;           /* 0.7.24: last poll that found an enemy in fight range (or the unit fighting) */
 } unit_t;
-#define NUNIT 512
+#define NUNIT 1024                          /* 0.1.42: was 512 */
 static unit_t g_unit[NUNIT];
 static unit_t *unit_of(const void *u, int make)
 {
-    uint32_t h = (uint32_t)(((uintptr_t)u >> 4) * 2654435761u) % NUNIT, now = now_ms();
-    unit_t *old = NULL;
+    uint32_t h = uhash(u) % NUNIT, now = now_ms();
+    unit_t *old = NULL, *oldest = &g_unit[h];
     for (int i = 0; i < 16; i++) {
         unit_t *s = &g_unit[(h + i) % NUNIT];
         if (s->unit == u) { s->touch = now ? now : 1; return s; }
@@ -366,9 +373,10 @@ static unit_t *unit_of(const void *u, int make)
          * clock passed 60 s, and ad_until (a future time) made the difference wrap. Any other unit hashing nearby then took the
          * slot: Alex's 0.7.25 log after the first minute - draw cooldown, fight-range mark and auto_drawn all forgotten. */
         if (!old && (!s->unit || (uint32_t)(now - s->touch) > 60000)) old = s;
+        if ((uint32_t)(now - s->touch) > (uint32_t)(now - oldest->touch)) oldest = s;
     }
     if (!make) return NULL;
-    if (!old) old = &g_unit[h];
+    if (!old) old = oldest;                                         /* 0.1.42: was g_unit[h], any living unit's record */
     memset(old, 0, sizeof *old);
     old->unit = u; old->touch = now ? now : 1;
     return old;
@@ -600,9 +608,23 @@ static int in_manual(const uint8_t *ent)
  * not add came from the player (or a script command). Target ref at order+0x40: type +0x48 (1 = entity), entity +0x58. */
 static void **g_vt_attack, **g_vt_attackb, **g_vt_fight;
 #define NMINE 256                           /* 0.7.39: was 64; 250 charging units pushed live orders out of the ring */
-static void *g_mine[NMINE];                 /* orders the dll added (charge), newest overwrite oldest */
+/* orders the dll added (charge), newest overwrite oldest. 0.1.43: with class and unit: the address alone took a player's order
+ * that was made where an old one of the dll's had been freed for the dll's own */
+typedef struct { const void *o; void **vt; const void *unit; } mine_t;
+static mine_t g_mine[NMINE];
 static int g_mine_i, g_vlines;
-static void mine_add(void *o) { if (o) { g_mine[g_mine_i] = o; g_mine_i = (g_mine_i + 1) % NMINE; } }
+static void **order_vt(const void *o) { return (uintptr_t)o > 0xFFFF ? *(void **const *)o : NULL; }       /* read before the order is handed over */
+static void mine_add(const void *unit, const void *o, void **vt)
+{
+    if (!o) return;
+    g_mine[g_mine_i].o = o; g_mine[g_mine_i].vt = vt; g_mine[g_mine_i].unit = unit;
+    g_mine_i = (g_mine_i + 1) % NMINE;
+}
+static int is_mine(const void *unit, const void *o)          /* o: an order in the unit's queue now */
+{
+    if (o) for (int i = 0; i < NMINE; i++) if (g_mine[i].o == o && g_mine[i].unit == unit && g_mine[i].vt == order_vt(o)) return 1;
+    return 0;
+}
 static void *front_order(const uint8_t *ent)
 {
     const uint8_t *b = *(const uint8_t *const *)(ent + 0xDC8);
@@ -626,7 +648,7 @@ static const uint8_t *order_target(const uint8_t *ent, int own)
     if (!o) return NULL;
     void **vt = *(void **const *)o;
     if (vt != g_vt_attack && vt != g_vt_attackb && vt != g_vt_fight) return NULL;
-    if (!own) for (int i = 0; i < NMINE; i++) if (g_mine[i] == o) return NULL;
+    if (!own && is_mine(ent, o)) return NULL;
     if (*(const uint32_t *)(o + 0x48) != 1) return NULL;
     return *(const uint8_t *const *)(o + 0x58);
 }
@@ -694,10 +716,7 @@ static int zerg_unit(const uint8_t *ent, const uint8_t *ti)
 }
 static int front_is_mine(const uint8_t *ent)
 {
-    const void *o = front_order(ent);
-    if (!o) return 0;
-    for (int i = 0; i < NMINE; i++) if (g_mine[i] == o) return 1;
-    return 0;
+    return is_mine(ent, front_order(ent));
 }
 
 /* 0.7.39 */
@@ -1026,15 +1045,39 @@ static void last_reset(last_t *l, const void *unit)
 }
 static last_t *last_of(const void *unit, int make)
 {
-    uint32_t h = (uint32_t)(((uintptr_t)unit >> 4) * 2654435761u) % NLAST;
+    uint32_t h = uhash(unit) % NLAST, now = now_ms(), age = 0;
+    last_t *use = NULL, *oldest = &g_last[h];                       /* 0.1.42: the whole chain is searched before a stale slot is taken */
     for (int i = 0; i < 16; i++) {
         last_t *l = &g_last[(h + i) % NLAST];
         if (l->unit == unit) return l;
-        if (make && (!l->unit || ((uint32_t)(*g_clock - l->ms) > 60000 && (!l->sm_ms || (uint32_t)(*g_clock - l->sm_ms) > 60000)))) { last_reset(l, unit); return l; }   /* gem_melee 0.1.21: an in-place re-aim (sm_ms) keeps the slot: a chase of over 60 s lost its record to a colliding unit */
+        if (!make) continue;
+        uint32_t a = now - l->ms, b = l->sm_ms ? now - l->sm_ms : a;   /* gem_melee 0.1.21: an in-place re-aim counts as use */
+        if (b < a) a = b;
+        if (!use && (!l->unit || a > 60000)) use = l;
+        if (a > age) { age = a; oldest = l; }
     }
     if (!make) return NULL;
-    last_reset(&g_last[h], unit);
-    return &g_last[h];
+    if (!use) use = oldest;
+    last_reset(use, unit);
+    return use;
+}
+/* 0.1.43: a new unit made at a dead one's address took over its records (melee draw, charge target). u = the unit asking for a
+ * weapon now, so it is alive and its id (+0xC0) can be read; the records themselves are also looked up for units long gone. */
+#define NID 4096
+static struct { const void *u; uint32_t id; } g_ids[NID];
+static uint32_t st_reused;
+static void reuse_check(const uint8_t *u)
+{
+    uint32_t k = uhash(u) % NID, id = *(const uint32_t *)(u + 0xC0);
+    if (g_ids[k].u == u && g_ids[k].id == id) return;
+    if (g_ids[k].u == u) {
+        uint32_t h = uhash(u);
+        for (int i = 0; i < 16; i++) if (g_seen[(h + i) % NSEEN].unit == u) g_seen[(h + i) % NSEEN].unit = NULL;
+        unit_t *s = unit_of(u, 0); if (s) memset(s, 0, sizeof *s);
+        last_t *l = last_of(u, 0); if (l) last_reset(l, NULL);
+        if (++st_reused <= 5) logf_("unit %p is a new one (id %u, before %u): its old records are dropped", (const void *)u, id, g_ids[k].id);
+    }
+    g_ids[k].u = u; g_ids[k].id = id;
 }
 /* remember the enemy a charge order went to */
 static void last_order(last_t *l, const void *tgt, float d, uint32_t now)
@@ -1470,7 +1513,8 @@ static void charge_flush(const uint8_t *scanning)
                      * uses MakeMove = Order::eMoveTask (the AI's run order) instead, so that is the far charge now. */
                     if (g_mvchange && cfg_runmode >= 0) {
                         void *mc = g_mvchange(-1, cfg_runmode, 0);
-                        if (mc && g_addorder(p->unit, mc, params)) mine_add(mc);   /* 0.7.29: ours too (zerg re-order test) */
+                        void **mv_vt = order_vt(mc);
+                        if (mc && g_addorder(p->unit, mc, params)) mine_add(p->unit, mc, mv_vt);   /* 0.7.29: ours too (zerg re-order test) */
                         if (mc) { params[0] = 1; own_mc = mc; }                    /* 0.1.6: the run order goes behind its own movement change */
                     }
                     order = g_mkmove ? g_mkmove(xy, 0) : g_uimove(xy, 1);
@@ -1482,8 +1526,9 @@ static void charge_flush(const uint8_t *scanning)
                     kind = usefight ? "melee" : (p->veh ? "attack-vehicle" : "attack"); phase = 2;
                 }
                 built = order != NULL;
+                void **ovt = order_vt(order);
                 ok = order ? g_addorder(p->unit, order, params) : NULL;
-                if (ok) { mine_add(order); if (phase == 1) run_o = order; }   /* gem_melee S25 */
+                if (ok) { mine_add(p->unit, order, ovt); if (phase == 1) run_o = order; }   /* gem_melee S25 */
                 if (ok) any_o = order;                                        /* 0.1.6 */
             }
             last_t *l = last_of(p->unit, 1);
@@ -2263,7 +2308,7 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
                      || (onm && (!strcmp(onm, ".?AUeAttack@Order@@") || !strcmp(onm, ".?AUeAttackBasic@Order@@")
                                  || !strcmp(onm, ".?AUeAttackBySelector@Order@@") || !strcmp(onm, ".?AUeWeaponFire@Order@@")
                                  || !strcmp(onm, ".?AUeWeaponAimTarget@Order@@")));
-        int mine = 0; if (o) for (int j = 0; j < NMINE; j++) if (g_mine[j] == o) mine = 1;
+        int mine = is_mine(u, o);
         if (o && !attackish && !mine) {                                       /* moving / other order: not ours to interrupt (0.7.26: but the gun comes back) */
             /* gem_melee 0.1.26 (Alex's Nov 30 2026 test: 7 of 11 AI units took the gun back 0.35-0.94 s after the draw, enemy 1.5-2.6 m
              * away): the draw's own take-item and the engine's eComplexOrder (AI units carry it nearly always) land here, before the
@@ -2783,6 +2828,8 @@ static volatile DWORD g_sim_tid, g_ui_tid;
 static volatile LONG g_in_hook, g_in_tick, st_ticks, st_tick_wrongthread;
 static DWORD g_tick_wall; static uint32_t g_tick_clock;
 static int cfg_gate = 1;                   /* 0.7.35 [MeleeStance] ClientGate */
+static volatile LONG g_gate_open;          /* 0.1.42: a weapon pick was seen in THIS battle (was: ever in this process, so a hosted
+                                            * game played after a single-player battle left the gate open on the client) */
 static volatile LONG st_tick_gated;
 static volatile LONG64 st_tick_us;         /* 0.7.25: time spent in the tick's work, microseconds (heartbeat) */
 static volatile LONG st_tick_us_max;
@@ -2792,7 +2839,7 @@ static void ms_tick(void)
     /* 0.7.35 client gate: the engine has not asked this process for one weapon pick = the simulation runs somewhere else (the
      * client of a hosted game: Alex's Nov 10 client log, hook calls 0, yet 19000 polls fed by 72000 order events cost 1.5 ms a
      * tick). Nothing the tick does can have an effect there. The first pick opens the gate for the rest of the session. */
-    if (cfg_gate && !st_hk_all) { st_tick_gated++; return; }
+    if (cfg_gate && !g_gate_open) { st_tick_gated++; return; }
     DWORD t = GetTickCount();
     if (t - g_tick_wall < cfg_tick_ms / 2) return;
     g_tick_wall = t;
@@ -2850,7 +2897,7 @@ __declspec(dllexport) __attribute__((ms_abi)) void gem_quant_listen(quant_cb_t c
 static __attribute__((ms_abi, used, noinline)) void *frame_hook(void *a, void *b, void *c, void *d)
 {
     core_on_quant();                                            /* gem_melee: core new-battle poll, then stance's flush check at quant start (S3) */
-    if (g_clock && *g_clock && !(cfg_gate && !st_hk_all) && !g_in_hook && !g_in_tick && (GetCurrentThreadId() == g_sim_tid || GetCurrentThreadId() == g_ui_tid)) log_epoch(*g_clock);   /* ms_tick's tests, ms:1736 / 1740-1748 */
+    if (g_clock && *g_clock && !(cfg_gate && !g_gate_open) && !g_in_hook && !g_in_tick && (GetCurrentThreadId() == g_sim_tid || GetCurrentThreadId() == g_ui_tid)) log_epoch(*g_clock);   /* ms_tick's tests, ms:1736 / 1740-1748 */
     ms_tick();
     for (int i = 0; i < NQUANTCB; i++) { quant_cb_t cb = (quant_cb_t)g_quant_cb[i]; if (cb) cb(); }
     return g_frame_orig(a, b, c, d);
@@ -2865,9 +2912,16 @@ static int ret_after_call(const uint8_t *r, int *indirect_d8)
     if (r[-6] == 0xFF && (r[-5] & 0xF8) == 0x90) return 1;
     return 0;
 }
+/* 0.1.42: in a campaign battle the first order can come while the mission still loads (sim clock 50), on the loading thread under
+ * Core::eMainThread. That used to end the search for the whole session (9 of Alex's logs). Now such a thread is noted and skipped and
+ * the next order / scan on another thread tries again, FRAME_TRIES in all. */
+#define FRAME_TRIES 8
+static volatile DWORD g_frame_bad[FRAME_TRIES]; static volatile LONG g_frame_nbad;
+static int frame_bad_tid(DWORD tid) { for (LONG i = 0; i < g_frame_nbad && i < FRAME_TRIES; i++) if (g_frame_bad[i] == tid) return 1; return 0; }
 static void frame_hook_try(void)
 {
-    if (!cfg_tick_on || InterlockedCompareExchange(&g_frame_state, 2, 0) != 0) return;   /* once; 2 unless it succeeds */
+    if (!cfg_tick_on || g_frame_state || frame_bad_tid(GetCurrentThreadId())) return;
+    if (InterlockedCompareExchange(&g_frame_state, 2, 0) != 0) return;                  /* 2 unless it succeeds */
     uint8_t *img = (uint8_t *)GetModuleHandleA(NULL);
     IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(img + ((IMAGE_DOS_HEADER *)img)->e_lfanew);
     uint8_t *img_end = img + nt->OptionalHeader.SizeOfImage;
@@ -2910,7 +2964,11 @@ static void frame_hook_try(void)
     /* the slot's class must be the engine's quant executor (Scene::eQuantExecutor in all three 1.067 exes: vt[1] = run one quant) */
     const char *cls = vt_name((void **)(slot - 1));
     if (!cls || !strstr(cls, "QuantExecutor")) {
-        logf_("tick: slot exe+0x%llX belongs to %s, not the quant executor, frame hook off", (unsigned long long)((uint8_t *)slot - img), cls ? cls : "an unnamed class");
+        LONG nb = g_frame_nbad;
+        logf_("tick: slot exe+0x%llX belongs to %s, not the quant executor (thread %lu, try %ld of %d)%s", (unsigned long long)((uint8_t *)slot - img), cls ? cls : "an unnamed class",
+              GetCurrentThreadId(), nb + 1, FRAME_TRIES, nb + 1 < FRAME_TRIES ? ": tried again from another thread" : ", frame hook off");
+        g_frame_bad[nb] = GetCurrentThreadId(); g_frame_nbad = nb + 1;                  /* only the thread that holds state 2 writes here */
+        if (nb + 1 < FRAME_TRIES) InterlockedExchange(&g_frame_state, 0);
         return;
     }
     g_frame_orig = (frame_fn_t)(void *)fn;                     /* gem_melee: write through the core registry (expected = the frame function) */
@@ -2932,10 +2990,10 @@ static void order_event(void *entity, void *order)
     uint8_t *e = (uint8_t *)entity;
     if (!e || g_in_tick || g_in_hook || !g_clock || !cfg_poll_on) return;
     if (!readable(e, 0xDB0) || !(e[0x30] & 0x04) || is_linked(e)) return;
-    if (!g_ui_tid) g_ui_tid = GetCurrentThreadId();
     frame_hook_try();                                           /* 0.7.23: first call on the engine thread finds the frame function */
+    if (!g_ui_tid && !frame_bad_tid(GetCurrentThreadId())) g_ui_tid = GetCurrentThreadId();   /* 0.1.42: never the loading thread */
     st_order_events++;
-    if (cfg_gate && !st_hk_all) return;                         /* 0.7.35: see ms_tick (the quant hook above still goes in: other dlls' quant callbacks) */
+    if (cfg_gate && !g_gate_open) return;                       /* 0.7.35: see ms_tick (the quant hook above still goes in: other dlls' quant callbacks) */
     known_note(e, *g_clock);
     g_poll_last = 0;                                            /* poll on the next tick, not after PollMs */
 }
@@ -2970,10 +3028,10 @@ static void stance_bg_step(void)
     }
     jump_bg_step();                                             /* gem_melee 0.1.31 */
     if (!cfg_log) return;
-    if (GetTickCount() - hbwall < 5000) return;
+    if (GetTickCount() - hbwall < (lines < 400 ? 5000u : 60000u)) return;   /* 0.1.43: after 400 lines one a minute; it ended there, half an hour into a session */
     hbwall = GetTickCount();
     LONG all = st_hk_all, tk = st_ticks;
-    if ((all == last && tk == lastt) || lines >= 400) return;
+    if (all == last && tk == lastt) return;
     last = all; lastt = tk; lines++;
     int known = 0; for (int i = 0; i < NKNOWN; i++) if (g_known[i].used) known++;
     LONG mx = InterlockedExchange(&st_tick_us_max, 0);
@@ -3049,6 +3107,7 @@ static __attribute__((noinline)) void *ms_hook_body(uint8_t *ctx, uint8_t *ret)
     if (from_scan && !g_sim_tid) g_sim_tid = GetCurrentThreadId();
     if (from_scan) frame_hook_try();                           /* 0.7.23 */
     if (g_clock) log_epoch(*g_clock);                          /* 0.7.35: before any per-unit state is read (was in scan_note only) */
+    { const uint8_t *ru = *(const uint8_t *const *)(ctx + 8); if (ru && (ru[0x30] & 0x04)) reuse_check(ru); }   /* 0.1.43 */
     /* 0.7.35: with the quant hook in, ms_tick() flushes both queues and runs the order poll at the start of every quant, so the
      * hook no longer walks them on every pick (64 + 32 slots, each a weak-ref check); without it (hook not found) as before */
     int ticking = g_frame_state == 1 && cfg_tick_on;
@@ -3057,7 +3116,7 @@ static __attribute__((noinline)) void *ms_hook_body(uint8_t *ctx, uint8_t *ret)
         const uint8_t *iti = *(const uint8_t *const *)(ctx + 0x10);
         const uint8_t *itg = iti ? *(const uint8_t *const *)(iti + 0x18) : NULL;
         if (itg && (itg[0x30] & 0x02) && ignored_target(itg)) {
-            st_hk_all++; st_tgt_ignored++;
+            st_hk_all++; st_tgt_ignored++; g_gate_open = 1;
             if (nomm_cand(ctx)) return NULL;                   /* 0.7.42 */
             return orig_timed(ctx);
         }
@@ -3065,7 +3124,7 @@ static __attribute__((noinline)) void *ms_hook_body(uint8_t *ctx, uint8_t *ret)
     if (from_scan && cfg_charge && (!ticking || g_sm_defer)) { g_sm_defer = 0; g_flush_inquant = 1; charge_flush(*(uint8_t **)(ctx + 8)); g_flush_inquant = 0; }   /* gem_melee S25: a scan is inside the quant */
     if (from_scan && (cfg_ad_on || cfg_veh_on)) { if (!ticking) autodraw_flush(*(uint8_t **)(ctx + 8)); if (!fast) scan_note(ctx); }
     if (from_scan && cfg_jump_on && g_jump_link == 1) { if (g_jpend_n) jump_flush(*(uint8_t **)(ctx + 8)); jump_note(ctx); }   /* gem_melee 0.1.31: [Jump], also on the fast pass */
-    st_hk_all++; if (from_scan) st_hk_scan++;                  /* 0.7.21 heartbeat counters */
+    g_gate_open = 1; st_hk_all++; if (from_scan) st_hk_scan++;                  /* 0.7.21 heartbeat counters */
     {
         const uint8_t *he = *(const uint8_t *const *)(ctx + 8), *hti = *(const uint8_t *const *)(ctx + 0x10);
         if (he && (he[0x30] & 0x04)) {
@@ -3338,10 +3397,12 @@ static void mission_flush(void)
     memset(g_vc, 0, sizeof g_vc);                                                   /* gem_melee 0.1.11: the same for the tag-scan cache */
     memset(g_want, 0, sizeof g_want);
     memset(g_mine, 0, sizeof g_mine);
+    memset(g_ids, 0, sizeof g_ids);                                                 /* 0.1.43 */
     memset(g_hostile, 0, sizeof g_hostile);
     memset(g_vel, 0, sizeof g_vel);                                                 /* gem_melee 0.1.21: the lead samples and the per-mission line budgets too */
     g_swlines = g_smlines = g_leadlines = g_reflines = 0;
     g_poll_last = 0;
+    g_gate_open = 0;                                                                /* 0.1.42: the first pick of the new battle opens it */
     jump_reset();                                                                   /* gem_melee 0.1.31 */
 }
 static uint32_t g_core_seen, st_epoch_flushes; static int g_core_init;   /* gem_melee: core new-battle counter last acted on */
@@ -4194,7 +4255,7 @@ static void load_ini(const char *ini)
     static const char *bk[3] = { "Near", "Medium", "Far" }, *bd[3] = { "45", "45", "45" };
     for (int i = 0; i < 3; i++) {
         GetPrivateProfileStringA("BlowReach", bk[i], bd[i], buf, sizeof buf, ini);
-        cfg_blow[i] = (float)atof(buf);
+        cfg_blow[i] = (float)atof(buf[0] ? buf : bd[i]);      /* 0.1.43: an empty value = the default, not 2 units */
         if (cfg_blow[i] < 2.0f) cfg_blow[i] = 2.0f;           /* the engine skips targets closer than 2 units */
     }
     GetPrivateProfileStringA("MeleeStance", "AlwaysTag", "melee_always", cfg_atag, sizeof cfg_atag, ini);
@@ -4715,7 +4776,7 @@ int main(int argc, char **argv)
         printf("refresh threshold: %s\n", rf ? "OK" : "FAIL"); if (!rf) fails++;
         {   /* gem_melee S24: enemy velocity from position samples, the lead point, the led run order, its re-aim and the stall hold.
              * Prints only on a failure, so a passing run's output stays the 0.7.42 baseline; every table it touches is put back. */
-            static fake_t lc, le, la; static pend_t sv_pend[NPEND]; static last_t sv_last[NLAST]; static void *sv_mine[NMINE];
+            static fake_t lc, le, la; static pend_t sv_pend[NPEND]; static last_t sv_last[NLAST]; static mine_t sv_mine[NMINE];
             memset(&lc, 0, sizeof lc); memset(&le, 0, sizeof le); memset(&la, 0, sizeof la);
             lc.obj[0x30] = 6; fake_vec(lc.obj + cfg_enttags, lc.tags, "melee_stance", "has_melee_weapon", NULL);
             le.obj[0x30] = 6; le.obj[0xDA8] = 1; *(uint32_t *)(le.obj + 0xC0) = 0x4242;
@@ -5037,7 +5098,7 @@ int main(int argc, char **argv)
         *(void **)(brain + 0x70) = map; *(uint64_t *)(brain + 0x78) = 1; *(uint64_t *)(brain + 0x80) = 0;
         *(uint8_t **)(st.obj + 0xDC8) = brain;
         int v4 = ms_decide(cv) == MELEE;                                               /* ordered: melee it despite infantry */
-        mine_add(order);
+        mine_add(st.obj, order, order_vt(order));
         int v5 = ms_decide(cv) == MELEE;                                               /* 0.7.1: the dll's own order commits too */
         f_clock += 3001;
         int v6 = ms_decide(cv) == MELEE;                                               /* infantry not seen for InfantryMs */
@@ -5208,7 +5269,7 @@ int main(int argc, char **argv)
         *(uint8_t **)(ft.obj + 0xDC8) = fbrain;
         f_clock += cfg_fight_cd + 1; charge_note(cf2, 1, 0); int f4 = st_fight_q == fq0 + 1;   /* already fighting it: nothing */
         *(void **)(forder + 0x58) = man.obj;                                            /* fighting someone else (dll order) */
-        mine_add(forder);
+        mine_add(ft.obj, forder, order_vt(forder));
         charge_note(cf2, 1, 0); int f5 = st_fight_q == fq0 + 2;                        /* -> eFight on this one */
         g_vt_fight = NULL; *(uint8_t **)(ft.obj + 0xDC8) = NULL;
         cfg_fight_on = 0; *(float *)(tp + 0x28) = 40.0f; f_clock += 10000;
@@ -5394,13 +5455,13 @@ int main(int argc, char **argv)
         known_note(fu.obj, f_clock + KCACHE_MS);
         int k3 = 0; for (int i = 0; i < NKNOWN; i++) if (g_known[i].used && g_known[i].unit == fu.obj) k3 = 1;   /* after it: noted again */
         /* client gate: no weapon pick seen in this process -> the tick does nothing */
-        LONG all0 = st_hk_all, tk0 = st_ticks, gt0 = st_tick_gated;
+        LONG all0 = g_gate_open, tk0 = st_ticks, gt0 = st_tick_gated;
         cfg_tick_on = 1; g_sim_tid = GetCurrentThreadId(); f_clock += 1000;
-        st_hk_all = 0; g_tick_wall = 0; g_tick_clock = 0;
+        g_gate_open = 0; g_tick_wall = 0; g_tick_clock = 0;
         ms_tick(); int g1 = st_ticks == tk0 && st_tick_gated == gt0 + 1;
-        st_hk_all = 1; g_tick_wall = 0;
+        g_gate_open = 1; g_tick_wall = 0;
         ms_tick(); int g2 = st_ticks == tk0 + 1;
-        st_hk_all = all0;
+        g_gate_open = all0;
         /* with the quant hook in, a scan pick leaves the charge queue to the tick; without it the hook flushes as before */
         memset(g_pend, 0, sizeof g_pend);
         pend_push(fu.obj, enemy.obj, 40.0f, 0, 0, f_clock);
@@ -5416,6 +5477,50 @@ int main(int argc, char **argv)
         printf("0.7.35: fast %d learn %d not-fast %d off %d | cache add %d hit %d expire %d | gate closed %d open %d | queue kept %d flushed %d -> %s\n",
                q1, q2, q3, q4, k1, k2, k3, g1, g2, t1, t2, ok35 ? "OK" : "FAIL");
         if (!ok35) fails++;
+    }
+    {   /* 0.1.42 self-test: 600 units in runs of the engine's human spacing (0x1510), four allocation blocks: no living unit may lose its record */
+        static unit_t sv[NUNIT]; static last_t svl[NLAST]; static seen_t svs[NSEEN];
+        memcpy(sv, g_unit, sizeof sv); memcpy(svl, g_last, sizeof svl); memcpy(svs, g_seen, sizeof svs);
+        memset(g_unit, 0, sizeof g_unit); memset(g_last, 0, sizeof g_last); memset(g_seen, 0, sizeof g_seen);
+        static const uintptr_t blk[4] = { 0x48D22A470u, 0x5259E7000u, 0x48D800B40u, 0x52C0017F0u };
+        int lost = 0, lostl = 0, losts = 0; uint32_t c0 = f_clock;
+        for (int pass = 0; pass < 3; pass++, f_clock += 300)
+            for (int i = 0; i < 600; i++) {
+                const void *u = (const void *)(blk[i & 3] + (uintptr_t)(i >> 2) * 0x1510u);
+                unit_t *a = unit_of(u, 1); last_t *l = last_of(u, 1);
+                if (!pass) { a->ad_draw_ms = 1000u + (uint32_t)i; l->stalls = i + 1; l->ms = f_clock; }
+                else { lost += a->ad_draw_ms != 1000u + (uint32_t)i; lostl += l->stalls != i + 1; losts += !carries_melee(u); }
+                melee_seen(u);
+            }
+        f_clock = c0;
+        memcpy(g_unit, sv, sizeof sv); memcpy(g_last, svl, sizeof svl); memcpy(g_seen, svs, sizeof svs);
+        printf("0.1.42: 600 units: unit records lost %d, charge records lost %d, melee-seen lost %d -> %s\n", lost, lostl, losts, lost || lostl || losts ? "FAIL" : "OK");
+        if (lost || lostl || losts) fails++;
+    }
+    {   /* 0.1.43 self-test: a new unit at a dead one's address starts clean; an order is the dll's only with the same class and unit */
+        static fake_t ru; static uint8_t ro[0x100];
+        memset(&ru, 0, sizeof ru); ru.obj[0x30] = 6; *(uint32_t *)(ru.obj + 0xC0) = 901;
+        reuse_check(ru.obj);
+        unit_of(ru.obj, 1)->ad_draw_ms = 77; last_of(ru.obj, 1)->stalls = 5; melee_seen(ru.obj);
+        reuse_check(ru.obj);
+        int r1 = unit_of(ru.obj, 0) && unit_of(ru.obj, 0)->ad_draw_ms == 77 && last_of(ru.obj, 0)->stalls == 5 && carries_melee(ru.obj);
+        *(uint32_t *)(ru.obj + 0xC0) = 902; reuse_check(ru.obj);
+        int r2 = !unit_of(ru.obj, 0) && !last_of(ru.obj, 0) && !carries_melee(ru.obj);
+        *(void **)ro = (void *)0x7171; mine_add(ru.obj, ro, order_vt(ro));
+        int r3 = is_mine(ru.obj, ro) && !is_mine(ru.obj + 8, ro);
+        *(void **)ro = (void *)0x7272; int r4 = !is_mine(ru.obj, ro);
+        printf("0.1.43: same unit keeps its records %d, new unit at the address starts clean %d, own order %d, other class there %d -> %s\n", r1, r2, r3, r4, r1 && r2 && r3 && r4 ? "OK" : "FAIL");
+        if (!(r1 && r2 && r3 && r4)) fails++;
+    }
+    {   /* 0.1.42 self-test: the client gate closes with a new battle and opens with its first weapon pick */
+        LONG go0 = g_gate_open; g_gate_open = 0; int c1 = cfg_gate && !g_gate_open;
+        g_gate_open = 1; int c2 = !(cfg_gate && !g_gate_open); g_gate_open = go0;
+        DWORD me = GetCurrentThreadId(); LONG nb0 = g_frame_nbad; DWORD b0 = g_frame_bad[0];
+        int f1 = !frame_bad_tid(me + 1); g_frame_bad[0] = me; g_frame_nbad = 1; int f2 = frame_bad_tid(me), f3 = !frame_bad_tid(me + 1);
+        LONG st0 = g_frame_state; int t0 = cfg_tick_on; cfg_tick_on = 1; g_frame_state = 0; frame_hook_try(); int f4 = g_frame_state == 0;   /* a noted thread leaves it untried */
+        g_frame_state = st0; cfg_tick_on = t0; g_frame_nbad = nb0; g_frame_bad[0] = b0;
+        printf("0.1.42: gate %d %d, loading thread skipped %d %d %d %d -> %s\n", c1, c2, f1, f2, f3, f4, c1 && c2 && f1 && f2 && f3 && f4 ? "OK" : "FAIL");
+        if (!(c1 && c2 && f1 && f2 && f3 && f4)) fails++;
     }
     {   /* 0.7.36 self-test: PlayerUnits=0 - a human player's unit is not probed / swapped on the order-pick path or by the poll */
         static fake_t pw; static uint8_t pwb[0x400], tw[0x40];

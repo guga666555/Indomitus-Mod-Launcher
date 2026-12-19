@@ -58,7 +58,7 @@
 #include <stdarg.h>
 #include <math.h>
 
-#define FX_VERSION "0.2.19"
+#define FX_VERSION "0.2.21"
 #define FX_NAME    "GEM Teleport"
 #define FX_INI     L"\\gem_teleport.ini"
 #define FX_LOG     L"\\gem_teleport.log"
@@ -69,6 +69,7 @@
 #include "tp/core.c"
 #include "tp/patch.c"
 #include "tp/engine.c"
+#include "tp/aim.c"
 #include "tp/teleport.c"
 #include "tp/crashlog.c"
 #include "tp/main.c"

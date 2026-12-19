@@ -135,8 +135,13 @@ static void install_exit_hooks(void)
 static LONG CALLBACK sx_veh(EXCEPTION_POINTERS *ep)
 {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
+    if (code == 0xC00000FD) {                                            /* 0.10.2: stack overflow: next to no stack left, one fixed line only */
+        static volatile LONG so;
+        if (g_log && !InterlockedExchange(&so, 1)) { fputs("[" SX_NAME "] EXCEPTION 0xC00000FD (stack overflow: endless script or call loop)\n", g_log); fflush(g_log); }
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
     if (code == 0xE06D7363) { log_cxx_throw(ep->ContextRecord->Rsp); return EXCEPTION_CONTINUE_SEARCH; }   /* C++ throw */
-    if (code != 0xC0000005 && code != 0xC000001D && code != 0xC0000096 && code != 0xC00000FD && code != 0xC0000409 &&
+    if (code != 0xC0000005 && code != 0xC000001D && code != 0xC0000096 && code != 0xC0000409 &&
         code != 0xC0000374 && code != 0xC0000094 && code != 0xC000008C) return EXCEPTION_CONTINUE_SEARCH;
     if (InterlockedIncrement(&g_vehCount) > 8) return EXCEPTION_CONTINUE_SEARCH;
     CONTEXT *c = ep->ContextRecord; char at[160]; addr_desc((uint64_t)(uintptr_t)ep->ExceptionRecord->ExceptionAddress, at, sizeof at);

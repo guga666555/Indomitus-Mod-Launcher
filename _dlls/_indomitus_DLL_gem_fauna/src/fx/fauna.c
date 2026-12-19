@@ -27,19 +27,34 @@ static int def_has_prop(const uint8_t *e, uint64_t id)
     for (; b + TAG_SIZE <= en; b += TAG_SIZE) if (TAG_ID(b) == id) return 1;
     return 0;
 }
+/* 0.14.9: what a cached answer about a def was read from. Defs are freed and loaded again between battles, so another unit's
+   def can come to lie at a cached address: an answer counts only while the props vector is still the same one (both ends, its
+   first and its last tag). */
+typedef struct { const uint8_t *b, *en; uint64_t first, last; } PropSig;
+static PropSig prop_sig(const uint8_t *def)
+{
+    PropSig s = { 0, 0, 0, 0 };
+    if (!g_propBegOff) return s;
+    s.b = *(const uint8_t *const *)(def + g_propBegOff); s.en = *(const uint8_t *const *)(def + g_propEndOff);
+    if (s.b && s.en >= s.b + TAG_SIZE && s.en - s.b <= TAG_SIZE * 512) { s.first = TAG_ID(s.b); s.last = TAG_ID(s.en - TAG_SIZE); }
+    return s;
+}
+static int sig_same(const PropSig *a, const PropSig *b) { return a->b == b->b && a->en == b->en && a->first == b->first && a->last == b->last; }
 /* is_fauna is on hot paths (every chassis speed call, panel refreshes): the answer per def is cached - a def's props
-   never change after load. Small direct-mapped cache; a miss walks the props once. */
+   never change after load. Small direct-mapped cache; a miss walks the props once. The engine and the window thread both
+   ask: the def is cleared before and written after the answer. */
 #define FAUNA_CACHE_N 64
-static struct { const void *def; int yes; } g_faunaCache[FAUNA_CACHE_N];
+static struct { const void *volatile def; PropSig sig; volatile int yes; } g_faunaCache[FAUNA_CACHE_N];
 static int is_fauna(const uint8_t *e)
 {
     if (!g_okFauna || !e || !(e[ENT_FLAGS] & 2) || (e[ENT_FLAGS] & 4)) return 0;      /* humans are never fauna */
     const void *def = *(const void *const *)(e + g_entDefOff);
     if (!def) return 0;
     unsigned h = (unsigned)(((uintptr_t)def >> 4) % FAUNA_CACHE_N);
-    if (g_faunaCache[h].def == def) return g_faunaCache[h].yes;
+    PropSig sig = prop_sig((const uint8_t *)def);
+    if (g_faunaCache[h].def == def && sig_same(&g_faunaCache[h].sig, &sig)) { int y = g_faunaCache[h].yes; if (g_faunaCache[h].def == def) return y; }
     int yes = def_has_prop(e, TAG_ID(g_tagFaunaBuf));
-    g_faunaCache[h].def = def; g_faunaCache[h].yes = yes;
+    g_faunaCache[h].def = NULL; g_faunaCache[h].sig = sig; g_faunaCache[h].yes = yes; g_faunaCache[h].def = def;
     return yes;
 }
 

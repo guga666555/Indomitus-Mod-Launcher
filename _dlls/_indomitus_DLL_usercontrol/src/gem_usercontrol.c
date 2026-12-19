@@ -1,4 +1,4 @@
-/* GEM UserControl 0.1 - hand "user_control" tagged units to their player (Call to Arms: Gates of Hell, GEM 2, 1.067)
+/* GEM UserControl 0.2 - hand "user_control" tagged units to their player (Call to Arms: Gates of Hell, GEM 2, 1.067)
  *
  * Replaces the mission trigger 40k_triggers/user_control. A unit that carries the entity tag
  * "user_control" (ini Tag=) gets, at once:
@@ -30,6 +30,11 @@
  *   Tags are changed through the {tags add} action's own functions (same derivation as TeamTags).
  * Simulation state: must run on every MP machine and on the dedicated server.
  *
+ * 0.2 (Dec 17 2026, dll QC): a bought unit belongs to player 0 for a moment while it is made; its buyer is set right after
+ *   in the same engine call. 0.1 handed a unit tagged in {on spawn} over at that moment, a bot's unit too, and the bot call-in
+ *   triggers then left it alone. Now an owner that is not in the list of a match that has players is waited for: the tag
+ *   stays until the unit gets a listed owner. No list (editor, a map without players): UnknownOwner decides, as before.
+ *
  * Build: build.bat   Offline finder + logic test: build.bat test
  */
 #define WIN32_LEAN_AND_MEAN
@@ -40,7 +45,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define UC_VERSION "0.1"
+#define UC_VERSION "0.2"
 #define UC_SECT    "UserControl"
 #define MAXPL      0x12                    /* the engine's player numbers are 0..17, 0xFF = none */
 
@@ -431,9 +436,9 @@ static int has_tag(const uint8_t *c)
 }
 
 /* ---------------------------------------------------------------- the rule */
-enum { K_UNKNOWN, K_HUMAN, K_BOT };
+enum { K_UNKNOWN, K_HUMAN, K_BOT, K_ABSENT };                           /* K_ABSENT (0.2): the match has players, this owner is none of them */
 enum { D_WAIT, D_SKIP, D_GIVE };
-static const char *const k_name[] = { "unknown", "human", "bot" };
+static const char *const k_name[] = { "unknown", "human", "bot", "no player of this match" };
 
 /* What happens to a tagged unit.
    D_GIVE: control user + AddTags, tag removed.  D_SKIP: tag removed, nothing else.  D_WAIT: left as it is
@@ -444,13 +449,13 @@ static int decide(int actor, int owner, int kind)
     if (owner >= MAXPL) return cfg_unowned ? D_GIVE : D_WAIT;
     if (cfg_skipmask >> owner & 1) return D_SKIP;
     if (kind == K_BOT) return cfg_skipbots ? D_SKIP : D_GIVE;
+    if (kind == K_ABSENT) return cfg_unknown ? D_WAIT : D_SKIP;
     if (kind == K_UNKNOWN) return cfg_unknown ? D_GIVE : D_SKIP;
     return D_GIVE;
 }
 
 static uint32_t control_user(uint32_t flags) { return (flags & ~3u) | 1u; }
 
-#ifndef UC_TEST
 static int readable(const void *p, size_t n)
 {
     MEMORY_BASIC_INFORMATION mi;
@@ -466,10 +471,15 @@ static int player_kind(int p)
     void *g = *g_gameslot;
     if (!readable(g, 0x200)) return K_UNKNOWN;
     uint8_t b = (uint8_t)p, *mp = f_getplayer(g, &b);
+    if (!mp) {                                                           /* 0.2: not in the list. Is anybody? */
+        for (int i = 0; i < MAXPL; i++) { b = (uint8_t)i; if (f_getplayer(g, &b)) return K_ABSENT; }
+        return K_UNKNOWN;
+    }
     if (!readable(mp, o_bot + 1)) return K_UNKNOWN;
     return mp[o_bot] ? K_BOT : K_HUMAN;
 }
 
+#ifndef UC_TEST
 static __attribute__((aligned(16))) uint8_t g_store[2][TC_SIZE + 16];
 static uint8_t *g_ctag, *g_cadd;
 static volatile LONG g_broken, g_done[3];
@@ -511,7 +521,8 @@ static void check(uint8_t *e, const char *why)
     int kind  = (actor && owner < MAXPL) ? player_kind(owner) : K_UNKNOWN;
     int d = decide(actor, owner, kind);
     if (d == D_WAIT) {
-        if (cfg_log) logf_("%s: entity %p has no owner yet: waiting for it", why, (void *)e);
+        if (cfg_log && owner >= MAXPL) logf_("%s: entity %p has no owner yet: waiting for it", why, (void *)e);
+        else if (cfg_log) logf_("%s: entity %p owner %d is no player of this match: waiting for its real owner", why, (void *)e, owner);
         return;
     }
     if (!ensure()) return;
@@ -671,6 +682,10 @@ static void fake_set(int n, const char **names)
     *(uint8_t **)(c + TC_VEC_BEG) = g_tags[0]; *(uint8_t **)(c + TC_VEC_END) = g_tags[n];
 }
 
+/* 0.2: a player list for player_kind: GetPlayerByNumber answers for the players in the mask only */
+static uint8_t g_fakep[MAXPL][0x400]; static uint32_t g_fakepn;
+static uint8_t *fake_getplayer(void *game, uint8_t *p) { (void)game; return *p < MAXPL && (g_fakepn >> *p & 1) ? g_fakep[*p] : NULL; }
+
 int main(int argc, char **argv)
 {
     int bad = 0;
@@ -715,6 +730,9 @@ int main(int argc, char **argv)
         { 1, 0, K_BOT,     0, 1, 0, 0,     D_GIVE, "bot owner, SkipBots=0 (the MP trigger)" },
         { 1, 3, K_UNKNOWN, 1, 1, 0, 0,     D_GIVE, "unknown owner (editor)" },
         { 1, 3, K_UNKNOWN, 1, 0, 0, 0,     D_SKIP, "unknown owner, UnknownOwner=0" },
+        { 1, 0, K_ABSENT,  1, 1, 0, 0,     D_WAIT, "player 0 in a match (unit being bought)" },
+        { 1, 0, K_ABSENT,  1, 0, 0, 0,     D_SKIP, "owner not in the match, UnknownOwner=0" },
+        { 1, 0, K_ABSENT,  1, 1, 0, 1,     D_SKIP, "owner not in the match, SkipPlayers=0" },
         { 1, 0, K_HUMAN,   1, 1, 0, 1,     D_SKIP, "SkipPlayers=0 (the conquest trigger)" },
         { 1, 2, K_HUMAN,   1, 1, 0, 1,     D_GIVE, "SkipPlayers=0, owner 2" },
         { 1, 0xFF, K_UNKNOWN, 1, 1, 0, 0,  D_WAIT, "no owner yet" },
@@ -727,6 +745,23 @@ int main(int argc, char **argv)
         int d = decide(dc[i].actor, dc[i].owner, dc[i].kind), ok = d == dc[i].want;
         printf("  decide %-40s -> %s %s\n", dc[i].what, d == D_GIVE ? "give" : d == D_SKIP ? "skip" : "wait", ok ? "OK" : "FAIL");
         if (!ok) bad = 1;
+    }
+    /* 0.2: owner kinds from a fake player list */
+    {   static uint8_t game[0x400]; static void *slot; GetPlayerFn keepf = f_getplayer; void **keeps = g_gameslot; uint32_t keepb = o_bot;
+        if (!o_bot) o_bot = 0x1E1;
+        slot = game; g_gameslot = &slot; f_getplayer = fake_getplayer;
+        g_fakep[2][4] = 2; g_fakep[2][o_bot] = 0; g_fakep[5][4] = 5; g_fakep[5][o_bot] = 1; g_fakepn = (1u << 2) | (1u << 5);
+        struct { int owner; uint32_t list; int want; const char *what; } pc[] = {
+            { 2, (1u << 2) | (1u << 5), K_HUMAN, "player 2 listed, a person" }, { 5, (1u << 2) | (1u << 5), K_BOT, "player 5 listed, a bot" },
+            { 0, (1u << 2) | (1u << 5), K_ABSENT, "player 0 not listed, others are" }, { 0, 0, K_UNKNOWN, "empty list" } };
+        for (size_t i = 0; i < sizeof pc / sizeof *pc; i++) {
+            g_fakepn = pc[i].list;
+            int k = player_kind(pc[i].owner), ok = k == pc[i].want;
+            printf("  owner kind: %-36s -> %s %s\n", pc[i].what, k_name[k], ok ? "OK" : "FAIL");
+            if (!ok) bad = 1;
+        }
+        slot = NULL; { int k = player_kind(0), ok = k == K_UNKNOWN; printf("  owner kind: %-36s -> %s %s\n", "no match object", k_name[k], ok ? "OK" : "FAIL"); if (!ok) bad = 1; }
+        f_getplayer = keepf; g_gameslot = keeps; o_bot = keepb;
     }
     /* the trigger's write: low two bits := 1, the rest untouched */
     struct { uint32_t in, out; } bc[] = { { 0, 1 }, { 1, 1 }, { 2, 1 }, { 3, 1 }, { 0x00000C40, 0x00000C41 }, { 0xFFFFFFFE, 0xFFFFFFFD } };

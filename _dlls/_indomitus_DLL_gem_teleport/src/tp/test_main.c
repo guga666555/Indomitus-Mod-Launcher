@@ -26,6 +26,7 @@ static int run_finders(TpFound *f)
     if (ok && !prologue_len((const uint8_t *)g_giveOrder)) { printf("GiveOrder prologue NOT relocatable\n"); ok = 0; }
     printf("--- AI jump finders (0.2.15)\n");
     if (ok) { find_ai_jump(); ok &= g_okAiJump && g_okParseHook; }
+    ok &= find_entity_map();                                 /* 0.2.20 */
     f->readFloat = (void *)g_rdFloat; f->give = (void *)g_giveOrder; f->setPos = (void *)g_setPos; f->setSub = (void *)g_setSubOrder;
     f->isap = g_vtCustomAction ? g_vtCustomAction[15] : NULL; f->dmg0 = (void *)g_damageExec[0]; f->beg = g_instrBegOff; f->nDmgExec = g_nDamageExec;
     f->exec = (void *)g_customExecute; f->tctor = (void *)g_targetCtor; f->tsetg = (void *)g_targetSetGround; f->tdtor = (void *)g_targetDtor;
@@ -82,6 +83,47 @@ static void simulate_other_dlls(void)
     printf("simulated: ScriptExt vtable swaps, Fauna call redirection (%d site), eCustom slot 15 + Pierce slot 9 pre-hooked\n", n);
 }
 
+/* 0.2.20: landing height, and the aim events on fake units (real tp_alive / tp_aim_scan, the engine's event call replaced) */
+static char g_evLog[256]; static uint8_t g_ua[0x200], g_ub[0x200];
+static void fire_named(void *e, const char *name)
+{
+    size_t n = strlen(g_evLog);
+    snprintf(g_evLog + n, sizeof g_evLog - n, "%s%s", e == g_ua ? "a" : e == g_ub ? "b" : "?", strstr(name, "begin") ? "+" : "-");
+}
+static int check_0220(void)
+{
+    int ok = 1;
+    #define TK(what, c) do { int ok_ = (c); printf("  %-74s %s\n", what, ok_ ? "OK" : "FAIL"); if (!ok_) ok = 0; } while (0)
+    TK("landing: click on a slope -> the ground at the landing point", tp_land_z(130.0f, 101.0f, 100.0f, 0) == 130.0f && tp_land_z(70.0f, 97.0f, 100.0f, 0) == 70.0f);
+    TK("landing: click on a deck 1, 3, 8 m up -> the click's height", tp_land_z(0.0f, 0.0f, 20.0f, 0) == 20.0f && tp_land_z(55.0f, 0.0f, 60.0f, 0) == 60.0f && tp_land_z(0.0f, 0.0f, 160.0f, 0) == 160.0f);
+    TK("landing: clamped jump -> always the ground", tp_land_z(0.0f, 50.0f, 900.0f, 1) == 0.0f);
+    uint8_t *ua = g_ua, *ub = g_ub; static TpMapNode head, n1, n2, n3; static TpMapNode *headp = &head;
+    TpMapNode **keep = g_entMap;
+    *(uint32_t *)(ua + ENT_ID) = 7; *(uint32_t *)(ub + ENT_ID) = 9;
+    head.isnil = 1; head.parent = &n2; head.left = &n1; head.right = &n3;
+    n2.left = &n1; n2.right = &n3; n2.parent = &head; n2.key = 8; n1.key = 7; n3.key = 9; n1.val = ua; n3.val = ub; n2.val = NULL;
+    n1.left = n1.right = n3.left = n3.right = &head; n1.parent = n3.parent = &n2;
+    g_entMap = &headp;
+    TK("alive: both units found by id", tp_alive(ua, 7) && tp_alive(ub, 9));
+    TK("alive: id not in the map / id now another unit's / no map yet", !tp_alive(ua, 6) && !tp_alive(ua, 10) && !tp_alive(ua, 9));
+    ULONGLONG now = GetTickCount64();
+    memset((void *)g_aim, 0, sizeof g_aim); g_evLog[0] = 0;
+    g_aim[0].entity = ua; g_aim[0].id = 7; g_aim[0].seen = now; g_aim[1].entity = ub; g_aim[1].id = 9; g_aim[1].seen = now;
+    tp_aim_scan();
+    TK("aim: both begin", !strcmp(g_evLog, "a+b+"));
+    g_evLog[0] = 0; n1.key = 5; n1.val = NULL;                       /* unit a dies and leaves the map; both no longer aimed */
+    g_aim[0].seen = g_aim[1].seen = now - TP_AIM_FRESH - 5000;
+    tp_aim_scan();
+    TK("aim: the dead unit gets no end event, the living one does, both slots free", !strcmp(g_evLog, "b-") && !g_aim[0].entity && !g_aim[1].entity);
+    g_evLog[0] = 0; tp_aim_scan();
+    TK("aim: nothing more on the next scan", !g_evLog[0]);
+    g_entMap = NULL; g_aim[0].entity = ua; g_aim[0].active = 1; g_aim[0].seen = now - TP_AIM_FRESH - 5000; g_evLog[0] = 0;
+    tp_aim_scan();
+    TK("aim: no entity map found at load -> events as before", !strcmp(g_evLog, "a-"));
+    g_entMap = keep;
+    return ok;
+}
+
 static uint8_t *map_image(uint64_t base, uint32_t size)
 {
 #ifdef _WIN32
@@ -123,7 +165,9 @@ int main(int argc, char **argv)
     int chained = b.isap == fake_code() && b.nDmgExec == a.nDmgExec + 1;
     printf("pass 2 finds the same engine functions: %s; pre-hooked slots chained: %s; AI jump finders the same in both passes: %s; jump layout facts: %s\n",
            same ? "yes" : "NO", chained ? "yes" : "NO", sameAi ? "yes" : "NO", facts ? "yes" : "NO");
-    int ok = ok1 && ok2 && same && chained && sameAi && facts;
+    printf("=== 0.2.20: landing height, units that are gone\n");
+    int t20 = check_0220();
+    int ok = ok1 && ok2 && same && chained && sameAi && facts && t20;
     printf(ok ? "ALL FOUND\n" : "FAILED\n");
     fflush(stdout);
     return !ok;

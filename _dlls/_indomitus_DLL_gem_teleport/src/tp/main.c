@@ -36,6 +36,15 @@ static float ini_float(const char *key, float def)
     return v == v ? v : def;
 }
 
+/* 0.2.21: a default outside what an action file may say (tp_sane's limits) is refused with a log line, not used */
+static float ini_def(const char *key, float def, float lo, float hi)
+{
+    float v = ini_float(key, def);
+    if (v >= lo && v <= hi) return v;
+    logf_("ini: %s=%g is not between %g and %g: %g used", key, v, lo, hi, def);
+    return def;
+}
+
 static void init(HMODULE self)
 {
     g_self = self;
@@ -53,16 +62,16 @@ static void init(HMODULE self)
     g_logCpp = ini_int("log_cpp_exceptions", 0);
     if (ini_int("crash_log", 1) && AddVectoredExceptionHandler(1, fx_veh))
         logf_("crash log                      ON (fatal exceptions%s are written here)", g_logCpp ? " and C++ throws" : "");
-    g_defRadius = ini_float("default_max_radius", 30.0f);
-    g_defPre    = ini_float("default_pre_use_delay", 0.5f);
-    g_defPost   = ini_float("default_post_use_delay", 0.5f);
-    g_defSpread = ini_float("default_spread", 0.0f);
-    g_defFlight   = ini_float("default_flight_time", 0.0f);
-    g_defArcRatio = ini_float("default_arc_ratio", 0.2f);
-    g_defArcMax   = ini_float("default_arc_max", 8.0f);
-    g_defFace     = ini_float("default_face_offset", 0.0f);
-    g_defBandMid  = ini_float("default_band_mid", 15.0f);
-    g_defBandLong = ini_float("default_band_long", 28.0f);
+    g_defRadius = ini_def("default_max_radius", 30.0f, 0.1f, 100000.0f);
+    g_defPre    = ini_def("default_pre_use_delay", 0.5f, 0.0f, 600.0f);
+    g_defPost   = ini_def("default_post_use_delay", 0.5f, 0.0f, 600.0f);
+    g_defSpread = ini_def("default_spread", 0.0f, 0.0f, 1000.0f);
+    g_defFlight   = ini_def("default_flight_time", 0.0f, 0.0f, 60.0f);
+    g_defArcRatio = ini_def("default_arc_ratio", 0.2f, 0.0f, 10.0f);
+    g_defArcMax   = ini_def("default_arc_max", 8.0f, 0.0f, 1000.0f);
+    g_defFace     = ini_def("default_face_offset", 0.0f, -1.0f, 360.0f);
+    g_defBandMid  = ini_def("default_band_mid", 15.0f, 0.0f, 100000.0f);
+    g_defBandLong = ini_def("default_band_long", 28.0f, 0.0f, 100000.0f);
     g_lift       = ini_int("lift", 1);
     g_vehicles   = ini_int("vehicles", 1);                                    /* 0.2.16 */
     logf_("vehicle-class units (fauna)      %s", g_vehicles ? "accepted by a click's {teleport} (SetPos only, no lift)" : "refused (ini vehicles=0)");
@@ -88,6 +97,7 @@ static void init(HMODULE self)
     else logf_("teleport events                %s (teleport_begin / teleport_jump / teleport_end)", g_fireEvents ? "ON" : "off (ini)");
     g_aiJump = ini_int("ai_jump", 1);                                         /* 0.2.15 */
     if ((g_wantLock || g_aiJump) && !find_give_order()) g_wantLock = 0;
+    if (g_aimEvents && !find_entity_map()) logf_("aim events: units are not checked for being gone before teleport_aim_end");   /* 0.2.20 */
     if (g_aiJump) find_ai_jump();                                             /* needs GiveOrder; logs why when it stays off */
     if (g_wantInvuln && !find_damage()) g_wantInvuln = 0;
     install_hooks();
