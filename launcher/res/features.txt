@@ -389,3 +389,14 @@ summary=Armoured troops no longer run from grenades that cannot hurt them.
 - Units with a gas mask (unit tag `gasmask`: Krieg, Astartes and others) do not dodge gas grenades.
 - Everything else still makes them move: krak, melta, inferno and stun grenades, satchels and mines.
 - The rules are lines in the ini (`RuleN=unit_tag : item_tag, item_tag`, up to 8), so a mod can add its own.
+
+[gem_botlink]
+name=BotLink
+group=Conquest
+summary=Conquest: the bot's script can give squad orders and check a squad's surroundings, which the game's own bot commands cannot do.
+- Bot infantry squads that come under fire stop and fight as a whole squad, instead of some men stopping while the rest walk on.
+- The bot's script can also move a squad, have one squad follow another, and ask whether enemies or friends are near a squad.
+- Only the machine that runs the bot needs it: your own game in single player, the host or server in multiplayer.
+- Conquest only for now. It does nothing in the editor.
+
+; ---------------------------------------------------------------- scripting
