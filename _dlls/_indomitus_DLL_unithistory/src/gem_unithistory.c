@@ -57,7 +57,7 @@
 #include <time.h>
 #include <ctype.h>
 
-#define UH_VERSION "0.44"
+#define UH_VERSION "0.46"
 #define UH_NAME    "GEM UnitHistory"
 #define UH_SECT    "UnitHistory"
 
@@ -76,6 +76,9 @@ static char cfg_posscrew[32] = "possessed_talk"; /* 0.18: tag the possession han
 static char cfg_notemp[300] = NOTEMP_DEF;       /* 0.17: carry the emplacement tag but are supply, not guns: counted as vehicles */
 static char cfg_spawners[600] = SPAWNERS_DEF;   /* 0.16: unit set entries / defs that are call-ins, not vehicles ("*" = any run of characters) */
 #define ASMEN_DEF "sm_terminator_*,gk_terminator_*,ig_ogryn_*,bp_ogryn_*,plague_ogryn"
+#define NOTLOST_DEF "*pilot*"
+static char cfg_notlost[300] = NOTLOST_DEF;     /* 0.45: men the game takes off by script (pilots leave with their aircraft): never lost by the army check */
+static int  cfg_armycheck = 1;                  /* 0.45: men gone from the army after a battle are lost, kill log or not */
 static char cfg_asmen[300] = ASMEN_DEF;         /* 0.44: vehicle-class defs that are men on the log (Terminators, Ogryns), whatever squad they ride in */
 static char cfg_button[48] = "btn_unit_history", cfg_panel[48] = "unit_history", cfg_main[48] = "cm_main";
 
@@ -1411,6 +1414,39 @@ static void lost_total(int *men, int *veh, int *emp)
     for (int i = 0; i < g_nbat; i++) { int m, v, e; lost_in(&g_bat[i], &m, &v, &e); *men += m; *veh += v; *emp += e; }
 }
 
+/* 0.45 (Alex, Dec 19 2026: "IF THEY DIED, THEY GO ON"): a man who was in the army before a battle and is in no squad after it is lost,
+   also when the kill hook did not see him die (no killing unit: fire, the world; left behind in a retreat). Men only: vehicles keep the
+   hull check. Seen Dec 19 2026: a Terminator Apothecary, a Tactical Terminator and a Stormtrooper (world burn) died, the kill log held none. */
+#define PRE_MAX 1024
+typedef struct { uint32_t id; int kills, battles; char name[NAME_MAX_], squad[NAME_MAX_], pic[64], pname[PNAME_MAX_]; } PreMan;
+static PreMan g_pre[PRE_MAX]; static int g_npre, g_preGames = -1; static char g_preCamp[UH_CAMP_MAX];
+static int not_lost(const char *name) { return in_list(cfg_notlost, name); }
+static int pre_has(const uint32_t *now, int nnow, uint32_t id) { for (int k = 0; k < nnow; k++) if (now[k] == id) return 1; return 0; }
+/* now = member ids in the army after battle b. Returns the cards added; -1 = no man of before is there (ids read wrong): nothing added */
+static int army_lost_core(Battle *b, const uint32_t *now, int nnow)
+{
+    static unsigned char used[MAX_FALL];
+    int matched = 0, miss = 0, added = 0, nf0 = g_nfall;
+    for (int i = 0; i < g_npre; i++) { if (pre_has(now, nnow, g_pre[i].id)) matched++; else miss++; }
+    if (!miss) return 0;
+    if (!matched) return -1;
+    memset(used, 0, sizeof used);
+    for (int i = 0; i < g_npre; i++) {
+        const PreMan *p = &g_pre[i];
+        if (pre_has(now, nnow, p->id)) continue;
+        int seen = 0;                                                     /* the kill hook has him: one card each */
+        for (int k = 0; k < nf0 && !seen; k++)
+            if (!used[k] && g_fall[k].n == b->n && g_fall[k].type == 'h' && !strcmp(g_fall[k].name, p->name) && !strcmp(g_fall[k].squad, p->squad)) used[k] = seen = 1;
+        if (seen) continue;
+        Fallen fl; memset(&fl, 0, sizeof fl);
+        fl.n = b->n; fl.type = 'h'; fl.kills = p->kills; fl.battles = p->battles; fl.ktype = '-'; strcpy(fl.killer, "-");
+        memcpy(fl.name, p->name, NAME_MAX_); memcpy(fl.squad, p->squad, NAME_MAX_); memcpy(fl.pic, p->pic, sizeof fl.pic); memcpy(fl.pname, p->pname, PNAME_MAX_);
+        fall_push(&fl); added++;
+        if (b->fm >= 0) b->fm++;
+    }
+    return added;
+}
+
 /* 0.21 (Alex, Dec 11 2026): a vehicle or emplacement the kill log holds whose hull is still in the army after the battle is no loss
    ("be taken off until its actually gone"): the engine brings knocked-out hulls back, crewless and broken. Seen in a save: of 5 vehicles
    and a mortar killed in one battle, 4 hulls and the mortar were still in their squads, one squad was gone. A lost vehicle keeps its
@@ -1886,6 +1922,90 @@ static void clean_name(const char *in, char *out, size_t cap, size_t maxc)
     if (cut && o + 4 <= cap) { memcpy(out + o, "...", 3); o += 3; }
     out[o] = 0;
 }
+/* 0.46: BMFont xadvance from techno_narrow_15 and _18, ASCII 32..126 and Cyrillic U+0400..045F.
+   Keep the text intact when a name needs a second line. */
+static int fallen_advance(const char **cursor, int small)
+{
+    static const unsigned char narrow15[] = {
+        2, 3, 4, 8, 6, 5, 7, 2, 3, 3, 5, 7, 2, 4, 2, 4,
+        6, 4, 6, 5, 6, 6, 6, 6, 6, 6, 2, 2, 7, 7, 7, 5,
+        8, 6, 6, 5, 6, 5, 5, 6, 6, 4, 6, 6, 5, 7, 6, 6,
+        6, 6, 6, 6, 5, 6, 6, 8, 6, 6, 5, 3, 4, 3, 5, 6,
+        4, 6, 6, 5, 6, 6, 4, 6, 6, 2, 2, 6, 2, 9, 6, 6,
+        6, 6, 4, 5, 4, 6, 6, 8, 6, 6, 5, 4, 3, 4, 5, 5,
+        5, 7, 5, 5, 6, 4, 4, 6, 9, 9, 7, 6, 6, 6, 6, 6,
+        6, 6, 5, 7, 5, 9, 5, 6, 6, 6, 6, 7, 6, 6, 6, 6,
+        5, 5, 6, 8, 6, 6, 6, 9, 9, 7, 8, 6, 5, 9, 6, 6,
+        6, 6, 4, 6, 6, 9, 5, 6, 6, 6, 6, 7, 6, 6, 6, 6,
+        5, 5, 6, 8, 6, 6, 6, 9, 9, 7, 8, 6, 5, 8, 6, 6,
+        6, 6, 4, 5, 5, 2, 2, 2, 9, 9, 6, 6, 6, 6, 6
+    }, narrow18[] = {
+        3, 3, 5, 9, 7, 7, 8, 3, 4, 4, 6, 9, 3, 4, 3, 5,
+        7, 5, 7, 6, 7, 7, 7, 7, 7, 7, 3, 3, 9, 9, 9, 6,
+        9, 7, 7, 6, 7, 6, 6, 7, 7, 5, 7, 7, 7, 8, 8, 7,
+        7, 7, 7, 7, 6, 7, 7, 10, 7, 7, 6, 4, 5, 4, 6, 7,
+        5, 7, 7, 6, 7, 7, 5, 7, 7, 3, 3, 7, 3, 10, 7, 7,
+        7, 7, 5, 6, 5, 7, 7, 10, 7, 7, 6, 5, 3, 5, 6, 6,
+        6, 9, 5, 6, 7, 5, 5, 7, 11, 11, 9, 7, 8, 7, 7, 7,
+        7, 7, 5, 8, 6, 10, 7, 8, 8, 7, 7, 8, 7, 7, 7, 7,
+        6, 6, 7, 9, 7, 7, 7, 11, 11, 8, 10, 7, 6, 11, 7, 7,
+        7, 7, 5, 7, 7, 10, 6, 7, 7, 7, 7, 8, 7, 7, 7, 7,
+        6, 6, 7, 9, 7, 7, 7, 10, 10, 8, 10, 7, 6, 10, 7, 7,
+        7, 7, 5, 6, 6, 3, 3, 3, 11, 11, 7, 7, 7, 7, 7
+    };
+    const unsigned char *p = (const unsigned char *)*cursor;
+    unsigned cp = *p++;
+    if (cp >= 0xc0) {
+        unsigned n = cp < 0xe0 ? 1 : cp < 0xf0 ? 2 : 3;
+        cp &= 0x7f >> (n+1);
+        while (n-- && (*p & 0xc0) == 0x80) cp = (cp << 6) | (*p++ & 63);
+    }
+    *cursor = (const char *)p;
+    unsigned idx = cp >= 32 && cp <= 126 ? cp - 32 : cp >= 0x400 && cp < 0x460 ? 95 + cp - 0x400 : 191;
+    if (idx >= sizeof narrow15) return 12;
+    return small ? narrow15[idx] : narrow18[idx];
+}
+static int fallen_width(const char *s, int small)
+{
+    int w = 0;
+    while (*s) w += fallen_advance(&s, small);
+    return w;
+}
+static void fallen_fit(char *out, size_t cap, const char *s, int width, int small)
+{
+    int reduce = !small && fallen_width(s, 0) > width;
+    size_t used = 0;
+    if (reduce) used = (size_t)snprintf(out, cap, "<f(techno_narrow)s(15)>");
+    while (*s && used + 1 < cap) {
+        const char *p = s, *space = NULL;
+        int w = 0;
+        while (*p) {
+            const char *start = p;
+            if (*p == ' ') space = p;
+            w += fallen_advance(&p, small || reduce);
+            if (w > width) { p = space && space > s ? space : start; break; }
+        }
+        size_t n = (size_t)(p - s);
+        if (!n || n >= cap - used) break;
+        memcpy(out + used, s, n); used += n;
+        s = p;
+        while (*s == ' ') s++;
+        if (*s && used + 1 < cap) out[used++] = '\n';
+    }
+    out[used] = 0;
+}
+static void fallen_title(char *out, size_t cap, const char *role, const char *name, int small)
+{
+    char a[512], b[112];
+    int overWidth = *name && fallen_width(role, small) + fallen_width("  ", small) + fallen_width(name, small) > 220;
+    int smaller = overWidth && !small && fallen_width(role, 1) + fallen_width("  ", 1) + fallen_width(name, 1) <= 220;
+    fallen_fit(a, sizeof a, role, 220, small || smaller);
+    fallen_fit(b, sizeof b, name, 220, small || smaller);
+    snprintf(out, cap, "%s%s%s%s%s%s%s%s", smaller ? "<f(techno_narrow)s(15)>" : "",
+             cfg_colour ? "<c(FF5A4A)>" : "", a, cfg_colour ? "</c>" : "",
+             !*name ? "" : overWidth && !smaller ? "\n" : "  ", *name && cfg_colour ? "<c(B8FFD8)>" : "", b, *name && cfg_colour ? "</c>" : "");
+}
+
 static int pg_pages(int rows, int per) { return rows > 0 ? (rows + per - 1) / per : 1; }
 static int pg_clamp(int page, int rows, int per) { int n = pg_pages(rows, per); return page < 0 ? 0 : page >= n ? n - 1 : page; }
 static int cm_pages(int rows) { return pg_pages(rows, CM_ROWS); }
@@ -2409,6 +2529,55 @@ static int hulls_back(int n)
     return hulls_core(n, ids, k);
 }
 
+/* 0.45: the army's men before a battle (page side), and the check after it */
+static ULONGLONG g_preAt;
+static void pre_capture(const Snap *cur)
+{
+    if (!squads_ready()) return;
+    uint8_t *b = PTR(g_squads, SQ_VEC), *e = PTR(g_squads, SQ_VEC + 8);
+    if (!b || e < b || (size_t)(e - b) % O_REC_SIZE || (size_t)(e - b) / O_REC_SIZE > 4096) return;
+    int n = 0;
+    for (uint8_t *r = b; r < e && n < PRE_MAX; r += O_REC_SIZE) {
+        uint32_t *mb, *me;
+        if (!members_of(r, &mb, &me)) continue;
+        char sq[NAME_MAX_]; rec_unit_name(r, sq, sizeof sq);
+        for (uint32_t *m = mb; m < me && n < PRE_MAX; m++) {
+            uint8_t *a = actor_by_id(m);
+            if (!a) continue;
+            uint8_t vf = U8(a, O_ENT_FLAGS);
+            char type, low[NAME_MAX_];
+            unit_token(a, &type, low);
+            if (!(vf & ENT_HUMAN) && !is_asman(low)) continue;            /* men only (Terminators and Ogryns are men) */
+            if (!strcmp(low, "-") || not_lost(low) || is_spawner(low)) continue;
+            PreMan *p = &g_pre[n++];
+            memset(p, 0, sizeof *p);
+            p->id = *m; memcpy(p->name, low, NAME_MAX_); memcpy(p->squad, sq, NAME_MAX_); strcpy(p->pic, "-");
+            if (vf & ENT_HUMAN) { breed_pic(a, p->pic, sizeof p->pic); soldier_name(a, p->pname, sizeof p->pname); }
+            const uint8_t *st = PTR(a, O_STATS);
+            p->kills = st ? I32(st, STAT_INF) + I32(st, STAT_VEH) : 0;
+            Hist h; int x = 0; container_hist(a + o_tags, &h, cfg_usertag, &x); p->battles = h.battles;
+        }
+    }
+    g_npre = n; g_preGames = cur->games;
+    memcpy(g_preCamp, cur->name, sizeof g_preCamp);
+}
+static int army_lost(Battle *nb)
+{
+    static uint32_t ids[4096]; int k = 0;
+    if (!squads_ready()) return 0;
+    uint8_t *b = PTR(g_squads, SQ_VEC), *e = PTR(g_squads, SQ_VEC + 8);
+    if (!b || e < b || (size_t)(e - b) % O_REC_SIZE || (size_t)(e - b) / O_REC_SIZE > 4096) return 0;
+    for (uint8_t *r = b; r < e; r += O_REC_SIZE) {
+        uint32_t *mb, *me;
+        if (!members_of(r, &mb, &me)) continue;
+        for (uint32_t *m = mb; m < me && k < 4096; m++) if (*m != 0xFFFFFFFFu) ids[k++] = *m;
+    }
+    int na = army_lost_core(nb, ids, k);
+    for (int i = na > 0 ? g_nfall - na : g_nfall; i < g_nfall; i++)
+        VLOG(200, "loss (army check): man %s \"%s\" (squad %s, portrait %s) is gone from the army", g_fall[i].name, g_fall[i].pname, g_fall[i].squad, g_fall[i].pic);
+    return na;
+}
+
 /* looks at the army on page events (at most 5 times a second): this is what notices a fought battle and writes the record */
 static Settle g_settle;
 static int g_bindSeen, g_armyOf;                           /* 0.20: g_armyOf = the battle whose army numbers are still to come */
@@ -2453,8 +2622,18 @@ static void observe(void *view, int atBind)
             }
             if (nb->men1 != cur.men || nb->veh1 != cur.veh || nb->kinf != kinf || nb->kveh != kveh) { nb->men1 = cur.men; nb->veh1 = cur.veh; nb->kinf = kinf; nb->kveh = kveh; ch |= 1; }
             VLOG(20, "record: battle %d: the army has loaded (men %d -> %d, vehicles %d -> %d)", nb->n, nb->men0, nb->men1, nb->veh0, nb->veh1);
+            if (cfg_armycheck && g_preGames == g_armyOf - 1 && !strcmp(g_preCamp, cur.name) && cur.squads) {   /* 0.45 */
+                int na = army_lost(nb);
+                if (na > 0) { ch |= 3; g_flPage = 0; }
+                logf_("record: battle %d: army check: %d men before it, %d lost that the kill log did not hold%s", nb->n, g_npre, na > 0 ? na : 0,
+                      na < 0 ? " (no man of before is in the army: member ids read wrong, nothing added)" : "");
+            } else if (cfg_armycheck) logf_("record: battle %d: army check skipped (no look at the army before it in this session)", nb->n);
+            g_npre = 0; g_preGames = -1;
             g_armyOf = 0;
         }
+    }
+    if (cfg_armycheck && !g_armyOf && cur.squads && !cur.unres && cur.games == g_last.games && (g_preGames != cur.games || t - g_preAt >= 1000)) {
+        pre_capture(&cur); g_preAt = t;                                   /* 0.45: the men before the next battle */
     }
     atBind = ab;
     if (atBind || loaded || (ch & 3) == 3) {                              /* 0.10: battles without a world ask GEM CampaignLink */
@@ -2653,26 +2832,24 @@ static void fill_page(void *view, int selSquad)
         snprintf(id, sizeof id, "cm_fp%02d", i + 1);
         if (!f) { set_pic(id, "", NULL); continue; }
         int hasSquad = f->squad[0] && strcmp(f->squad, "-");
-        unit_text(f->type, f->name, nm, sizeof nm, 22);
-        if (f->pname[0] && cfg_names) {                                   /* 0.19: class, then his own name; both together at most 43 characters */
-            int cc = 0; for (const char *p = nm; *p; p++) if (((uint8_t)*p & 0xC0) != 0x80) cc++;
-            char pn[PNAME_MAX_ + 8], l1[160], l2[160];
-            clean_name(f->pname, pn, sizeof pn, (size_t)(cc < 25 ? 38 - cc : 13));
-            col(l1, sizeof l1, C_RED, nm); col(l2, sizeof l2, C_PALE, pn);
-            snprintf(buf, sizeof buf, "%s  %s", l1, l2);
-            set_row(view, "cm_fu", i + 1, buf);
-        } else set_row(view, "cm_fu", i + 1, col(buf, sizeof buf, C_RED, nm));
-        if (hasSquad) entry_text(f->squad, nm, sizeof nm, 26);
-        else snprintf(nm, sizeof nm, "%s", f->type == 'v' ? loc_or(LK "gem_cm_f_vehicle", "Vehicle") : f->type == 'e' ? loc_or(LK "gem_cm_f_emplacement", "Emplacement")
+        /* 0.46: measure clean labels before adding colour tags. Both layouts have >=220 px for text. */
+        char label[408], fitted[512], personal[PNAME_MAX_ + 8] = "";
+        unit_text(f->type, f->name, label, sizeof label, 400);
+        if (cfg_names && f->pname[0]) clean_name(f->pname, personal, sizeof personal, PNAME_MAX_);
+        char title[720];
+        fallen_title(title, sizeof title, label, personal, g_small);
+        set_row(view, "cm_fu", i + 1, title);
+        if (hasSquad) entry_text(f->squad, label, sizeof label, 400);
+        else snprintf(label, sizeof label, "%s", f->type == 'v' ? loc_or(LK "gem_cm_f_vehicle", "Vehicle") : f->type == 'e' ? loc_or(LK "gem_cm_f_emplacement", "Emplacement")
                                                               : loc_or(LK "gem_cm_f_man", "Infantry"));
-        set_row(view, "cm_fq", i + 1, nm);
+        fallen_fit(fitted, sizeof fitted, label, 220, g_small);
+        set_row(view, "cm_fq", i + 1, fitted);
         snprintf(buf, sizeof buf, "%d", f->kills); set_row(view, "cm_fk", i + 1, buf);
         snprintf(buf, sizeof buf, "%d", f->battles); set_row(view, "cm_fs", i + 1, buf);
         snprintf(buf, sizeof buf, "%d", f->n); set_row(view, "cm_fb", i + 1, buf);
-        /* 0.22 (Alex, Dec 12 2026): longer on the wide page: whole up to 31 characters, else 28 and "..." (the compact page keeps 18) */
-        unit_text(f->ktype, f->killer, nm, sizeof nm, g_small ? 18 : 31);
-        if (!g_small && strlen(nm) > 3 && !strcmp(nm + strlen(nm) - 3, "...")) unit_text(f->ktype, f->killer, nm, sizeof nm, 28);
-        set_row(view, "cm_fy", i + 1, nm);
+        unit_text(f->ktype, f->killer, label, sizeof label, 400);
+        fallen_fit(fitted, sizeof fitted, label, 132, g_small);  /* leave room for Battle N by */
+        set_row(view, "cm_fy", i + 1, fitted);
         /* his own portrait, else his squad's, else the game's placeholder */
         path[0] = 0;
         if (f->type == 'h' && f->pic[0] && strcmp(f->pic, "-")) snprintf(path, sizeof path, "/interface/scene/portrait/%s", f->pic);
@@ -3136,6 +3313,8 @@ static void load_ini(const char *ini)
     GetPrivateProfileStringA(UH_SECT, "Spawners", SPAWNERS_DEF, cfg_spawners, sizeof cfg_spawners, ini);
     GetPrivateProfileStringA(UH_SECT, "NotEmplacements", NOTEMP_DEF, cfg_notemp, sizeof cfg_notemp, ini);
     GetPrivateProfileStringA(UH_SECT, "AsMen", ASMEN_DEF, cfg_asmen, sizeof cfg_asmen, ini);
+    GetPrivateProfileStringA(UH_SECT, "NotLost", NOTLOST_DEF, cfg_notlost, sizeof cfg_notlost, ini);
+    cfg_armycheck = GetPrivateProfileIntA(UH_SECT, "ArmyCheck", 1, ini);
     GetPrivateProfileStringA(UH_SECT, "PossessedTag", "possessed", cfg_posstag, sizeof cfg_posstag, ini);
     GetPrivateProfileStringA(UH_SECT, "PossessedCrewTag", "possessed_talk", cfg_posscrew, sizeof cfg_posscrew, ini);
     GetPrivateProfileStringA(UH_SECT, "EmplacementTag", "cannon", cfg_emptag, sizeof cfg_emptag, ini);
@@ -3510,6 +3689,30 @@ int main(int argc, char **argv)
         printf("  page: sort %s | names \"%s\" \"%s\" %s | pages %s | slots %s\n", oks ? "OK" : "FAIL", a, b2, okn ? "OK" : "FAIL", okp ? "OK" : "FAIL", okl ? "OK" : "FAIL");
         if (!oks || !okn || !okp || !okl) bad = 1;
     }
+{
+        char title[720], label[512];
+        const char *flamer = "Terminator Squad (Heavy Flamer) (Deep Strike)";
+        fallen_fit(label, sizeof label, flamer, 220, 0);
+        int ok = !strcmp(label, "<f(techno_narrow)s(15)>Terminator Squad (Heavy Flamer) (Deep Strike)") &&
+                 fallen_width(flamer, 0) == 263 && fallen_width(flamer, 1) == 218;
+        fallen_fit(label, sizeof label, "Terminator Apothecary (Deep Strike)", 220, 0);
+        ok &= !strcmp(label, "Terminator Apothecary (Deep Strike)");
+        fallen_fit(label, sizeof label, "Auxilia Storm Anti-Tank Squad", 220, 1);
+        ok &= !strcmp(label, "Auxilia Storm Anti-Tank Squad");
+        fallen_title(title, sizeof title, "Ultramar Auxiliary AT Stormtrooper", "Marcus Antonius", 0);
+        ok &= strstr(title, "Ultramar Auxiliary AT Stormtrooper") && strstr(title, "Marcus Antonius") && strchr(title, '\n') && !strstr(title, "...");
+        fallen_title(title, sizeof title, "Terminator Apothecary", "Maximus Valerius", 0);
+        ok &= strstr(title, "<f(techno_narrow)s(15)>") && !strchr(title, '\n') && strstr(title, "Maximus Valerius");
+        fallen_fit(label, sizeof label, flamer, 132, 1);
+        ok &= strchr(label, '\n') != NULL;
+        for (char *p = label; *p; p++) if (*p == '\n') *p = ' ';
+        ok &= !strcmp(label, flamer);
+        fallen_fit(label, sizeof label, "\xD0\x96\xD0\x96\xD0\x96", 14, 1);
+        ok &= !strcmp(label, "\xD0\x96\n\xD0\x96\n\xD0\x96");
+        printf("  fallen card labels: full class, personal name, squad, killer and UTF-8 wrap %s\n", ok ? "OK" : "FAIL");
+        if (!ok) bad = 1;
+    }
+
     /* 0.5: battle record */
     {
         InitializeCriticalSection(&g_accLock);
@@ -3765,6 +3968,31 @@ int main(int argc, char **argv)
                    a1 ? "OK" : "FAIL", a2 ? "OK" : "FAIL", a3 ? "OK" : "FAIL", a4 ? "OK" : "FAIL", a5 ? "OK" : "FAIL", a6 ? "OK" : "FAIL");
             if (!a1 || !a2 || !a3 || !a4 || !a5 || !a6) bad = 1;
         }
+    }
+    {   /* 0.45: men gone from the army after a battle */
+        int nb0 = g_nbat, nf0 = g_nfall;
+        Battle b; memset(&b, 0, sizeof b); b.n = 5; b.fm = 1;
+        g_nfall = 0;
+        Fallen h; memset(&h, 0, sizeof h); h.n = 5; h.type = 'h'; strcpy(h.name, "mp/sm/warhammer/ult_aux_storm"); strcpy(h.squad, "sq_a"); fall_push(&h);
+        memset(g_pre, 0, sizeof g_pre[0] * 5); g_npre = 5;
+        g_pre[0].id = 1; strcpy(g_pre[0].name, "mp/sm/warhammer/ult_aux_storm"); strcpy(g_pre[0].squad, "sq_a");
+        g_pre[1].id = 2; strcpy(g_pre[1].name, "mp/sm/warhammer/ult_aux_storm"); strcpy(g_pre[1].squad, "sq_a");
+        g_pre[2].id = 3; strcpy(g_pre[2].name, "sm_terminator_tactical_1"); strcpy(g_pre[2].squad, "sq_b"); g_pre[2].kills = 4; g_pre[2].battles = 2;
+        g_pre[3].id = 4; strcpy(g_pre[3].name, "sm_terminator_tactical_1"); strcpy(g_pre[3].squad, "sq_b");
+        g_pre[4].id = 5; strcpy(g_pre[4].name, "sm_terminator_apothecary_1"); strcpy(g_pre[4].squad, "sq_c");
+        uint32_t now1[] = { 1, 9 };                                       /* 1 lives, 9 is new; 2 is the kill hook's, 3 4 5 are gone */
+        int r1 = army_lost_core(&b, now1, 2);
+        int t1 = r1 == 3 && b.fm == 4 && g_nfall == 4 && !strcmp(g_fall[1].name, "sm_terminator_tactical_1") && g_fall[1].kills == 4 && g_fall[1].battles == 2 &&
+                 g_fall[1].type == 'h' && g_fall[1].n == 5 && !strcmp(g_fall[1].killer, "-") && !strcmp(g_fall[3].squad, "sq_c");
+        uint32_t now2[] = { 7, 8 };
+        int r2 = army_lost_core(&b, now2, 2);                             /* no man of before: ids read wrong */
+        uint32_t now3[] = { 1, 2, 3, 4, 5 };
+        int r3 = army_lost_core(&b, now3, 5);
+        int t2 = r2 == -1 && r3 == 0 && g_nfall == 4 && b.fm == 4;
+        int t3 = not_lost("mp/sm/warhammer/um_pilot") && not_lost("um_pilot") && !not_lost("mp/sm/warhammer/um_tac") && !not_lost("sm_terminator_tactical_1");
+        printf("  army check (0.45): lost men added once %s | wrong ids add nothing, all back adds nothing %s | pilots never lost %s\n", t1 ? "OK" : "FAIL", t2 ? "OK" : "FAIL", t3 ? "OK" : "FAIL");
+        if (!t1 || !t2 || !t3) bad = 1;
+        g_npre = 0; g_nfall = nf0; g_nbat = nb0;
     }
     if (uc_selftest_logic()) bad = 1;                       /* 0.24 */
     if (uc_selftest_mod()) bad = 1;                         /* 0.25 */
