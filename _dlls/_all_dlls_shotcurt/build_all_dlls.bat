@@ -48,6 +48,7 @@ call :build _indomitus_DLL_new_airstrike         build.bat           dist       
 call :build _indomitus_DLL_botlink               build.bat           dist         gem_botlink
 call :build _indomitus_DLL_BreedTags_0.5         build.bat           dist         gem_breedtags
 call :build _indomitus_DLL_campaignlink          build.bat           dist         gem_campaignlink
+call :build _indomitus_DLL_cloth                 build.bat           out          gem_cloth
 call :build _indomitus_DLL_conquest_UI_changes   build.bat           dist         gem_conquestui
 call :build _indomitus_DLL_contactdamage         build.bat           dist         gem_contactdamage
 call :build _indomitus_DLL_costred               src\build.bat       src\out      gem_costred
@@ -60,6 +61,7 @@ call :build _indomitus_DLL_grenadeignore         build.bat           dist       
 call :build _indomitus_DLL_hmapguard             src\build.bat       src\out      gem_hmapguard
 call :build _indomitus_DLL_hostserver            build.bat           dist         gem_hostserver
 call :build _indomitus_DLL_itempierce            build.bat           dist         gem_itempen
+call :build _indomitus_DLL_libdelay              build.bat           out          gem_libdelay
 call :build _indomitus_DLL_gem_melee             build.bat           out\dll      gem_melee
 call :build _indomitus_DLL_gem_noprone           source\build.bat    source\out   gem_noprone
 call :build _indomitus_DLL_repairfilter          build.bat           dist         gem_repairfilter
