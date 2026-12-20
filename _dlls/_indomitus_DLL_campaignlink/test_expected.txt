@@ -140,6 +140,8 @@ garrisons
   Invasions=0: no warning                                                        OK
   sky: a slot's picture is drawn by the campaign key, 0 (the layout's own) .. count, evenly; no other pictures = 0 OK
   alerts: the headline names the attacked world in capitals                      OK
+  warp traffic: departure first even on reversed link                            OK
+  warp traffic: all army pairs, capture, storm and unknown owner                 OK
   alerts: a lane glows between the attacked world and an enemy world, not out of a storm, not on an attack turn OK
   battle vars: cl_gar, _doctrine, _primary, _secondary, _strength (= cl_risk), _scouted 0 OK
   export cl_garrison_doctrine: the attacked garrison's regiment (given session, and the running battle's) OK
@@ -363,5 +365,5 @@ D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_
   map sounds: fewer than two call sites build a sound name | play exe+0xFFFFFFFEC0000000 ctor exe+0xFFFFFFFEC0000000 assign exe+0xFFFFFFFEC0000000 finish exe+0xFFFFFFFEC0000000 dtor exe+0xFFFFFFFEC0000000, 1 sites  OK
   relics: the army page's buy is not recognised | buy exe+0xFFFFFFFEC0000000 resources +0x0 session +0x0 | cost exe+0xFFFFFFFEC0000000 squads exe+0xFFFFFFFEC0000000 lookup exe+0xFFFFFFFEC0000000  OK
 D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_ed.exe: research load call not found (no conquest code in this exe)
-C:\Users\alex_\.codex\visualizations\2026\12\19\01a28fb8-ea53-7c43-965e-76977943d499\sector_stage\project\_tools\gem_campaignlink\src\gem_campaignlink.ini: Lanes=1 | short 16 lanes / 10 points normal 21 lanes / 14 points long 24 lanes / 18 points verylong 33 lanes / 22 points unlimited 18 lanes / 12 points  OK
+src\gem_campaignlink.ini: Lanes=1 | short 16 lanes / 10 points normal 21 lanes / 14 points long 24 lanes / 18 points verylong 33 lanes / 22 points unlimited 18 lanes / 12 points  OK
   Worlds: Shuffle=1 Planets=1 Names=1 | types: agri 15 maps / 48 names forge 10 maps / 48 names hive 10 maps / 48 names | short 10 points in 7 systems normal 14 points in 9 systems long 18 points in 9 systems verylong 22 points in 9 systems unlimited 12 points in 4 systems | Storms=1 Chance=12 2-3 battles FirstBattle=2 Gap=2 | Conditions=1 Chance=20 Fortified=1 SupplyCache=1 CacheMP=300  OK

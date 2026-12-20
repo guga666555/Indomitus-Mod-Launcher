@@ -228,8 +228,8 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define CL_VERSION "0.29"
-#define CL_VERNUM  290
+#define CL_VERSION "0.31"
+#define CL_VERNUM  310
 #define CL_SECT    "CampaignLink"
 #define CL_LINKS   "Links"
 #define CL_LANES   "Lanes"
@@ -3724,14 +3724,19 @@ static int snd_rand(int n)
     g_snd_rng ^= GetTickCount(); g_snd_rng ^= g_snd_rng << 13; g_snd_rng ^= g_snd_rng >> 17; g_snd_rng ^= g_snd_rng << 5;
     return n > 0 ? (int)(g_snd_rng % (uint32_t)n) : 0;
 }
-/* the user's voice set: ig / sm / tg / csm from the session's army name; NULL = none (effects only) */
+static const char *const map_armies[] = { "ig", "sm", "tg", "csm" };
+static int map_army(const uint8_t *ses, int enemy)
+{
+    const MsString *a = ses ? (const MsString *)(ses + (enemy ? S_ENEMY : S_ARMY) + NAME_STR) : NULL;
+    if (!a || !ms_ok(a)) return -1;
+    for (int i = 0; i < (int)ARRAYSIZE(map_armies); i++)
+        if (a->size == strlen(map_armies[i]) && !_strnicmp(ms_cstr(a), map_armies[i], a->size)) return i;
+    return -1;
+}
 static const char *snd_who(const uint8_t *ses)
 {
-    static const char *const W[] = { "ig", "sm", "tg", "csm" };
-    const MsString *a = ses ? (const MsString *)(ses + S_ARMY + NAME_STR) : NULL;
-    if (!a || !ms_ok(a)) return NULL;
-    for (int i = 0; i < 4; i++) if (a->size == strlen(W[i]) && !_strnicmp(ms_cstr(a), W[i], a->size)) return W[i];
-    return NULL;
+    int i = map_army(ses, 0);
+    return i < 0 ? NULL : map_armies[i];
 }
 static int snd_name(int ev, const char *who, char *out, size_t cap)        /* who NULL = effect; 0 = none configured */
 {
@@ -4344,6 +4349,18 @@ static int alert_lane(int defence, int aAttacked, int aEnemy, int aStorm, int bA
 {
     return defence && ((aAttacked && bEnemy && !bStorm) || (bAttacked && aEnemy && !aStorm));
 }
+/* Flight IDs always name the departure world first, including reverse timers. */
+static void convoy_id(char *id, size_t cap, int n, const MsString *src, const MsString *dst, int army)
+{
+    snprintf(id, cap, "cv%d_%.*s__%.*s_%s", n, (int)src->size, ms_cstr(src), (int)dst->size, ms_cstr(dst), map_armies[army]);
+}
+static int convoy_army(const uint8_t *ses, const uint8_t *src, int storm)
+{
+    const MsString *o = (const MsString *)(src + P_OWNER + NAME_STR);
+    if (storm || !ms_ok(o) || o->size != 1) return -1;
+    char side = ms_cstr(o)[0];
+    return side == 'a' || side == 'b' ? map_army(ses, side == 'b') : -1;
+}
 #ifndef CL_TEST
 /* "air support, off-map artillery"; empty when the campaign has no support assets at all; after sup_update */
 static int g_baseArt;                                           /* 0.18: the mod has the base marks */
@@ -4741,6 +4758,7 @@ static void ui_fill(uint8_t *view, const char *why)
     int key = ses && gar_ensure(ses), nnames = 0, nhn = 0, nstorm = 0, stormOn = 0, ncd = 0, ncdm = 0, ncdshown = 0;
     char stName[WN_SHOW] = "";
     /* 0.13: the alerts */
+    int nconvoy = 0, sailing = 0;
     int defend = cfg_alerts && ses && !ses[S_ATTACK], nwarn = 0, nlane = 0, nglow = 0, nhead = 0, attacked = 0;
     char attName[WN_SHOW] = "", tInc[96], tSt[160];
     L("warn_incursion", WARN_INC, tInc, sizeof tInc); L("warn_storm", WARN_STORM, tSt, sizeof tSt);
@@ -4825,6 +4843,26 @@ static void ui_fill(uint8_t *view, const char *why)
                     }
                     ui_visible(d, show);
                     nlane++; nglow += show;
+                    const MsString *src = pn, *dst = qn;
+                    convoy_id(lid, sizeof lid, n, src, dst, 0);
+                    uint8_t *fleet = ui_child(view, lid);
+                    if (!fleet) {
+                        src = qn; dst = pn;
+                        convoy_id(lid, sizeof lid, n, src, dst, 0);
+                        fleet = ui_child(view, lid);
+                    }
+                    if (!fleet) continue;
+                    int active = convoy_army(ses, src == pn ? p : q, ps || qs);
+                    nconvoy++;
+                    for (int f = 0; f < (int)ARRAYSIZE(map_armies); f++) {
+                        if (f) {
+                            convoy_id(lid, sizeof lid, n, src, dst, f);
+                            fleet = ui_child(view, lid);
+                        }
+                        if (!fleet || !vt_is_picture(VT(fleet))) continue;
+                        ui_visible(fleet, f == active);
+                        sailing += f == active;
+                    }
                 }
             }
         }
@@ -5050,6 +5088,7 @@ static void ui_fill(uint8_t *view, const char *why)
               why, npop, nh, g_popMoved, !g_okLoc ? " (location not found in this exe)" : !cfg_popup ? " (MapPopup=0)" : g_popOdd ? " (a marker or widget with no plain place)" : "",
               tips, !g_okHint ? " (hint not found in this exe: none shown)" : !cfg_hints ? " (MapHints=0)" : g_tipOdd ? " (a hint that is no string: left alone)" : "",
               nbdg, nbshown, !g_bdgArt ? " (the mod has no badge pictures)" : !g_ptpic_on ? " (planet pictures off)" : "");
+        logf_("map screen (%s): warp traffic: %d formations on %d of %d charted routes", why, sailing, nconvoy, nlane);
         logf_("map screen (%s): alerts: %s | headline rows in the layout: %d of 2 | warning slots of this map: %d | lane glows: %d slot(s) of this map, %d shown%s",
               why, !cfg_alerts ? "MapAlerts=0" : !ses || ses[S_ATTACK] ? "the user attacks: none" : attacked ? "the user defends, headline and warning set"
               : "the user defends, but no attacked world was found", nhead, nwarn, nlane, nglow,
@@ -6653,6 +6692,26 @@ int main(int argc, char **argv)
                 int named = !strcmp(h, "SOWEN REACH UNDER ASSAULT  //  ALL FORCES TO DEFENSIVE STATIONS");
                 alert_head2("", h, sizeof h);
                 ok(named && !strcmp(h, "A WORLD UNDER ASSAULT  //  ALL FORCES TO DEFENSIVE STATIONS"), "alerts: the headline names the attacked world in capitals");
+                {
+                    char route[96], tmpStr[64];
+                    MsString start, end;
+                    uint8_t session[S_ENEMY + NAME_STR + sizeof(MsString)] = {0}, source[P_SIZE] = {0};
+                    MsString *owner = (MsString *)(source + P_OWNER + NAME_STR);
+                    t_ms(&start, tmpStr, "point_3_1"); t_ms(&end, tmpStr, "point_2_2");
+                    convoy_id(route, sizeof route, 14, &start, &end, 3);
+                    ok(!strcmp(route, "cv14_point_3_1__point_2_2_csm"), "warp traffic: departure first even on reversed link");
+                    int good = 1;
+                    for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) {
+                        t_ms((MsString *)(session + S_ARMY + NAME_STR), tmpStr, map_armies[i]);
+                        t_ms((MsString *)(session + S_ENEMY + NAME_STR), tmpStr, map_armies[j]);
+                        t_ms(owner, tmpStr, "a");
+                        good &= convoy_army(session, source, 0) == i && convoy_army(session, source, 1) == -1;
+                        t_ms(owner, tmpStr, "b");
+                        good &= convoy_army(session, source, 0) == j && convoy_army(session, source, 1) == -1;
+                    }
+                    t_ms(owner, tmpStr, "?");
+                    ok(good && convoy_army(session, source, 0) == -1, "warp traffic: all army pairs, capture, storm and unknown owner");
+                }
                 ok(alert_lane(1, 1, 0, 0, 0, 1, 0) && alert_lane(1, 0, 1, 0, 1, 0, 0) && !alert_lane(0, 1, 0, 0, 0, 1, 0) && !alert_lane(1, 1, 0, 0, 0, 0, 0)
                    && !alert_lane(1, 1, 0, 0, 0, 1, 1) && !alert_lane(1, 0, 1, 0, 0, 1, 0),
                    "alerts: a lane glows between the attacked world and an enemy world, not out of a storm, not on an attack turn");
