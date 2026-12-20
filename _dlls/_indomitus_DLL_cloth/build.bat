@@ -24,6 +24,8 @@ if /i "%1"=="test" (
   out\cl_test.exe bench src\gem_cloth.ini test\smrobel_rest.txt 20 smrobel || exit /b 1
   out\cl_test.exe bench src\gem_cloth.ini test\smrober_rest.txt 20 smrober || exit /b 1
   out\cl_test.exe bench src\gem_cloth.ini test\smpbanner_rest.txt 20 smpbanner || exit /b 1
+  out\cl_test.exe bench src\gem_cloth.ini test\knbanner_rest.txt 20 knbanner || exit /b 1
+  out\cl_test.exe bench src\gem_cloth.ini test\dbanner_rest.txt 20 dbanner || exit /b 1
   exit /b 0
 )
 %CC% -shared -s -o out\gem_cloth.dll src\gem_cloth.c || exit /b 1
