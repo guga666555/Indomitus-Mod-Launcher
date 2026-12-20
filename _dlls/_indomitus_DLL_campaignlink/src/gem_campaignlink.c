@@ -228,8 +228,8 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define CL_VERSION "0.28"
-#define CL_VERNUM  280
+#define CL_VERSION "0.29"
+#define CL_VERNUM  290
 #define CL_SECT    "CampaignLink"
 #define CL_LINKS   "Links"
 #define CL_LANES   "Lanes"
@@ -329,7 +329,7 @@ static int  cfg_unlock = 1;
 static int  cfg_from[5][MAX_DOCID];                             /* [tanks, artillery, anti-air, mechanised, air assault][doctrine id, 0 = the default]: games; -1 = never */
 static int  g_gs_games;                                         /* played games of the session gar_ensure saw last */
 static int  cfg_rww[5] = { 1, 1, 1, 1, 1 };                     /* airfield, ammodepot, bonus, factory, research */
-static int  cfg_lay_m[2] = { 1700, 1050 }, cfg_lay_l[2] = { 2280, 1390 };      /* least client size of the game window */
+static int  cfg_lay_m[2] = { 1890, 1060 }, cfg_lay_l[2] = { 2500, 1390 };      /* least client size of the game window */
 
 /* 0.7: worlds (types, names) and warp storms */
 #define CL_WORLDS  "Worlds"
@@ -512,7 +512,7 @@ static void gar_defaults(void)
     cfg_layout = 0; cfg_symbols = 1; cfg_popup = 1; cfg_hints = 1;
     cfg_fixrw = 1; cfg_fixdef = 1; cfg_sky = 1; cfg_alerts = 1; cfg_atk = 1;
     for (int i = 0; i < 5; i++) cfg_rww[i] = 1;
-    cfg_lay_m[0] = 1700; cfg_lay_m[1] = 1050; cfg_lay_l[0] = 2280; cfg_lay_l[1] = 1390;
+    cfg_lay_m[0] = 1890; cfg_lay_m[1] = 1060; cfg_lay_l[0] = 2500; cfg_lay_l[1] = 1390;
     gar_key("Primary", "2,2,1"); gar_key("Secondary", "3,1,0,1,1"); /* no anti-tank secondary (Alex, Dec 8 2026): its share went to none */
     gar_key("Primary_4", "0,0,0,1");                            /* Elysians: air assault, never mechanised (Alex, Dec 10 2026) */
     gar_key("Secondary_4", "6,0,0,1,0,0,1");                    /* ... with rare artillery or light vehicles */
@@ -4465,7 +4465,6 @@ static void tip_pick(const Gar *g, int enemy, int scouted, int avail, int air, i
     if (air) L("tip_air", TIP_AIR, out[2], TIP_LEN);
     if (arty) L("tip_arty", TIP_ARTY, out[3], TIP_LEN);
 }
-#ifndef CL_TEST
 /* the hint of a reward badge: sfx = "<reward>_<army>" */
 /* 0.24c: the reward's word of a badge suffix ("factory_ig" -> rw_factory: "Manufactorum"); "" = none */
 static void rw_name(const char *sfx, char *out, size_t cap)
@@ -4483,6 +4482,36 @@ static void rw_name(const char *sfx, char *out, size_t cap)
     snprintf(key, sizeof key, "rw_%s", word);
     L(key, fb, out, cap);
 }
+/* 0.29: the selected point uses the same localized strings as its hover panel.
+   Nothing from a widget survives this refresh. The engine owns the cash breakdown. */
+typedef struct {
+    char world[WN_SHOW], planet[24], risk[12], badge[24], prize[96];
+    char unit[256], force[256], support[192], support2[192], cond[192];
+} Brief;
+
+static void brief_set(Brief *b, const uint8_t *p, const char *name, const char *badge,
+                      const char *unit, const char *force, const char *air, const char *fires, const char *cond)
+{
+    char land[32];
+    int risk = *(const int32_t *)(p + P_RISK);
+    memset(b, 0, sizeof *b);
+    if (land_of(p, land, sizeof land) && (!strcmp(land,"agri") || !strcmp(land,"forge") || !strcmp(land,"hive")))
+        strcpy(b->planet, land);
+    if (risk >= 0 && risk <= 2) snprintf(b->risk, sizeof b->risk, "skulls%d", risk);
+    if (badge[0] && strlen(badge) < sizeof b->badge) {
+        strcpy(b->badge, badge);
+        rw_name(badge, b->prize, sizeof b->prize);
+    }
+    snprintf(b->world, sizeof b->world, "%s", name ? name : "");
+    snprintf(b->unit, sizeof b->unit, "%s", unit);
+    snprintf(b->force, sizeof b->force, "%s", force);
+    snprintf(b->support, sizeof b->support, "%s", air);
+    snprintf(b->support2, sizeof b->support2, "%s", fires);
+    snprintf(b->cond, sizeof b->cond, "%s", cond);
+}
+
+
+#ifndef CL_TEST
 static void tip_reward(const char *sfx, int scouts, char *out, size_t cap)
 {
     static const char *const RW[5][2] = { { "airfield", "Dropfield" }, { "ammodepot", "Forge" }, { "bonus", "Blessing" },
@@ -4642,6 +4671,50 @@ static void sky_fill(uint8_t *view, const uint8_t *ses)
 }
 
 static int g_ui_shows;
+static void brief_show(uint8_t *view, const uint8_t *ses, Brief *b, int selected, const char *why)
+{
+    char day[96] = "", army[128] = "", word[64], number[32];
+    static const char *const res[] = {"cl_mp","cl_sp","cl_ap","cl_rp"};
+    if (ses) {
+        int32_t games = *(const int32_t *)(ses + S_GAMES);
+        const char *who = snd_who(ses);
+        L("day","Day",word,sizeof word);
+        if (games >= 0 && games < 1000000) snprintf(day,sizeof day,"%s %d",word,games+1);
+        if (who) {
+            snprintf(army,sizeof army,"%s",who);
+            if (g_locEntry) {
+                char key[80];
+                snprintf(key,sizeof key,"main_menu2/dynamic_campaign/gem_cm_army_%s",who);
+                void *e = g_locEntry(key);
+                const MsString *s = e ? g_locText(e) : NULL;
+                if (s && ms_any(s,120) && s->size && strcmp(ms_cstr(s),key)) snprintf(army,sizeof army,"%s",ms_cstr(s));
+            }
+        }
+    }
+    if (!selected && ses) L("select","Select a sector",b->world,sizeof b->world);
+    for (int i=0; i<4; i++) {
+        number[0]=0;
+        if (ses) snprintf(number,sizeof number,"%d",f2i(((const float *)(ses+S_RES))[i]));
+        ui_text(view,res[i],number);
+    }
+    ui_text(view,"cl_day",day);
+    ui_text(view,"cl_army",army);
+    int count = ui_text(view,"cl_world",b->world);
+    count += ui_text(view,"cl_prize",b->prize);
+    count += ui_text(view,"cl_unit",b->unit);
+    count += ui_text(view,"cl_force",b->force);
+    count += ui_text(view,"cl_cond",b->cond);
+    count += ui_text(view,"cl_support",b->support);
+    count += ui_text(view,"cl_support2",b->support2);
+    ui_text(view,"cl_order",selected ? b->world : "");
+    if (g_okPics) {
+        sym_set(view,"cl_planet","brief/",b->planet);
+        sym_set(view,"cl_skulls","brief/",b->risk);
+        sym_set(view,"cl_badge","badge/",b->badge);
+    }
+    if (why && cfg_log && g_ui_shows < 40)
+        logf_("map briefing: %d/7 fields | %s | %s | target %s",count,day,army,b->world);
+}
 /* hover panels, the line under the map, the scout button, the garrison symbols */
 static void ui_fill(uint8_t *view, const char *why)
 {
@@ -4767,6 +4840,14 @@ static void ui_fill(uint8_t *view, const char *why)
         }
         nhead = ui_text(view, "cl_headline", h1) + ui_text(view, "cl_headline2", h2);
     }
+    uint8_t *sp = gon || key ? ui_selected(ses, view) : NULL;
+    if ((gon || key) && !sp && !ses[S_ATTACK]) {                         /* a defence: the point the enemy attacks */
+        const MsString *sel = (const MsString *)(ses + S_POINT);
+        if (ms_ok(sel) && sel->size) sp = point_of(ses, sel);
+    }
+    Brief brief = {0};
+    int have_brief = 0;
+    if (sp && !sp[P_AVAIL]) sp = NULL;
     uint8_t **wb = *(uint8_t ***)(view + O_MAP_WID), **we = *(uint8_t ***)(view + O_MAP_WID + 8);
     if (ses && wb && we > wb && ((uintptr_t)we - (uintptr_t)wb) % 8 == 0 && we - wb <= MAX_PTS)
         for (; wb < we; wb++) {
@@ -4874,8 +4955,14 @@ static void ui_fill(uint8_t *view, const char *why)
                 char ct[160];                                           /* 0.19: the row under the name (a hover layout with "world_cond") */
                 if (key) cd_line(p, ct, sizeof ct); else ct[0] = 0;
                 ncd += ui_text(hv, "world_cond", ct) && ct[0];
+                if (p[P_AVAIL] && (p == sp || (!sp && !ses[S_ATTACK] && !have_brief))) {
+                    const char *badge = named && g_okPics && g_bdgArt && g_ptpic_on && cfg_planets ? bdg_of(*wb) : "";
+                    brief_set(&brief, p, w, badge, t, t3, t2, t4, ct);
+                    have_brief = 1;
+                }
             }
         }
+    brief_show(view, ses, &brief, have_brief, why);
     /* the line beside the buttons: scouts | the selected point's garrison | its support | what an airfield pays */
     char info[640] = "";
     int left = on ? gar_scouts_left(ses) : 0;
@@ -4883,11 +4970,6 @@ static void ui_fill(uint8_t *view, const char *why)
         char sc[96] = "";
         scouts_text(on && cfg_scouts >= 0, left, sc, sizeof sc);
         ui_text(view, "cl_scouts", sc);
-    }
-    uint8_t *sp = gon || key ? ui_selected(ses, view) : NULL;
-    if ((gon || key) && !sp && !ses[S_ATTACK]) {                         /* a defence: the point the enemy attacks */
-        const MsString *sel = (const MsString *)(ses + S_POINT);
-        if (ms_ok(sel) && sel->size) sp = point_of(ses, sel);
     }
 #define INFO_ADD(...) do { size_t k_ = strlen(info); snprintf(info + k_, sizeof info - k_, "%s", k_ ? " | " : ""); \
                            k_ = strlen(info); snprintf(info + k_, sizeof info - k_, __VA_ARGS__); } while (0)
@@ -7002,10 +7084,11 @@ int main(int argc, char **argv)
     }
     /* 0.5: the map layout by the game window, the garrison symbols */
     {
-        cfg_layout = 0; cfg_lay_m[0] = 1700; cfg_lay_m[1] = 1050; cfg_lay_l[0] = 2280; cfg_lay_l[1] = 1390;
+        cfg_layout = 0; cfg_lay_m[0] = 1890; cfg_lay_m[1] = 1060; cfg_lay_l[0] = 2500; cfg_lay_l[1] = 1390;
         ok(lay_pick(2560, 1440) == 2 && lay_pick(1920, 1080) == 1 && lay_pick(1920, 1040) == 0 && lay_pick(1600, 900) == 0 && lay_pick(0, 0) == 0
+           && lay_pick(1889,1080) == 0 && lay_pick(1890,1060) == 1 && lay_pick(2499,1440) == 1 && lay_pick(2500,1390) == 2
            && lay_pick(3440, 1440) == 2 && lay_pick(2560, 1380) == 1 && lay_pick(3840, 2160) == 2,
-           "map layout: large from 2280 x 1390, medium from 1700 x 1050, else the game's own (no window = the game's own)");
+           "map layout: large from 2500 x 1390, medium from 1890 x 1060, else the game's own (no window = the game's own)");
         cfg_layout = 1; int f1 = lay_pick(3840, 2160); cfg_layout = 3; int f3 = lay_pick(800, 600); cfg_layout = 2; int f2 = lay_pick(0, 0);
         ok(f1 == 0 && f2 == 1 && f3 == 2, "MapLayout=1 / 2 / 3: that layout whatever the window");
         /* the hook: only the map's own layout name is touched; the test process has no window and no picture check */
@@ -7166,6 +7249,20 @@ int main(int argc, char **argv)
             snprintf(want, sizeof want, "/interface/pages/main/dynamic_campaign/sector/world/%s/map_point_ammodepot_ig", keep);
             void *r = hk_pt_assign(NULL, tx, strlen(tx), wdg);
             ok(r == (void *)0x99 && !strcmp(t_pt_got, want) && keep[0], "planet picture: sector/world/<the world's type>/map_point_<reward>_<army>");
+            {
+                Brief b;
+                int old = *(int32_t *)(p31+P_RISK);
+                *(int32_t *)(p31+P_RISK) = 2;
+                brief_set(&b,p31,"Lucane Gate",bdg_of(wdg),"Moebian 6th","Regiment","Air","Arty","Fortified");
+                ok(!strcmp(b.planet,keep) && !strcmp(b.risk,"skulls2") && !strcmp(b.prize,"Forge") &&
+                   !strcmp(b.world,"Lucane Gate") && !strcmp(b.force,"Regiment") && !strcmp(b.support2,"Arty"),
+                   "map briefing: selected world, risk, reward, force and support rows");
+                *(int32_t *)(p31+P_RISK) = 3;
+                brief_set(&b,p31,NULL,"","Unknown","","","","");
+                ok(!*b.world && !*b.risk && !*b.badge && !*b.prize && !*b.force && !*b.cond &&
+                   !*b.support && !*b.support2 && !strcmp(b.unit,"Unknown"), "map briefing: no stale scouting or reward data");
+                *(int32_t *)(p31+P_RISK) = old;
+            }
             int b1 = !strcmp(bdg_of(wdg), "ammodepot_ig") && !bdg_of(wdg + 8)[0];
             hk_pt_assign(NULL, hq, strlen(hq), wdg); int hqsame = !strcmp(t_pt_got, hq);
             int b2 = !bdg_of(wdg)[0];
