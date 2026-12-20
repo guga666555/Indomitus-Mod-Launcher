@@ -236,7 +236,8 @@ ini `[Garrison]`:
 | `Secondary`, `Secondary_<id>` | 2,1,1,1,1; `Secondary_5=1,1,1,2,1` | weights none, armoured, anti-tank, artillery, anti-air; armoured is never drawn behind an armoured primary |
 
 | `AirfieldScouts` | 1 | scouts banked for a won battle on an airfield point (0.4); 0 = off |
-| `AirAssets`, `ArtilleryAssets` | -1 | enemy support assets of each kind (0.4): -1 = one for every ten map points, 0 = none |
+| `AirAssets`, `ArtilleryAssets` | -1 | enemy support assets of each kind (0.4): -1 = one for every `AssetPoints` map points, 0 = none |
+| `AssetPoints` | 10 (ini: 5) | 0.32: map points per asset when the two above are -1 (was a fixed 10) |
 | `SupportRange` | 1 | links an asset reaches from its point: 0 = only that point |
 | `SupportMove` | 50 | chance in % that an asset moves to a neighbouring point in a turn |
 
@@ -453,7 +454,7 @@ scouting on, and is emptied otherwise. No patch, no ini key.
 
 ## Relic worlds (0.24)
 Alex, Dec 14 2026: "capture a planet with a rare unit on it" -> research unlock + one free squad. `[Relics]` in the ini:
-`Chance` % (10 since Dec 15 2026, was 7) of non-HQ worlds hold one entry of the user's pool: `Pool_<regiment>` (cad / dk / ely / sl / bp / dg: 0.24c, the one with the most
+`Chance` % (20 since Dec 20 2026 (0.32), 10 since Dec 15, was 7) of non-HQ worlds hold one entry of the user's pool: `Pool_<regiment>` (cad / dk / ely / sl / bp / dg: 0.24c, the one with the most
 research points under its `prog_*_<regiment>_doctrine` rows, counted as GEM DefDoctrine counts the user's defenders), else `Pool_<army>` (own hashed roll; a relic world has no other condition,
 the others keep theirs). Battle condition 3 (`cl_cond` 3), "Relic: <unit>" (key `gem_cl_cond_relic`), badge
 `sector\badge\cond_relic.png`. The first battle the user wins there claims it: `Unlock=1` unlocks the research row

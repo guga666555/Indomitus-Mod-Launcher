@@ -228,7 +228,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define CL_VERSION "0.31"
+#define CL_VERSION "0.32"
 #define CL_VERNUM  310
 #define CL_SECT    "CampaignLink"
 #define CL_LINKS   "Links"
@@ -307,7 +307,7 @@ typedef struct { char army[12]; int n, id[MAX_DOC], w[MAX_DOC]; } GarArmy;
 static int  cfg_gar = 1, cfg_scouts = 1, cfg_hqstr = 3, cfg_mapui = 1;
 static int  cfg_airscouts = 1;                                  /* scouts banked for a won battle on an airfield point */
 /* support assets: how many (-1 = by the size of the map), reach in links, chance in % to move in a turn */
-static int  cfg_nair = -1, cfg_narty = -1, cfg_suprange = 1, cfg_supmove = 50;
+static int  cfg_nair = -1, cfg_narty = -1, cfg_suprange = 1, cfg_supmove = 50, cfg_suppts = 10;
 /* 0.18: an asset dies when its world becomes the user's; the map marks an asset's world (1 always, 2 scouted worlds only) */
 static int  cfg_supkill = 1, cfg_supbase = 2, cfg_supdef = 1;
 static int  cfg_str[3] = { 30, 45, 25 };                        /* light, standard, heavy */
@@ -505,7 +505,7 @@ static void gar_key(const char *key, const char *val)
 static void gar_defaults(void)
 {
     cfg_gar = 1; cfg_scouts = 1; cfg_hqstr = 3; cfg_mapui = 1;
-    cfg_airscouts = 1; cfg_nair = -1; cfg_narty = -1; cfg_suprange = 1; cfg_supmove = 50;
+    cfg_airscouts = 1; cfg_nair = -1; cfg_narty = -1; cfg_suprange = 1; cfg_supmove = 50; cfg_suppts = 10;
     cfg_str[0] = 30; cfg_str[1] = 45; cfg_str[2] = 25;
     memset(cfg_prim, 0xFF, sizeof cfg_prim); memset(cfg_sec, 0xFF, sizeof cfg_sec);     /* -1 = the default row */
     cfg_ngarmy = 0;
@@ -665,6 +665,9 @@ static void load_ini(const char *ini)
     if (cfg_airscouts > 9) cfg_airscouts = 9;
     cfg_nair     = (int)GetPrivateProfileIntA(CL_GAR, "AirAssets", -1, ini);
     cfg_narty    = (int)GetPrivateProfileIntA(CL_GAR, "ArtilleryAssets", -1, ini);
+    cfg_suppts   = (int)GetPrivateProfileIntA(CL_GAR, "AssetPoints", 10, ini);     /* 0.32: -1 = one per this many points */
+    if (cfg_suppts < 1) cfg_suppts = 1;
+    if (cfg_suppts > 100) cfg_suppts = 100;
     cfg_suprange = (int)GetPrivateProfileIntA(CL_GAR, "SupportRange", 1, ini);
     if (cfg_suprange < 0) cfg_suprange = 0;
     if (cfg_suprange > 8) cfg_suprange = 8;
@@ -3122,7 +3125,7 @@ static void sup_nb_add(int i, int b)
 static int sup_count(int kind)
 {
     int n = kind ? cfg_narty : cfg_nair;
-    if (n < 0) { n = (g_npt + 5) / 10; if (n < 1) n = 1; }      /* by the size of the map: one for every ten points */
+    if (n < 0) { n = (g_npt + cfg_suppts / 2) / cfg_suppts; if (n < 1) n = 1; }      /* by the size of the map: one per AssetPoints points (0.32; was ten) */
     return n > MAX_ASSET ? MAX_ASSET : n;
 }
 /* 0.18: destroyed in a battle that began before this played-games count */
@@ -5432,9 +5435,9 @@ static void install(void)
             an += (size_t)snprintf(arm + an, sizeof arm - an, "%c%d:%d", k ? ',' : '=', cfg_garmy[i].id[k], cfg_garmy[i].w[k]);
     }
     logf_("garrisons: installed | risk / reward jump exe+0x%llX -> exe+0x%llX | Strength=%d,%d,%d HQStrength=%d ScoutsPerTurn=%d AirfieldScouts=%d | "
-          "support assets: AirAssets=%d ArtilleryAssets=%d (-1 = one for every ten map points) SupportRange=%d SupportMove=%d AssetCapture=%d AssetBases=%d AssetBasesDefence=%d | doctrines: %s | store %s",
+          "support assets: AirAssets=%d ArtilleryAssets=%d (-1 = one for every %d map points) SupportRange=%d SupportMove=%d AssetCapture=%d AssetBases=%d AssetBasesDefence=%d | doctrines: %s | store %s",
           OFF(g_site_risk), OFF(f_risk), cfg_str[0], cfg_str[1], cfg_str[2], cfg_hqstr, cfg_scouts, cfg_airscouts,
-          cfg_nair, cfg_narty, cfg_suprange, cfg_supmove, cfg_supkill, cfg_supbase, cfg_supdef, arm, g_garDir[0] ? g_garDir : "none");
+          cfg_nair, cfg_narty, cfg_suppts, cfg_suprange, cfg_supmove, cfg_supkill, cfg_supbase, cfg_supdef, arm, g_garDir[0] ? g_garDir : "none");
     }
     /* the map screen: since 0.7 also without garrisons (world names, storms) */
     int ui = 0;
@@ -6989,7 +6992,11 @@ int main(int argc, char **argv)
             ok(g_sup_n[0] == 0 && g_sup_n[1] == 5, "AirAssets=0, ArtilleryAssets=5");
             cfg_nair = 400; sup_update(t_ses);
             ok(g_sup_n[0] == MAX_ASSET, "a silly number is capped");
-            cfg_nair = -1; cfg_narty = -1; sup_update(t_ses);
+            cfg_nair = -1; cfg_narty = -1; cfg_suppts = 5; sup_update(t_ses);
+            ok(g_sup_n[0] == ((g_npt + 2) / 5 < 1 ? 1 : (g_npt + 2) / 5 > MAX_ASSET ? MAX_ASSET : (g_npt + 2) / 5) && g_sup_n[1] == g_sup_n[0],
+               "AssetPoints=5: -1 = one asset of each kind per five map points");
+            cfg_suppts = 10; sup_update(t_ses);
+            ok(g_sup_n[0] == ((g_npt + 5) / 10 < 1 ? 1 : (g_npt + 5) / 10 > MAX_ASSET ? MAX_ASSET : (g_npt + 5) / 10), "AssetPoints=10: one per ten map points, as before 0.32");
             /* 0.18: an asset's own world, and what taking it does */
             {
                 char pn[40];
