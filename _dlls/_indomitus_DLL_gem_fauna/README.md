@@ -1,4 +1,13 @@
-# GEM Fauna 0.14.10
+# GEM Fauna 0.15.3
+
+0.15.3 (Dec 20 2026, merge of Guga's 0.15.2 and Alex's 0.14.9 / 0.14.10, which were both made from 0.14.8; offline tests OK, NOT run in game):
+- the two per-def caches (`is_fauna`, dodge size) keep 0.15.1's one atomic word per slot {def, answer} AND 0.14.9's props
+  signature (`prop_sig`) next to it: a hit needs the word's def and the same props vector; the word is cleared before the
+  signature is written and set after it. `def_cache_test` (0.15.1, threads) and `soldier_flee_test` (0.14.9, a def reloaded
+  at a known address) both pass.
+- 0.14.10's items are in: the vehicle panel's kept widget pointers are looked up again per newly selected unit; a too long
+  ini value is cut.
+- 0.14.9's stack-overflow line in the crash log is in.
 
 0.14.10 (Dec 17 2026, dll QC small items, cleared by Alex; offline tests OK, NOT run in game):
 - vehicle panel: the kept widget pointers (health / stamina rows, the hidden speed row) are looked up again for every newly selected unit. A panel
@@ -44,6 +53,8 @@ fails only turns its feature off (see `gem_fauna.log`).
 | AI-controlled fauna do not contact (ram / crush / push) allied units - enemies and neutrals only | `fauna_ai_ally_contact`, `fauna_ai_ally_contact_vehicles` | **simulation** |
 | AI fauna get out of the way of bigger moving units (`{props "fauna_size<N>"}`), like soldiers dodge vehicles | `fauna_dodge*`, `fauna_size_prop` | **simulation** |
 | soldiers do not get out of the way of small fauna: `fauna_size1` and `fauna_size2` no longer make a soldier run aside like a vehicle does (0.14.0) | `fauna_soldier_flee_min_size=3` | **simulation** |
+| killing a small fauna counts as an **infantry kill**, not a vehicle kill: the killer's man kill counter and the experience of a man kill (1 instead of 5), and the infantry block of the multiplayer statistics tabs (0.15.0) | `fauna_kill_as_man`, `fauna_kill_as_man_max_size=3`, `fauna_size_prop` | **simulation** + statistics |
+| foot fauna: the **weapons no longer drive the unit's engine FSM** - aim / fire / recoil / reload requests are answered as for a unit without an FSM, so a multi-weapon fauna (carnifex) keeps its aim, turns its body and fires like a track fauna; legs, idle, death and script requests still use the FSM (0.15.2) | `fauna_fsm_weapons`, `fauna_fsm_weapons_debug` | **simulation** |
 | `{extender "vitality"}` (Health) on a wheel/track/human_carrier chassis no longer kills the game (any unit, not only fauna) | `vitality_any_chassis` | **simulation** |
 | diagnostics | `crash_log`, `ui_debug`, `fauna_sprint_debug`, `fauna_dc_trace` (off) | - |
 
@@ -91,7 +102,12 @@ src/fx/contact.c    find_contact / install_contact: the direct-control collision
                     install_dc_trace: the contact trace (diagnostics, off by default)
 src/fx/dodge.c      find_dodge / install_dodge: the vehicle brain's crush condition by size (AI fauna dodge bigger
                     units); find_soldier_flee / install_soldier_flee: the soldier crush scanner's threat test (0.14.0)
-src/fx/main.c       init order: tag ctor + prop cond -> squads (sim: elect, formation) -> pace + sprint -> vitality -> bandages -> UI
+src/fx/kills.c      find_kill_credit / install_kill_credit: Actor's kill credit (kill counters + experience);
+                    find_kill_stats / install_kill_stats: Scene::Stats::eCasualtyProcessor (multiplayer tabs). A small
+                    fauna is handed to both as a stand-in unit with human class bits (0.15.0)
+src/fx/fsmweapons.c find_fsm_weapons / install_fsm_weapons: eAimer::AimingState and eFsm::Request entry hooks - a fauna with an
+                    active FSM gets the no-FSM weapon behaviour (0.15.2); FSM -> owner offset calibrated at run time
+src/fx/main.c       init order: tag ctor + prop cond -> squads (sim: elect, formation) -> pace + sprint -> kills -> fsm weapons -> vitality -> bandages -> UI
                     (+ stamina fields, head icon) -> box select (+ box create) -> icon height
 src/fx/test_main.c  FX_TEST main
 ```
@@ -695,7 +711,134 @@ unit is no threat. What does not change:
 `soldier flee: a soldier does not get out of the way of fauna ...` the first 8 times the rule decides.
 `tests/soldier_flee_test.c` checks the rule on fake units with the real `dodge.c` and `fauna.c`.
 
+## Foot fauna weapons off the engine FSM (0.15.2) - how it works
+
+Report (Dec 16 2026): an AI carnifex (foot chassis, two devourers + claws, or a cannon + claws) snaps between
+targets, takes its aim off before shots and never settles on one weapon; the same unit on a track chassis is fine.
+
+The engine side, read in the 1.069 editor (`claude/gem-fauna-foot-fsm-multiweapon-aim.md` and the follow-up note):
+
+- A foot-chassis fauna has an engine FSM (`{FSM "Animal"}` = a trimmed `human_fsm`). One FSM per unit; a soldier
+  holds one weapon, a carnifex has two or three, and each weapon drives the machine on its own:
+  - `eAimer::AimingState` (standing): requests `aim` (mode 1, priority 20) and answers 3 only while the current state
+    carries the weapon's can-aim tag; otherwise 5, and `eAimer` slot 9 computes no aim at all -> the "aimed" flag of the
+    weapon is lost, the aim IK is released after `RestoreIKTime`.
+  - `eBulletShooter::FireNow`: each shot requests `fire` (owner label "fire") then `recoil` (priority 30);
+    `stand_fire` -> `stand_recoil` -> transit `stand_aim`. While the owner label is "fire", requests labelled "none"
+    (aim, rotate, move) are neither processed nor marked reached.
+  - `eAmmo::Quant`: every reload requests `reload` (priority 35, beats everything) -> `stand_reload`, whose transit is
+    `stand`: no aim tag, no can-aim -> every weapon back to 5 -> `aim` again (`stand_aim_prepare` -> `stand_aim`), and
+    the weapon's aim time (`props +0x153C`) starts over.
+  - `eChassisFoot::PerformRotate`: a body turn over 30 degrees needs `Request(mode 2, "rotate")` answered true; only
+    `stand`, `stand_aim`, `stand_holdback_in` and `walk` carry `rotate`. While any weapon holds the FSM in fire / recoil /
+    reload the body does not turn (small turns under the chassis threshold are applied directly).
+  - The vehicle brain answers an aimer status 7 (target outside the bone arc) with an `eRotate` order towards the
+    FIRST weapon in the list that says 7 - with three weapons on three targets, the order target flips.
+- Devourers reload often and the three weapons fire out of step, so the FSM is pulled through those states all the
+  time: aim 3 -> 5 -> 3 for every weapon, re-aim delays, stalled turns, order target flips. The can-aim tags written
+  into `stand_fire` / `stand_recoil` on Dec 16 closed one gap (shots) and not the others (reload -> stand, rotate).
+- Track / wheel / human_carrier fauna have no engine FSM: `eFsm::Request` returns 1 at once for them (`fsm+0x670`
+  inactive) and `AimingState` answers 3 before any tag test. That is the behaviour the fix gives foot fauna.
+- **Taking the `{FSM "Animal"}` block out of `40k_fauna.inc` is not an option** (tried Dec 18 23:31, editor crash at
+  exe+0x6DE7FB in `eChassisFoot::RequestMode`): the `foot` chassis class answers its "uses an FSM" virtual (vtable
+  +0x258, exe+0x6DF280) with a constant true and then reads the FSM's current state (`fsm+0x9F0`, NULL without a block)
+  without testing the active byte. The no-FSM fallback in that code belongs to a sibling chassis class (second foot-type
+  vtable exe+0xF64190, whose virtual answers false), not to `foot`. Hence the DLL route, which keeps the FSM.
+
+What the DLL does (`src/fx/fsmweapons.c`), only for a fauna (fauna prop) whose FSM is active:
+
+- `eAimer::AimingState` (5-byte entry hook): the engine's two non-FSM refusals are kept (`shooter` slot 9 false =
+  burst in progress -> 5; `weaponry+0x86` disabled -> 5), the aimer's request flag is cleared as the engine does, then
+  3. No `aim` request, no can-aim test, no moving-unit test (every mod fauna weapon carries `shoot_walking_manual`
+  anyway, and a track fauna has none of these tests either).
+- `eFsm::Request` (5-byte entry hook): a request whose caller name (the 4th argument, a static string:
+  `eAimer::AimingState`, `eAimer::QuantHoldback`, `eBulletShooter::FireNow` / `Firing`, `eThrowingShooter::Firing`,
+  `eAmmo::Quant`, `eWeaponry::WeaponPrepare`) starts with one of those class prefixes is answered 1 - what an inactive
+  FSM answers for every mode - and never reaches the state machine. `eChassisFoot::*` (move, rotate, switch-move,
+  movement type), `eFsmHandler::RequestIdle`, `eFsmRequest::Exec` / `eFsmRequestCommand::Execute` (scripts),
+  `ePlayAnimation` and all human code pass through. Humans are never fauna.
+- So the foot fauna's FSM only ever stands, walks, idles or dies; `stand` and `walk` both carry `rotate`, so the body
+  can always turn; reload, fire and recoil run on the weapon's own timers as on a tank. Same effect as writing the
+  aim / can-aim / fire / recoil tags on every stand and walk state of `fauna_fsm` ("test B" of Dec 16), but for every
+  fauna FSM, and without data edits.
+
+Finders: `AimingState` from its own name string (`find_cstr("eAimer::AimingState")` -> the `lea r9` -> `func_of`), and
+its first instructions give the offsets (aimer->weapon +0x10, weapon->entity +0x90, weapon->shooter +0xB8 and its
+slot 9, entity->fsm +0xDB8, the FSM active byte +0x670, entity->weaponry +0xDD8 and its flag +0x86, the aimer flag
++0xB0; identical bytes in the three 1.069 exes). `eFsm::Request` = the function that builds `"eFsm::Request - %s"`
+and tests that active byte in its first 0x30 bytes (the exit-request helper builds the same string and does not).
+The FSM -> owner entity offset (+0x690) is not in any of that code, so it is calibrated at run time: on the first
+`AimingState` call of any unit with an active FSM (a human does), the one qword in the FSM equal to the entity; zero
+or several matches = the feature stays idle and says so. Before calibration, and when it fails, both hooks pass
+everything to the engine (all or nothing). Known limits: a fauna weapon tagged `rocketlauncher` would never fire
+on a foot chassis (`FireNow` wants the FSM in an aim-tagged state for that tag); a weapon with `{states {prepare}}`
+would never aim (`eWeaponry::Quant` decides status 8 by a tag test) - neither exists among the mod's fauna.
+
+Test: `tests/fsm_weapons_test.c` (fake unit through both hooks: calibration, fauna / human / inactive FSM, which
+callers are filtered); the offline check runs `find_fsm_weapons` on every exe and checks both prologues relocate.
+
+## Small fauna count as infantry kills (0.15.0)
+
+Fauna are vehicle-class units, so killing one was booked as a vehicle kill everywhere. Two places in the engine split a
+kill into "man" and "vehicle", both by the victim's class bits (`[unit+0x30]`: bit 3 = vehicle, bit 2 = human):
+
+1. **The kill credit** - `Actor`'s virtual at vtable `+0x1F8` (`eActor` and `eHuman` share the same code: game
+   `exe+0x805FB0`, editor `exe+0x67FF30`, server `exe+0x618DB0` on 1.069), called on the killer with the dead unit:
+   - it bumps the killer's own counters, `[[killer+0x1178]+8]` for a vehicle and `+4` for a man - the two numbers the
+     kill-counter UI shows - and raises the counter event;
+   - then it hands the kill to the experience award (vtable `+0x200`) with a fixed amount: **man 1**, def
+     `{props "cannon"}` 10, `{props "tank"}` 15, **any other vehicle 5**. The award adds it to `[[killer+0x1178]+0xC]`,
+     the veterancy experience (for a vehicle killer, split among its crew).
+2. **The multiplayer statistics** - `Scene::Stats::eCasualtyProcessor` slot 4 (game `exe+0xA75450`, editor
+   `exe+0x8F5920`, server `exe+0x8864C0`). On a destroy event it picks the block of counters by the same bits - the
+   record's man block at `+0x0C`, the vehicle block at `+0x30`, each holding kills, ally kills, own, losses and one
+   counter per damage kind - and then decides kill / ally kill / loss from the player bytes. This is what the
+   multiplayer tabs show.
+
+Both are hooked (the kill credit with a 5-byte inline hook, because the same code sits in two vtables; the statistics
+with a vtable slot swap). For a fauna whose def has `{props "fauna_size<N>"}` with N at most
+`fauna_kill_as_man_max_size` (default 3, so sizes 1, 2 and 3) the engine is handed, **for that one call**, a stand-in
+unit whose class bits say "human" - carrying the real unit's player byte for the statistics. The engine itself then
+books the man counter, the man experience and the man block, and everything else about the kill (who is credited, the
+kill log, the events, the loss side) stays the engine's.
+
+Nothing else of the victim is read on either path - the kill credit reads the class bits, the award the same bits, the
+statistics the bits and the player byte - so no engine state is changed and the real unit is never written to. What does
+not change: bigger fauna, fauna without a size prop, and every real vehicle; a unit that carries both class bits.
+
+Because a fauna lost is classified by the same function, a small fauna of your own also counts in the infantry block of
+the statistics (infantry lost), not the vehicle one.
+
+The decision comes from the def's props only, so with the same payload every peer of a network game counts the same;
+`fauna_kill_as_man=0` turns both hooks off. The log says `kill as man: ...` the first 8 times each rule decides.
+`tests/kill_as_man_test.c` checks both rules on fake units with the real `kills.c`.
+
 ## History
+- 0.15.2 - Dec 19 2026: **foot fauna weapons off the engine FSM.** A fauna with a foot chassis and an active FSM
+  gets the weapon side of a unit without one: `eAimer::AimingState` answers 3 (after the engine's own shooter /
+  weaponry refusals) and the FSM requests of `eAimer` / `eBulletShooter` / `eThrowingShooter` / `eAmmo` / `eWeaponry`
+  are answered 1 without reaching the state machine (two 5-byte entry hooks). Cause of the Dec 16 "snapping carnifex":
+  two or three weapons driving one soldier FSM (aim / fire + recoil / reload -> stand) so every weapon's aim status
+  flickered, reload of any weapon re-started every aim, body turns over 30 degrees waited for a `rotate` state and the
+  brain's eRotate target flipped between weapons. New `src/fx/fsmweapons.c`, `tests/fsm_weapons_test.c`, ini keys
+  `fauna_fsm_weapons`, `fauna_fsm_weapons_debug`. Not yet run in the game.
+- 0.15.1 - Dec 18 2026 (code review): **the two per-def caches can no longer hand out another def's answer.**
+  `is_fauna` keeps "is this def fauna" in a 64-slot cache and `def_size_info` keeps a def's size / never-dodge / tank
+  props in another. A slot was several fields (`{def, yes}`, `{def, size, never, tank}`) written one after the other,
+  and `is_fauna` runs on two threads (the simulation, and the UI for the panels and the squad strip): a thread that had
+  just matched the def of a slot could read the answer the other thread was writing there for a different def. One
+  call then saw a fauna as a vehicle or the reverse - on one machine only, so in a network game also a way to
+  desync. A slot is now one 64-bit word (the def pointer with the answer packed into its unused bits) that is read
+  once and written once. Nothing else changes: same answers, same slots, no new ini key. New
+  `tests/def_cache_test.c`: 400 defs on the 64 slots, then two threads on two defs that share a slot - the 0.15.0
+  code gives hundreds of thousands of wrong answers there in two seconds, 0.15.1 none.
+- 0.15.0 - Dec 17 2026: **small fauna count as infantry kills.** A fauna with `{props "fauna_size1..3"}`
+  (`fauna_kill_as_man_max_size`) is booked as a man kill instead of a vehicle kill in both places the engine splits
+  kills: the killer's kill counter and veterancy experience (`Actor`'s kill credit, 5-byte inline hook) and the
+  multiplayer statistics tabs (`Scene::Stats::eCasualtyProcessor` slot 4, vtable hook). Bigger fauna, fauna without a
+  size prop and real vehicles are unchanged. New `src/fx/kills.c`, `tests/kill_as_man_test.c`, ini keys
+  `fauna_kill_as_man`, `fauna_kill_as_man_max_size`. The orphan 0.14.9 files (`src/fx/wtrace.c`,
+  `tests/weapon_trace_test.c`, withdrawn and built by nothing) are still in the folder.
 - 0.14.8 - Dec 13 2026: clean-up after 0.14.7 worked in game, and the stamina bar.
   - **Stamina bar / direct-control stamina row only for fauna whose def has a vitality `{Stamina}` block**
     (`fauna_stamina`, `find_stamina_block`). The engine gives every unit 100 / 100 without one, so 0.14.7 showed a

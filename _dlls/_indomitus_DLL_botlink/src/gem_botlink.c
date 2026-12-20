@@ -189,9 +189,7 @@ typedef int     (*RelFn)(const uint8_t *player, const uint8_t *ent, uint8_t flag
 #define TC_SELF_A  0x308
 #define TC_SELF_B  0x310
 #define TC_VEC_BEG 0x318
-#define TC_VEC_END 0x320
 #define TC_SIZE    0x330
-#define TAG_SIZE   0x60
 
 #define SQ_UNITS_BEG 0x80
 #define SQ_UNITS_END 0x88

@@ -45,8 +45,6 @@ typedef int LONG;
 
 #define FX_VERSION "0.5.4"
 #define FX_NAME    "GEM MeleeChase"
-#define FX_INI     L"\\gem_meleechase.ini"
-#define FX_LOG     L"\\gem_meleechase.log"
 #define FX_SECT    L"meleechase"
 #include "mc/core.c"
 #include "mc/patch.c"

@@ -39,7 +39,6 @@
  * swaps the locked point into the aimer's target for the duration of the engine's guidance and does the drift.
  */
 #define GEM_NAME    "GEM Guidance"
-#define GEM_VERSION "1.1.17"
 #define GEM_SECT    L"guidance"
 #include "../common/gem_common.h"
 
@@ -65,7 +64,6 @@ static uint8_t *g_quantMs;                  /* ms per quant (int) */
 #define BUL_ORIGIN   0xC8    /* float3 launch origin */
 #define BUL_VEL      0xD4    /* float3 velocity, units per tick */
 #define BUL_POS      0xE0    /* float3 current position */
-#define BUL_SPEED    0xEC    /* |velocity| */
 #define BUL_WEAPON   0x128   /* weapon stuff */
 
 /* ---- finders ------------------------------------------------------------------------- */

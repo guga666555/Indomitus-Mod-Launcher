@@ -1,0 +1,180 @@
+diff -ruN a/src/README.md b/src/README.md
+--- a/src/README.md	2026-12-18 21:13:35.528664846 -0300
++++ b/src/README.md	2026-12-18 21:13:35.530929306 -0300
+@@ -1,4 +1,4 @@
+-# GEM Melee 0.1.41-g4
++# GEM Melee 0.1.41-g5
+ 
+ `gem_melee.dll` is GEM MeleeStance 0.7.42, GEM MeleeChase 0.5.4 and GEM PenFilter 0.1.1 in one engine hook DLL for Call to
+ Arms: Gates of Hell 1.069 (the Indomitus launcher payload; game, editor and dedicated server, one file for all three exes).
+@@ -937,3 +937,22 @@
+ counters add up. 18 deliberate breakages of the rule, each caught. The trace's own tests (97 checks) and the `find_shots`
+ finder on the three exes are unchanged and pass; their functions are byte-identical to g3's.
+ Not done: not built with zig, not linked, not run in game or editor, no multiplayer run.
++
++0.1.41-g5 (Dec 18 2026, Gustavo: "the fauna melee units in user_control do not chase targets even when in free move
++mode"; he tested melee-only fauna, and wants them to go after any target they have). Player charge only (`chase\mc\melee.c`
++`pc_eligible`, `pc_diag`, the gate in `vs_tick`; `chase\mc\main.c`; three `[meleechase]` keys):
++- `player_charge_max_m` (0 = any target the unit has; 0.1.40 / 0.1.41: 50 m fixed, `PC_MAX` removed).
++- `player_charge_melee_only=1`: a unit with prio 0 that has no ranged weapon (the chase module's `meleeUnit`) charges too;
++  0.1.40 / 0.1.41 needed prio 2 (`ai_prioritize_melee` prop or tag), so genestealers / hormagaunts without it never charged.
++- `player_charge_diag=300`: a `player charge refused:` line (own budget, one per unit per 3 s) for a player's melee unit with a
++  target out of reach and no charge: hold position, its own order runs, an AI order runs (with the order's vtable), too far,
++  on its hull ring. The adiag lines (300 per process) were all used up by AI units before any player unit showed.
++Engine facts used (game 1.069): brain +0x398 bits 12-13 = move mode, setter exe+0x91B980 (0 free move, 1 hold position -
++the engine's `HoldPosition()` and the panel's `icon_free_move` agree, 2 = keep to the area around the current position); a
++unit handed to a player is put on hold (exe+0x435CE9). +0x39C bit 0x1000 = user-order mode: front order = user queue (+0x40,
++count +0x88) when set, AI slot +0xF0 otherwise (exe+0x91DF00); SetAIOrder (eVehicleBrain vt +0x68, exe+0x91DB30) clears it, so
++the charge does take over from an idle player queue. The vanilla approach is AI-only (exe+0x804450, control bits == 0).
++For prio 1 / 2 units the gate gives 0.1.41's answer (200,000 random brain states); melee-only units are the only change, plus
++the distance. A simulation change: every multiplayer peer needs the same payload.
++Checked (Dec 18 2026): the chase unit compiles for Windows (zig's mingw headers, -Wall -Wextra) without warnings, same
++imports and globals as g4. Not done: not built with zig, not linked, not run in game or editor, no multiplayer run.
+diff -ruN a/src/chase/mc/main.c b/src/chase/mc/main.c
+--- a/src/chase/mc/main.c	2026-12-18 21:13:35.529385216 -0300
++++ b/src/chase/mc/main.c	2026-12-18 21:13:35.531273977 -0300
+@@ -82,6 +82,10 @@
+         if (g_turnCos < 0.0f) g_turnCos = 0.0f;
+     }
+     g_clearLine = ini_int("hull_melee_clear_fire_line", 0);                    /* gem_melee 0.1.34-g2: 0 = a fire line the engine reports blocked stays blocked */
++    g_pcMax = ini_float("player_charge_max_m", 0.0f, 0.0f, 2000.0f) * WORLD_SCALE;   /* gem_melee 0.1.41-g5: 0 = any target the unit has (0.1.40 / 0.1.41: 50 m fixed) */
++    g_pcMeleeOnly = ini_int("player_charge_melee_only", 1);                   /* gem_melee 0.1.41-g5: melee-only units without the priority prop / tag charge too */
++    g_pcDiagMax = ini_int("player_charge_diag", 300);                         /* gem_melee 0.1.41-g5: refused player charges in the log (lines per process; 0 = off) */
++    if (g_pcDiagMax < 0) g_pcDiagMax = 0;
+     g_swingTrace = ini_int("swing_trace", 1);                                 /* gem_melee 0.1.34-g3: every melee swing of a vehicle-brain unit and what the unit did after it, in the log (nothing is changed) */
+     ini_str("swing_trace_anim_tag", "sc_tp_Request_tag_mp_melee_sync_anm_is_playing", g_swingTag, sizeof g_swingTag);
+     if (g_chaseMode > 7) g_chaseMode = 2;
+diff -ruN a/src/chase/mc/melee.c b/src/chase/mc/melee.c
+--- a/src/chase/mc/melee.c	2026-12-18 21:13:35.528920828 -0300
++++ b/src/chase/mc/melee.c	2026-12-18 21:13:35.531133179 -0300
+@@ -117,6 +117,10 @@
+ static int   g_chaseAlways = 1, g_chaseMode = 2;
+ static uint32_t o_chassis, o_modeSlot;                                   /* entity -> chassis; chassis vtable byte offset of SetMovementMode */
+ static int   g_smooth = 1, g_logChase = 1;
++/* gem_melee 0.1.41-g5 player charge: [meleechase] player_charge_max_m (0 = any target the unit has), player_charge_melee_only,
++   player_charge_diag (lines per process; 0 = off) */
++static float g_pcMax = 0.0f;
++static int   g_pcMeleeOnly = 1, g_pcDiagMax = 300;
+ 
+ /* ------------------------------------------------------------------------------------ */
+ /* helpers                                                                              */
+@@ -1211,18 +1215,53 @@
+ /* gem_melee 0.1.40 player charge: the vanilla approach is AI-only (exe+0x804450 / 0x91B2B0), so a human player's melee-priority
+    fauna unit gets the same approach from the dll. Brain +0x398 & 3 = owner (0 AI), & 0x3000 == 0x1000 = hold position; explicit
+    orders: +0x39C & 0x1000 = the order deque is in use (count +0x88), else the override order at the AI order slot. */
+-#define PC_MAX   (50.0f * WORLD_SCALE)
+ #define PC_UNITS 64
+ static struct { const uint8_t *e; uint32_t ms; } g_pc[PC_UNITS];
+ static volatile LONG g_pcLogged;
+-static int pc_eligible(uint8_t *brain, uint8_t *e, int prio)
++/* gem_melee 0.1.41-g5: a reason instead of 0/1, for the player charge diagnostic. PC_OK = charge.
++   Move mode = brain +0x398 bits 12-13, the engine's setter exe+0x91B980: 0 free move, 1 hold position, 2 keep to the area
++   (game 1.069). A melee-only unit (no ranged weapon, no priority tag / prop: prio 0) charges too unless
++   player_charge_melee_only=0 (0.1.40 / 0.1.41 asked for prio 2, so genestealers / hormagaunts without the prop never charged). */
++enum { PC_OK = 0, PC_OFF, PC_AI, PC_NOT_MELEE, PC_HOLD, PC_OWN_ORDER, PC_AI_ORDER, PC_FAR, PC_RING };
++static const char *const g_pcWhy[] = { "ok", "player charge off", "AI unit", "not a melee unit (ranged priority / melee_hold, or a ranged weapon without melee priority)",
++                                       "hold position", "its own order runs", "an AI order runs", "target farther than player_charge_max_m", "on its hull ring" };
++static int pc_eligible(uint8_t *brain, uint8_t *e, int prio, int meleeUnit)
+ {
+-    if (!g_vtCircle || prio != 2 || !brain) return 0;
++    (void)e;
++    if (!g_vtCircle || !brain) return PC_OFF;
+     uint32_t m398 = *(uint32_t *)(brain + 0x398), m39c = *(uint32_t *)(brain + 0x39C);
+-    if (!(m398 & 3) || (m398 & 0x3000) == 0x1000) return 0;          /* AI unit (vanilla approaches) / hold position */
+-    if (m39c & 0x1000) { if (*(int32_t *)(brain + 0x88) > 0) return 0; }   /* the player's own order runs */
+-    else if (*(void **)(brain + o_aiOrder)) return 0;
+-    return 1;                                                        /* gem_melee 0.1.41: any vehicle-class unit (was def prop fauna_main) */
++    if (!(m398 & 3)) return PC_AI;                                    /* AI unit (vanilla approaches) */
++    if (!(prio == 2 || (prio == 0 && meleeUnit && g_pcMeleeOnly))) return PC_NOT_MELEE;
++    if ((m398 & 0x3000) == 0x1000) return PC_HOLD;                   /* hold position */
++    if (m39c & 0x1000) { if (*(int32_t *)(brain + 0x88) > 0) return PC_OWN_ORDER; }   /* the player's own order runs */
++    else if (*(void **)(brain + o_aiOrder)) return PC_AI_ORDER;
++    return PC_OK;                                                    /* gem_melee 0.1.41: any vehicle-class unit (was def prop fauna_main) */
++}
++/* gem_melee 0.1.41-g5: why a player's melee unit with a target out of reach got no charge. Own budget (player_charge_diag lines
++   per process), one line per unit per 3 s, so the AI units that fill the adiag budget cannot hide the player's. */
++#define PCD_UNITS 64
++static struct { const uint8_t *e; uint32_t ms; int why; } g_pcd[PCD_UNITS];
++static volatile LONG g_pcdLines;
++static void pc_diag(uint8_t *brain, uint8_t *e, int why, int prio, float dh, float mel)
++{
++    if (!g_logChase || g_pcDiagMax <= 0 || g_pcdLines >= g_pcDiagMax || !g_simTime || why == PC_AI || why == PC_OFF) return;
++    uint32_t now = *g_simTime;
++    EnterCriticalSection(&g_cs);
++    int k = -1, fr = -1;
++    for (int i = 0; i < PCD_UNITS; i++) { if (g_pcd[i].e == e) { k = i; break; } if (fr < 0 && !g_pcd[i].e) fr = i; }
++    if (k >= 0 && g_pcd[k].why == why && (uint32_t)(now - g_pcd[k].ms) < 3000) { LeaveCriticalSection(&g_cs); return; }
++    if (k < 0) { k = fr >= 0 ? fr : (int)(((uintptr_t)e >> 4) % PCD_UNITS); g_pcd[k].e = e; }
++    g_pcd[k].ms = now; g_pcd[k].why = why;
++    LeaveCriticalSection(&g_cs);
++    if (InterlockedIncrement(&g_pcdLines) > g_pcDiagMax) return;
++    uint32_t m398 = *(uint32_t *)(brain + 0x398), m39c = *(uint32_t *)(brain + 0x39C);
++    void *ord = *(void **)(brain + o_aiOrder);
++    const uint8_t *ovt = ord ? *(const uint8_t *const *)ord : NULL;
++    logf_("player charge refused: [%u ms] unit %p target %.1f m (reach %.1f m) - %s | prio %d, move mode %u (0 free, 1 hold, 2 area), "
++          "fire mode %u, user queue %s (%d), AI order vt %llX",
++          now, (void *)e, dh / WORLD_SCALE, mel / WORLD_SCALE, g_pcWhy[why], prio, (m398 >> 12) & 3, (m398 >> 10) & 3,
++          (m39c & 0x1000) ? "on" : "off", *(int32_t *)(brain + 0x88), ovt ? EXE_OFF(ovt) : 0ull);
++    if (g_pcdLines == g_pcDiagMax) logf_("player charge refused: player_charge_diag=%d lines reached, no more", g_pcDiagMax);
+ }
+ /* 1 = an approach order was built and set */
+ static int player_charge(uint8_t *brain, uint8_t *e, float tx, float ty, float mel, float dh)
+@@ -1298,7 +1337,8 @@
+ {
+     int dgWant = 0, dgPrio = 0; float dgAp = 0, dgMel = 0, dgRng = 0, dgDc = 0; void *dgOrd = NULL;   /* gem_melee 0.1.39 adiag */
+     int pcWant = 0; float pcX = 0, pcY = 0;                                                         /* gem_melee 0.1.40 player charge */
+-    { static volatile LONG pcSaid; if (g_vtCircle && !InterlockedExchange(&pcSaid, 1)) logf_("player charge ON (eBoundingCircle2 vtable exe+0x%llX, brain slot +0x%X, every vehicle-class unit, max %.0f m)", EXE_OFF(g_vtCircle), o_setAiOrder, PC_MAX / WORLD_SCALE); }
++    { static volatile LONG pcSaid; if (g_vtCircle && !InterlockedExchange(&pcSaid, 1)) { if (g_pcMax > 0.0f) logf_("player charge ON (eBoundingCircle2 vtable exe+0x%llX, brain slot +0x%X, every vehicle-class unit, max %.0f m, melee-only units %s)", EXE_OFF(g_vtCircle), o_setAiOrder, g_pcMax / WORLD_SCALE, g_pcMeleeOnly ? "too" : "no");
++                                                                         else logf_("player charge ON (eBoundingCircle2 vtable exe+0x%llX, brain slot +0x%X, every vehicle-class unit, any distance, melee-only units %s)", EXE_OFF(g_vtCircle), o_setAiOrder, g_pcMeleeOnly ? "too" : "no"); } }
+     t_chase = 0; t_haveV = 0; t_mel = 0; t_air = 0; t_wide = 0; t_ent = NULL; t_tgt = NULL;
+     mission_check();                                                    /* 0.5.2 */
+     uint8_t *brain = *(uint8_t **)((uint8_t *)s + o_vStateBrain);
+@@ -1386,7 +1426,13 @@
+                 if (meleeUnit && mel > 0) {                                  /* gem_melee 0.1.39 adiag */
+                     float dc = dist2d(p[0], p[1], tx, ty), dh = t_wide ? dc : tgt_dist(e, rec, tx, ty);
+                     if (dh > mel) { dgWant = 1; dgPrio = prio; dgMel = mel; dgRng = rng; dgDc = dh; }
+-                    if (dh > mel && dh <= PC_MAX && !atRing && pc_eligible(brain, e, prio)) { pcWant = 1; pcX = tx; pcY = ty; dgMel = mel; dgDc = dh; }   /* 0.1.40 */
++                    if (dh > mel) {                                                                                     /* 0.1.40; 0.1.41-g5: reasons, max distance from the ini */
++                        int why = pc_eligible(brain, e, prio, meleeUnit);
++                        if (why == PC_OK && g_pcMax > 0.0f && dh > g_pcMax) why = PC_FAR;
++                        if (why == PC_OK && atRing) why = PC_RING;
++                        if (why == PC_OK) { pcWant = 1; pcX = tx; pcY = ty; dgMel = mel; dgDc = dh; }
++                        else pc_diag(brain, e, why, prio, dh, mel);
++                    }
+                 }
+                 if (prio != 1 && mel > 0 && *cur < 0) {
+                     float d = t_wide ? dist2d(p[0], p[1], tx, ty) : tgt_dist(e, rec, tx, ty), back = receding(p[0], p[1], tx, ty, vx, vy);   /* gem_melee 0.1.10; 0.1.27: the centre with the hull ring */
+diff -ruN a/src/core/core.h b/src/core/core.h
+--- a/src/core/core.h	2026-12-18 21:13:35.529454881 -0300
++++ b/src/core/core.h	2026-12-18 21:13:35.531326415 -0300
+@@ -10,7 +10,7 @@
+ #include <stdarg.h>
+ 
+ #define GEM_MELEE_NAME     "GEM Melee"
+-#define GEM_MELEE_VERSION  "0.1.41-g4"
++#define GEM_MELEE_VERSION  "0.1.41-g5"
+ #define GEM_MELEE_DLL      "gem_melee.dll"
+ #define GEM_MELEE_MODULES  "stance 0.7.42, chase 0.5.4, pen 0.1.1"
+ 
+diff -ruN a/src/gem_melee.ini b/src/gem_melee.ini
+--- a/src/gem_melee.ini	2026-12-18 21:13:35.529562612 -0300
++++ b/src/gem_melee.ini	2026-12-18 21:13:35.531440168 -0300
+@@ -643,6 +643,18 @@
+ ; gem_melee 0.1.34-g3: an entity tag the swing lines report as on / off at each of the three samples - the tag the mod's
+ ; fauna scripts set when the melee animation starts. Read for the log only. Empty = not looked at.
+ swing_trace_anim_tag=sc_tp_Request_tag_mp_melee_sync_anm_is_playing
++; gem_melee 0.1.41-g5 (Gustavo, Dec 18 2026: "the fauna melee units in user_control do not chase targets even when in free
++; move mode"). The player charge (0.1.40): the engine's own approach is for AI units only, so a human player's melee unit
++; that is not on hold position (free move or area mode) and runs no order of its own gets an approach order to its target
++; from the dll. player_charge_max_m = farthest target it goes after, in metres; 0 = any target the unit has (its sight
++; decides). 0.1.40 / 0.1.41 used 50, fixed.
++player_charge_max_m=0
++; 1 = a melee-only unit (no ranged weapon) charges even without the ai_prioritize_melee prop / tag (genestealers,
++; hormagaunts). 0 = only melee-priority units, as 0.1.40 / 0.1.41. Units in ranged stance (melee_hold) never charge.
++player_charge_melee_only=1
++; lines per process of 'player charge refused:' - a player's melee unit with a target out of reach that got no charge, and
++; why (hold position, its own order runs, an AI order runs, too far, ...), at most one per unit per 3 s. 0 = no such lines.
++player_charge_diag=300
+ ; gem_melee 0.1.28 (Alex, Dec 1 2026: "vehicles doing melee actions that disable their chassis still slide forwards with
+ ; inertia"): 1 = a tracked-chassis walker (dreadnought, Knight, stalk tank) whose chassis is switched off ({chassis_work 0})
+ ; while it carries one of chassis_halt_tags stops in that same tick: speed, turn rate, velocity and the engine's roll-on

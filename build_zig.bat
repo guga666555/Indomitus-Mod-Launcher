@@ -1,5 +1,5 @@
 @echo off
-REM Builds "Indomitus Launcher.exe" with zig (clang + mingw-w64 bundled). Needs no Visual Studio
+REM Builds "Invictus Launcher.exe" with zig (clang + mingw-w64 bundled). Needs no Visual Studio
 REM and no Python: if zig is not found it downloads the portable zig 0.14.0 zip from ziglang.org
 REM (about 80 MB, once) into the zig\ folder next to this file. Everything is logged to build_zig.log.
 REM
@@ -8,7 +8,7 @@ REM   build_zig.bat dev    -> dev build: also loads dlls\*.dll next to the exe, 
 
 REM Re-launch inside a console window that stays open no matter what happens.
 if "%~1"=="__inner" goto :inner
-start "Indomitus Launcher build" cmd /k ""%~f0" __inner %~1"
+start "Invictus Launcher build" cmd /k ""%~f0" __inner %~1"
 exit /b
 
 :inner
@@ -17,7 +17,7 @@ cd /d "%~dp0"
 set "LOG=%~dp0build_zig.log"
 echo build started %date% %time% (mode: %MODE%) > "%LOG%"
 echo.
-echo === Indomitus Launcher build (%MODE%) ===
+echo === Invictus Launcher build (%MODE%) ===
 echo folder: %~dp0
 
 set "ZIG_URL=https://ziglang.org/download/0.14.0/zig-windows-x86_64-0.14.0.zip"
@@ -118,9 +118,9 @@ if not exist launcher\version.rc echo // no version info: tools\update_sign.exe 
 del tools\update_sign.pdb tools\update_sign.lib >nul 2>&1
 
 set CXX=%ZIGCMD% c++ -target x86_64-windows-gnu -O2 -std=c++17 -DUNICODE -D_UNICODE
-set "OUT=Indomitus Launcher.exe"
+set "OUT=Invictus Launcher.exe"
 if "%MODE%"=="dev" set CXX=%CXX% -DDEV_BUILD
-if "%MODE%"=="dev" set "OUT=Indomitus Launcher DEV.exe"
+if "%MODE%"=="dev" set "OUT=Invictus Launcher DEV.exe"
 set LIBS=-lshlwapi -lpsapi -lshell32 -ladvapi32 -luser32 -lgdi32 -lmsimg32 -lwinmm -lbcrypt -lwinhttp -lkernel32
 
 echo.
@@ -161,22 +161,22 @@ echo   + %PF%  [%PH:~0,12%]
 goto :eof
 
 :release_files
-REM ---- dist\release\ = what you upload for the auto-updater: Indomitus.exe + update.ini (signed manifest).
+REM ---- dist\release\ = what you upload for the auto-updater: Invictus.exe + update.ini (signed manifest).
 REM      update.ini is only written when update_exe_url= is set in gem_launcher.ini.
 if not exist dist\release mkdir dist\release
 if exist dist\release\update.ini del dist\release\update.ini
-if exist dist\release\Indomitus.exe del dist\release\Indomitus.exe
-if exist dist\release\Indomitus.exe goto :release_locked
-copy /y "dist\%OUT%" dist\release\Indomitus.exe >nul
-if not exist dist\release\Indomitus.exe goto :release_locked
+if exist dist\release\Invictus.exe del dist\release\Invictus.exe
+if exist dist\release\Invictus.exe goto :release_locked
+copy /y "dist\%OUT%" dist\release\Invictus.exe >nul
+if not exist dist\release\Invictus.exe goto :release_locked
 if not exist tools\update_sign.exe echo   ! tools\update_sign.exe is missing - update.ini was NOT written
 if not exist tools\update_sign.exe goto :eof
-tools\update_sign.exe sign dist\release\Indomitus.exe launcher\settings.gen.ini dist\release\update.ini launcher\update_pubkey.h
+tools\update_sign.exe sign dist\release\Invictus.exe launcher\settings.gen.ini dist\release\update.ini launcher\update_pubkey.h
 if errorlevel 1 echo   ! update.ini was NOT written - see the message above
 goto :eof
 
 :release_locked
-echo   ! dist\release\Indomitus.exe is locked by another program - close it; nothing in dist\release was updated
+echo   ! dist\release\Invictus.exe is locked by another program - close it; nothing in dist\release was updated
 echo release files locked >> "%LOG%"
 goto :eof
 

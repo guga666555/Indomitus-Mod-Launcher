@@ -78,6 +78,11 @@ static void init(HMODULE self)
     ini_str("fauna_dodge_never_prop", g_dodgeNeverProp, g_dodgeNeverProp, sizeof g_dodgeNeverProp);
     g_fleeMinSize = ini_int("fauna_soldier_flee_min_size", 3);
     if (g_fleeMinSize < 1) g_fleeMinSize = 1; if (g_fleeMinSize > DODGE_SIZES + 1) g_fleeMinSize = DODGE_SIZES + 1;
+    g_wantFsmWeapons = ini_int("fauna_fsm_weapons", 1);
+    g_fsmWeaponsDebug = ini_int("fauna_fsm_weapons_debug", 0);
+    g_wantKillMan = ini_int("fauna_kill_as_man", 1);
+    g_killManMaxSize = ini_int("fauna_kill_as_man_max_size", 3);
+    if (g_killManMaxSize < 0) g_killManMaxSize = 0; if (g_killManMaxSize > DODGE_SIZES) g_killManMaxSize = DODGE_SIZES;
     ini_str("fauna_size_prop", g_sizePropPrefix, g_sizePropPrefix, sizeof g_sizePropPrefix);
     ini_str("dc_health_icon", g_dcHpIcon, g_dcHpIcon, sizeof g_dcHpIcon);
     ini_str("dc_stamina_icon", g_dcStIcon, g_dcStIcon, sizeof g_dcStIcon);
@@ -199,6 +204,33 @@ static void init(HMODULE self)
         if (!g_okFlee) logf_("soldiers and small fauna       OFF (engine code not recognised - soldiers get out of the way of every fauna)");
         else logf_("soldiers and small fauna       ON (soldiers do not get out of the way of fauna with props \"%s1\"..\"%s%d\"; no size prop, bigger fauna and vehicles: as the engine does)",
                    g_sizePropPrefix, g_sizePropPrefix, g_fleeMinSize - 1);
+    }
+
+    /* simulation + statistics: a small fauna is booked as an infantry kill, not a vehicle kill - the unit's own kill
+       counters and veterancy experience (kill credit) and the multiplayer statistics (casualty processor) */
+    if (!g_wantKillMan || g_killManMaxSize < 1)
+        logf_("small fauna count as infantry  off (ini: every fauna stays a vehicle kill, as the engine does)");
+    else {
+        g_okCreditFind = find_kill_credit();
+        g_okKillMan = g_okCreditFind && install_kill_credit();
+        g_okCasFind = find_kill_stats();
+        g_okKillStats = g_okCasFind && install_kill_stats();
+        logf_("small fauna count as infantry  %s (fauna with props \"%s1\"..\"%s%d\"; bigger fauna, fauna without a size prop and real vehicles stay vehicle kills)",
+              g_okKillMan || g_okKillStats ? "ON" : "OFF", g_sizePropPrefix, g_sizePropPrefix, g_killManMaxSize);
+        logf_("  veterancy (kill counter, experience) %s", g_okKillMan ? "ON (man counter, and the man experience instead of the vehicle one)"
+              : g_okCreditFind ? "OFF (the kill credit hook did not install)" : "OFF (engine code not recognised)");
+        logf_("  multiplayer statistics               %s", g_okKillStats ? "ON (infantry block: kills, ally kills and losses)"
+              : g_okCasFind ? "OFF (the casualty statistics hook did not install)" : "OFF (engine code not recognised - the server/game counts them as vehicles)");
+    }
+
+    /* simulation: foot fauna - the weapons no longer drive the unit's engine FSM (aim / fire / recoil / reload requests
+       answered as for a unit without an FSM; legs, idle, death and script requests untouched) */
+    if (!g_wantFsmWeapons) logf_("foot fauna weapons off the FSM off (ini: weapons keep driving the fauna's FSM, as the engine does)");
+    else {
+        g_okFsmWeapons = find_fsm_weapons() && install_fsm_weapons();
+        logf_("foot fauna weapons off the FSM %s", g_okFsmWeapons
+              ? "ON (eAimer::AimingState answers 3 for a fauna with an active FSM; eFsm::Request from eAimer / eBulletShooter / eThrowingShooter / eAmmo / eWeaponry answered 1 for it - the FSM only stands, walks, idles, dies)"
+              : "OFF (engine code not recognised or hook not installed, see above)");
     }
 
     g_okVit = find_vitality();

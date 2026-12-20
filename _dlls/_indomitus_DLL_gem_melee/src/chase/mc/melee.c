@@ -117,6 +117,10 @@ static int   g_pursue = 1, g_okClose;
 static int   g_chaseAlways = 1, g_chaseMode = 2;
 static uint32_t o_chassis, o_modeSlot;                                   /* entity -> chassis; chassis vtable byte offset of SetMovementMode */
 static int   g_smooth = 1, g_logChase = 1;
+/* gem_melee 0.1.41-g5 player charge: [meleechase] player_charge_max_m (0 = any target the unit has), player_charge_melee_only,
+   player_charge_diag (lines per process; 0 = off) */
+static float g_pcMax = 0.0f;
+static int   g_pcMeleeOnly = 1, g_pcDiagMax = 300;
 
 /* ------------------------------------------------------------------------------------ */
 /* helpers                                                                              */
@@ -1213,18 +1217,53 @@ static void log_no_melee(uint8_t *e)
 /* gem_melee 0.1.40 player charge: the vanilla approach is AI-only (exe+0x804450 / 0x91B2B0), so a human player's melee-priority
    fauna unit gets the same approach from the dll. Brain +0x398 & 3 = owner (0 AI), & 0x3000 == 0x1000 = hold position; explicit
    orders: +0x39C & 0x1000 = the order deque is in use (count +0x88), else the override order at the AI order slot. */
-#define PC_MAX   (50.0f * WORLD_SCALE)
 #define PC_UNITS 64
 static struct { const uint8_t *e; uint32_t ms; } g_pc[PC_UNITS];
 static volatile LONG g_pcLogged;
-static int pc_eligible(uint8_t *brain, uint8_t *e, int prio)
+/* gem_melee 0.1.41-g5: a reason instead of 0/1, for the player charge diagnostic. PC_OK = charge.
+   Move mode = brain +0x398 bits 12-13, the engine's setter exe+0x91B980: 0 free move, 1 hold position, 2 keep to the area
+   (game 1.069). A melee-only unit (no ranged weapon, no priority tag / prop: prio 0) charges too unless
+   player_charge_melee_only=0 (0.1.40 / 0.1.41 asked for prio 2, so genestealers / hormagaunts without the prop never charged). */
+enum { PC_OK = 0, PC_OFF, PC_AI, PC_NOT_MELEE, PC_HOLD, PC_OWN_ORDER, PC_AI_ORDER, PC_FAR, PC_RING };
+static const char *const g_pcWhy[] = { "ok", "player charge off", "AI unit", "not a melee unit (ranged priority / melee_hold, or a ranged weapon without melee priority)",
+                                       "hold position", "its own order runs", "an AI order runs", "target farther than player_charge_max_m", "on its hull ring" };
+static int pc_eligible(uint8_t *brain, uint8_t *e, int prio, int meleeUnit)
 {
-    if (!g_vtCircle || prio != 2 || !brain) return 0;
+    (void)e;
+    if (!g_vtCircle || !brain) return PC_OFF;
     uint32_t m398 = *(uint32_t *)(brain + 0x398), m39c = *(uint32_t *)(brain + 0x39C);
-    if (!(m398 & 3) || (m398 & 0x3000) == 0x1000) return 0;          /* AI unit (vanilla approaches) / hold position */
-    if (m39c & 0x1000) { if (*(int32_t *)(brain + 0x88) > 0) return 0; }   /* the player's own order runs */
-    else if (*(void **)(brain + o_aiOrder)) return 0;
-    return 1;                                                        /* gem_melee 0.1.41: any vehicle-class unit (was def prop fauna_main) */
+    if (!(m398 & 3)) return PC_AI;                                    /* AI unit (vanilla approaches) */
+    if (!(prio == 2 || (prio == 0 && meleeUnit && g_pcMeleeOnly))) return PC_NOT_MELEE;
+    if ((m398 & 0x3000) == 0x1000) return PC_HOLD;                   /* hold position */
+    if (m39c & 0x1000) { if (*(int32_t *)(brain + 0x88) > 0) return PC_OWN_ORDER; }   /* the player's own order runs */
+    else if (*(void **)(brain + o_aiOrder)) return PC_AI_ORDER;
+    return PC_OK;                                                    /* gem_melee 0.1.41: any vehicle-class unit (was def prop fauna_main) */
+}
+/* gem_melee 0.1.41-g5: why a player's melee unit with a target out of reach got no charge. Own budget (player_charge_diag lines
+   per process), one line per unit per 3 s, so the AI units that fill the adiag budget cannot hide the player's. */
+#define PCD_UNITS 64
+static struct { const uint8_t *e; uint32_t ms; int why; } g_pcd[PCD_UNITS];
+static volatile LONG g_pcdLines;
+static void pc_diag(uint8_t *brain, uint8_t *e, int why, int prio, float dh, float mel)
+{
+    if (!g_logChase || g_pcDiagMax <= 0 || g_pcdLines >= g_pcDiagMax || !g_simTime || why == PC_AI || why == PC_OFF) return;
+    uint32_t now = *g_simTime;
+    EnterCriticalSection(&g_cs);
+    int k = -1, fr = -1;
+    for (int i = 0; i < PCD_UNITS; i++) { if (g_pcd[i].e == e) { k = i; break; } if (fr < 0 && !g_pcd[i].e) fr = i; }
+    if (k >= 0 && g_pcd[k].why == why && (uint32_t)(now - g_pcd[k].ms) < 3000) { LeaveCriticalSection(&g_cs); return; }
+    if (k < 0) { k = fr >= 0 ? fr : (int)(((uintptr_t)e >> 4) % PCD_UNITS); g_pcd[k].e = e; }
+    g_pcd[k].ms = now; g_pcd[k].why = why;
+    LeaveCriticalSection(&g_cs);
+    if (InterlockedIncrement(&g_pcdLines) > g_pcDiagMax) return;
+    uint32_t m398 = *(uint32_t *)(brain + 0x398), m39c = *(uint32_t *)(brain + 0x39C);
+    void *ord = *(void **)(brain + o_aiOrder);
+    const uint8_t *ovt = ord ? *(const uint8_t *const *)ord : NULL;
+    logf_("player charge refused: [%u ms] unit %p target %.1f m (reach %.1f m) - %s | prio %d, move mode %u (0 free, 1 hold, 2 area), "
+          "fire mode %u, user queue %s (%d), AI order vt %llX",
+          now, (void *)e, dh / WORLD_SCALE, mel / WORLD_SCALE, g_pcWhy[why], prio, (m398 >> 12) & 3, (m398 >> 10) & 3,
+          (m39c & 0x1000) ? "on" : "off", *(int32_t *)(brain + 0x88), ovt ? EXE_OFF(ovt) : 0ull);
+    if (g_pcdLines == g_pcDiagMax) logf_("player charge refused: player_charge_diag=%d lines reached, no more", g_pcDiagMax);
 }
 /* 1 = an approach order was built and set */
 static int player_charge(uint8_t *brain, uint8_t *e, float tx, float ty, float mel, float dh)
@@ -1302,7 +1341,8 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
 {
     int dgWant = 0, dgPrio = 0; float dgAp = 0, dgMel = 0, dgRng = 0, dgDc = 0; void *dgOrd = NULL;   /* gem_melee 0.1.39 adiag */
     int pcWant = 0; float pcX = 0, pcY = 0;                                                         /* gem_melee 0.1.40 player charge */
-    { static volatile LONG pcSaid; if (g_vtCircle && !InterlockedExchange(&pcSaid, 1)) logf_("player charge ON (eBoundingCircle2 vtable exe+0x%llX, brain slot +0x%X, every vehicle-class unit, max %.0f m)", EXE_OFF(g_vtCircle), o_setAiOrder, PC_MAX / WORLD_SCALE); }
+    { static volatile LONG pcSaid; if (g_vtCircle && !InterlockedExchange(&pcSaid, 1)) { if (g_pcMax > 0.0f) logf_("player charge ON (eBoundingCircle2 vtable exe+0x%llX, brain slot +0x%X, every vehicle-class unit, max %.0f m, melee-only units %s)", EXE_OFF(g_vtCircle), o_setAiOrder, g_pcMax / WORLD_SCALE, g_pcMeleeOnly ? "too" : "no");
+                                                                         else logf_("player charge ON (eBoundingCircle2 vtable exe+0x%llX, brain slot +0x%X, every vehicle-class unit, any distance, melee-only units %s)", EXE_OFF(g_vtCircle), o_setAiOrder, g_pcMeleeOnly ? "too" : "no"); } }
     t_chase = 0; t_haveV = 0; t_mel = 0; t_air = 0; t_wide = 0; t_ent = NULL; t_tgt = NULL;
     mission_check();                                                    /* 0.5.2 */
     uint8_t *brain = *(uint8_t **)((uint8_t *)s + o_vStateBrain);
@@ -1390,7 +1430,13 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
                 if (meleeUnit && mel > 0) {                                  /* gem_melee 0.1.39 adiag */
                     float dc = dist2d(p[0], p[1], tx, ty), dh = t_wide ? dc : tgt_dist(e, rec, tx, ty);
                     if (dh > mel) { dgWant = 1; dgPrio = prio; dgMel = mel; dgRng = rng; dgDc = dh; }
-                    if (dh > mel && dh <= PC_MAX && !atRing && pc_eligible(brain, e, prio)) { pcWant = 1; pcX = tx; pcY = ty; dgMel = mel; dgDc = dh; }   /* 0.1.40 */
+                    if (dh > mel) {                                                                                     /* 0.1.40; 0.1.41-g5: reasons, max distance from the ini */
+                        int why = pc_eligible(brain, e, prio, meleeUnit);
+                        if (why == PC_OK && g_pcMax > 0.0f && dh > g_pcMax) why = PC_FAR;
+                        if (why == PC_OK && atRing) why = PC_RING;
+                        if (why == PC_OK) { pcWant = 1; pcX = tx; pcY = ty; dgMel = mel; dgDc = dh; }
+                        else pc_diag(brain, e, why, prio, dh, mel);
+                    }
                 }
                 if (prio != 1 && mel > 0 && *cur < 0) {
                     float d = t_wide ? dist2d(p[0], p[1], tx, ty) : tgt_dist(e, rec, tx, ty), back = receding(p[0], p[1], tx, ty, vx, vy);   /* gem_melee 0.1.10; 0.1.27: the centre with the hull ring */

@@ -15,6 +15,12 @@
      the kept collider profile, on a fake engine (the real contact.c and fauna.c)
   8. tests\\stamina_bar_test.c (0.14.8): which fauna get a stamina bar / direct-control stamina row (a vitality
      {Stamina} block, fauna_stamina_bar), on a fake vitality extender (the real fauna.c)
+  9. tests\\kill_as_man_test.c (0.15.0): which dead fauna are handed to the engine as an infantry kill, under
+     fauna_kill_as_man_max_size, for the kill credit and the multiplayer casualty statistics (the real kills.c)
+ 10. tests\\def_cache_test.c (0.15.1): the two per-def caches (is_fauna, def_size_info) - 400 defs on the 64 slots, then
+     two threads on two defs that share a slot (the real fauna.c and dodge.c)
+ 11. tests\\fsm_weapons_test.c (0.15.2): the two FSM hooks on a fake unit - owner calibration, fauna / human / inactive
+     FSM, which engine callers are answered without the FSM (the real fsmweapons.c)
 usage: python -B tests\\run_offline_check_win.py <zig.exe> <old source dir or -> <exe> [<exe> ...]
 Output goes to stdout; the caller keeps it (out\\test_output.txt).
 """
@@ -128,6 +134,33 @@ def main():
     print("stamina_bar_test build: exit", rc, t.strip() or "")
     ok &= rc == 0
     rc, t = run([sbt])
+    print(t.rstrip())
+    ok &= rc == 0
+    print("=== 9. kill as man test")
+    kmt = os.path.join(HERE, "out", "kill_as_man_test.exe")
+    rc, t = run([zig, "cc", "-target", "x86_64-windows-gnu", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter",
+                 "-Wno-unused-function", "-Wno-unused-variable", "-I", "src", "-o", kmt, r"tests\kill_as_man_test.c"])
+    print("kill_as_man_test build: exit", rc, t.strip() or "")
+    ok &= rc == 0
+    rc, t = run([kmt])
+    print(t.rstrip())
+    ok &= rc == 0
+    print("=== 10. def cache test")
+    dct = os.path.join(HERE, "out", "def_cache_test.exe")
+    rc, t = run([zig, "cc", "-target", "x86_64-windows-gnu", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter",
+                 "-Wno-unused-function", "-Wno-unused-variable", "-I", "src", "-o", dct, r"tests\def_cache_test.c"])
+    print("def_cache_test build: exit", rc, t.strip() or "")
+    ok &= rc == 0
+    rc, t = run([dct])
+    print(t.rstrip())
+    ok &= rc == 0
+    print("=== 11. fsm weapons test")
+    fwt = os.path.join(HERE, "out", "fsm_weapons_test.exe")
+    rc, t = run([zig, "cc", "-target", "x86_64-windows-gnu", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter",
+                 "-Wno-unused-function", "-Wno-unused-variable", "-I", "src", "-o", fwt, r"tests\fsm_weapons_test.c"])
+    print("fsm_weapons_test build: exit", rc, t.strip() or "")
+    ok &= rc == 0
+    rc, t = run([fwt])
     print(t.rstrip())
     ok &= rc == 0
     for f in os.listdir(os.path.join(HERE, "out")):

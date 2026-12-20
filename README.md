@@ -1,10 +1,10 @@
-# Indomitus Launcher
+# Invictus Launcher
 
-Starts *Call to Arms – Gates of Hell* (or its map editor) with the Indomitus engine-extension DLLs
+Starts *Call to Arms – Gates of Hell* (or its map editor) with the Invictus engine-extension DLLs
 loaded into the process before the game runs its first line of code. Nothing in the game folder is
 changed: start the game from Steam and it is untouched.
 
-The DLLs are sealed into the exe. Players download one `Indomitus.exe`, put it anywhere, and run it.
+The DLLs are sealed into the exe. Players download one `Invictus.exe`, put it anywhere, and run it.
 Every player in a multiplayer match needs the same launcher build (the code is shown in the window).
 In a lobby the game says so itself: the launcher passes its version and build code to the game
 (`INDOMITUS_LAUNCHER_VERSION`, `INDOMITUS_PAYLOAD`), `gem_lobbycheck` publishes them in the Steam lobby
@@ -33,14 +33,14 @@ and shows a message box when the host and a player differ.
    It is the file to ask players for; it contains `game.log`, so paths with the Windows user name.
 
 `gem_launcher.log` next to the exe says what happened. Esc or the X closes the window;
-`Indomitus.exe --game` / `--editor` skip the window.
+`Invictus.exe --game` / `--editor` skip the window.
 
 ## Build
 
 Windows, no Visual Studio needed:
 
 ```
-build_zig.bat          release build  -> dist\Indomitus Launcher.exe + dist\release\
+build_zig.bat          release build  -> dist\Invictus Launcher.exe + dist\release\
 build_zig.bat dev      DEV build: also loads dlls\*.dll next to the exe, reads a gem_launcher.ini next to it
 ```
 
@@ -143,7 +143,7 @@ Releasing a new version:
 1. Commit and push your changes (GitHub Desktop: Commit, then Push origin).
 2. Raise `version=` in `gem_launcher.ini` and **save** it.
 3. Run `build_zig.bat`. Check that it prints the version you set.
-4. On GitHub: **Draft a new release**, create the tag `v<version>` there, attach `Indomitus.exe` and
+4. On GitHub: **Draft a new release**, create the tag `v<version>` there, attach `Invictus.exe` and
    `update.ini` from `dist\release\`, leave "pre-release" unticked, and **Publish release**.
    Launchers see it on their next start.
 
@@ -158,7 +158,7 @@ create a second key while `launcher\update_pubkey.h` exists.
 
 ### Building your own copy (forks)
 
-`launcher\update_pubkey.h` is the public key of the official Indomitus releases. For your own
+`launcher\update_pubkey.h` is the public key of the official Invictus releases. For your own
 launcher, delete that file and set your own `update_url=` / `update_exe_url=` (or leave them empty
 to disable updates): the first build then creates your own key. Official launchers only accept
 updates signed with the official key, so a fork can never update them.

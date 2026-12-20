@@ -1,4 +1,9 @@
-# GEM Melee 0.1.43
+# GEM Melee 0.1.44
+
+0.1.44 (Dec 20 2026): merge of Guga's 0.1.41-g5 .. g8 (player charge for units under user control, the g6-g8 melee weapon /
+blow rules) and Alex's 0.1.42 / 0.1.43 (QC of Dec 16-17), both made from 0.1.41-g4. Everything of both is in; where the two
+set the same default, 0.1.43's stands: `swing_trace=0` and `swing_trace_anim_tag=melee_sync_anm_is_playing` (the mod's tag;
+g3 shipped the longer script name). Offline compile and the host tests OK; NOT seen in game.
 
 `gem_melee.dll` is GEM MeleeStance 0.7.42, GEM MeleeChase 0.5.4 and GEM PenFilter 0.1.1 in one engine hook DLL for Call to
 Arms: Gates of Hell 1.069 (the Indomitus launcher payload; game, editor and dedicated server, one file for all three exes).
@@ -955,3 +960,80 @@ degrees), the same answer everywhere else (15,543 such calls inside the angle, 5
 counters add up. 18 deliberate breakages of the rule, each caught. The trace's own tests (97 checks) and the `find_shots`
 finder on the three exes are unchanged and pass; their functions are byte-identical to g3's.
 Not done: not built with zig, not linked, not run in game or editor, no multiplayer run.
+
+0.1.41-g5 (Dec 18 2026, Gustavo: "the fauna melee units in user_control do not chase targets even when in free move
+mode"; he tested melee-only fauna, and wants them to go after any target they have). Player charge only (`chase\mc\melee.c`
+`pc_eligible`, `pc_diag`, the gate in `vs_tick`; `chase\mc\main.c`; three `[meleechase]` keys):
+- `player_charge_max_m` (0 = any target the unit has; 0.1.40 / 0.1.41: 50 m fixed, `PC_MAX` removed).
+- `player_charge_melee_only=1`: a unit with prio 0 that has no ranged weapon (the chase module's `meleeUnit`) charges too;
+  0.1.40 / 0.1.41 needed prio 2 (`ai_prioritize_melee` prop or tag), so genestealers / hormagaunts without it never charged.
+- `player_charge_diag=300`: a `player charge refused:` line (own budget, one per unit per 3 s) for a player's melee unit with a
+  target out of reach and no charge: hold position, its own order runs, an AI order runs (with the order's vtable), too far,
+  on its hull ring. The adiag lines (300 per process) were all used up by AI units before any player unit showed.
+Engine facts used (game 1.069): brain +0x398 bits 12-13 = move mode, setter exe+0x91B980 (0 free move, 1 hold position -
+the engine's `HoldPosition()` and the panel's `icon_free_move` agree, 2 = keep to the area around the current position); a
+unit handed to a player is put on hold (exe+0x435CE9). +0x39C bit 0x1000 = user-order mode: front order = user queue (+0x40,
+count +0x88) when set, AI slot +0xF0 otherwise (exe+0x91DF00); SetAIOrder (eVehicleBrain vt +0x68, exe+0x91DB30) clears it, so
+the charge does take over from an idle player queue. The vanilla approach is AI-only (exe+0x804450, control bits == 0).
+For prio 1 / 2 units the gate gives 0.1.41's answer (200,000 random brain states); melee-only units are the only change, plus
+the distance. A simulation change: every multiplayer peer needs the same payload.
+Checked (Dec 18 2026): the chase unit compiles for Windows (zig's mingw headers, -Wall -Wextra) without warnings, same
+imports and globals as g4. Not done: not built with zig, not linked, not run in game or editor, no multiplayer run.
+
+0.1.41-g6 (Dec 18 2026, code review of the Dec 17 game log: 311 charge orders refused by AddOrder in one evening, 278 of
+them for 10 units that never took an order again). Stance part only (`stance\stance.c` `order_poll`, `want_poll`,
+`charge_flush`; new `stance\vit_state.h`; no ini key):
+- **A dead unit leaves the order poll list.** A dead soldier's entity stays in the scene (the body) and the engine does not
+  clear the weak refs to it, so the poll treated it as a live unit: it was polled every round and each fight / take-item
+  order was refused by AddOrder, and it stayed the "nearest hostile" of every live unit within `[AutoDraw] Distance` of the
+  body - guns held off, the blade kept instead of going back to the gun (`enemy_within`), melee orders on a dead man. In the
+  log: two units 103 units apart "fought" each other for 90 s after both had stopped taking orders, and four live units
+  were sent at one of them up to 73 s later.
+- The test is the engine's own. `Actor::AddOrder` opens with `vit = [[unit+0x578]+0x18]; if (vit && (byte [vit+0x174] & 3))`
+  -> the order is destroyed and none is returned (no line in game.log). Bit 0 is what `{if dead}` reads (game exe+0x76B640).
+  `vs_find` reads the three offsets and the mask from AddOrder's entry at install (the address the stance part already
+  has); `vs_state(unit)` returns the masked byte. If the code is not that shape the log says so and nothing changes.
+- `order_poll`: a listed unit whose state has the dead bit is taken off the list (`poll: ... is dead: taken off the poll
+  list`, 12 lines per mission). A unit in the other state AddOrder refuses (bit 1 - knocked down, as far as the engine code
+  was read; not checked in game) gets no order that round and stays listed, and an enemy for the others.
+- `charge_flush` / `want_poll`: a queued order is dropped when its unit takes no orders, or its enemy died, since it was
+  queued (it went to the "dropped" count before only after AddOrder had refused it).
+- Not changed: the pick hook (the engine does not pick against the dead), every other table, the chase and pen parts. In an
+  `MS_TEST` build the finder does not run, `vs_state` answers 0 and every test sees the 0.1.41-g5 behaviour.
+A simulation change: every multiplayer peer needs the same payload.
+Checked (Dec 18 2026): every unit compiles for Windows (clang, mingw-w64 headers, the build.bat flags plus -Wall -Wextra on
+stance.c: the same two unused-variable warnings as g5); the `MS_TEST` build of stance.c gives the same four warnings as g5.
+`tools\vit_state_test.c` (gcc, ASan + UBSan): 27 checks - the finder on the 1.069 entry bytes, with other registers and on
+twelve inputs it must refuse; `vs_state` on fake units; and the three 1.069 exes, where AddOrder is found through the engine's
+"Attempt add order ..." message: game exe+0x8047C0, editor exe+0x67E750, server exe+0x617FE0, each +0x578 / +0x18 / +0x174,
+mask 3. Not done: not built with zig, not linked, `tools\build.py test` not run (Windows only), not run in game or editor,
+no multiplayer run.
+
+0.1.41-g7 (Dec 19 2026, Gustavo's editor run of g6: Tyranid warriors against fauna drew the melee weapon and went straight
+back to the gun). Stance part only (`stance\stance.c`, the infantry / fauna scan; no ini key):
+- **An enemy fauna in range now counts as "an enemy in fight range" for the gun-back rule.** 0.1.32 made fauna count as
+  infantry for the draw and the charge, but the order poll that decides "keep the blade or take the gun back" lists humans
+  only. With a fauna in front of him a unit got its attack order and, in the same tick, `ranged: ... nobody in fight range:
+  take-item order for "<gun>"`. In the log: one unit re-drew 6 times in 7 s and its front order changed 5 times in 2.4 s; 17
+  of 41 gun-back orders came within 3 s of an attack order on a fauna (40 such cases in the Dec 17 log of g4, so not new).
+- The scan that sees the fauna at every weapon pick now stamps the unit's fight-range time while the fauna is inside
+  `Distance + [FaunaMelee] DrawExtra` (times `LeaveFactor` once the blade is in hand, as for infantry) and the unit's melee
+  ammo was offered recently. `ranged_back` already holds off while that stamp is younger than `[AutoDraw] HoldMs`.
+- Not changed: the order poll itself, the charge, human-against-human behaviour. A simulation change: same payload on every
+  peer.
+Checked (Dec 19 2026): every unit compiles for Windows (clang, mingw-w64 headers, build.bat flags; stance.c with -Wall
+-Wextra: the same two warnings; `MS_TEST` build: the same four). Not built with zig, not run in game, `tools\build.py test`
+not run.
+
+0.1.41-g8 (Dec 19 2026, Gustavo: cultists "kinda engaged, then when they faced space marines they stopped"; his rule: a
+unit holding a melee weapon attacks with the weapon, never with the blow). Stance part (`stance\stance.c`), new ini key
+`[Charge] WeaponAttack=1`:
+- In the g6 editor log about 18 cultists got an eFight order on one marine within five seconds (14 on a second marine), all
+  accepted, and then stood around him. eFight is the engine's hand fight (the blow).
+- With `WeaponAttack=1` the close order of a unit that **holds its melee weapon** is the attack order (eAttack) on an enemy
+  human too, as it already was against vehicles and fauna: the unit strikes with the weapon. A unit without one in hand
+  still gets eFight. Enemies may still use eFight on it. `fight_running` also counts that attack order as the running fight.
+- `MS_TEST` builds default to 0, so the offline tests see the g7 orders.
+Not verified: that the engine limits eFight to one attacker per target (read from the log, not from the engine code); how an
+attack order with a melee weapon behaves against humans in game (approach, re-ordering). A simulation change: same payload
+on every peer. Checked: compiles for Windows (clang, mingw-w64 headers; same warnings as g7). Not built with zig, not run.

@@ -1,4 +1,4 @@
-// Indomitus Launcher - starts Call to Arms: Gates of Hell (GEM 2, x64) with the Indomitus engine
+// Invictus Launcher - starts Call to Arms: Gates of Hell (GEM 2, x64) with the Invictus engine
 // extension DLLs loaded into it.
 //
 // What it does, in order:
@@ -2035,7 +2035,7 @@ static bool HttpGet(const std::wstring& url, const std::function<bool(const BYTE
     if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) { err = L"bad URL: " + url; return false; }
     if (uc.nScheme != INTERNET_SCHEME_HTTPS) { err = L"only https:// URLs are allowed: " + url; return false; }
 
-    std::wstring agent = L"IndomitusLauncher/" + (g_cfg.version.empty() ? std::wstring(L"0") : g_cfg.version);
+    std::wstring agent = L"InvictusLauncher/" + (g_cfg.version.empty() ? std::wstring(L"0") : g_cfg.version);
     HINTERNET s = WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!s) s = WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);   // before Windows 8.1
     if (!s) { err = L"WinHttpOpen: " + LastErrorText(); return false; }
@@ -3808,7 +3808,7 @@ static void DoAction(int i)
             Log(L"not starting %ls: already running", PathFindFileNameW(exe.c_str()));
             return;
         }
-        // more than one Indomitus mod on this PC and no saved preset: the player picks the mods first, before anything starts
+        // more than one Invictus mod on this PC and no saved preset: the player picks the mods first, before anything starts
         if (!ChooseMods(g_wnd, true)) { Log(L"mod list cancelled - nothing started"); return; }   // the status line was not touched yet
         if (g_busy) return;                                       // something else started while the list was open
         g_busy = true;

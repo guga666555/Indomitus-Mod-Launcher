@@ -1,4 +1,4 @@
-// Resources of Indomitus.exe. Compiled by zig's rc; ids must match the enums in main.cpp.
+// Resources of the Invictus Launcher exe. Compiled by zig's rc; ids must match the enums in main.cpp.
 
 // Icon 1 is what Explorer shows for the exe (tools\make_icon.py turns any PNG/JPG into a multi-size .ico).
 1 ICON "icon.ico"

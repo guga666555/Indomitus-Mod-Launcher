@@ -41,7 +41,6 @@ static int   cfg_enabled = 1, cfg_log = 1, cfg_effector = 1;
 static char  cfg_prefix[TLEN] = "melee_body_", cfg_comp[TLEN] = "body";
 static float cfg_max = 100000.0f;
 static uint32_t cfg_enttags = 0x4E8, cfg_comps = 0xB90, cfg_vols = 0x510;
-#define CTX_SELF     0x00
 #define CTX_EFFECTOR 0x08
 #define CTX_VOLUME   0x10
 #define CTX_FLAGS    0x188

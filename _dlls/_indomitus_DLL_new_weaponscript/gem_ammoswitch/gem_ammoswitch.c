@@ -30,7 +30,6 @@
  * engine's command system (network included) like the press outside direct control. ini DirectControlKey=0 = off.
  */
 #define GEM_NAME    "GEM AmmoSwitch"
-#define GEM_VERSION "1.0.2"
 #define GEM_SECT    L"ammoswitch"
 #include "../common/gem_common.h"
 

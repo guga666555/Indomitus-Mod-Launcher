@@ -82,6 +82,10 @@ int chase_attach(void)                                                  /* gem_m
         if (g_turnCos < 0.0f) g_turnCos = 0.0f;
     }
     g_clearLine = ini_int("hull_melee_clear_fire_line", 0);                    /* gem_melee 0.1.34-g2: 0 = a fire line the engine reports blocked stays blocked */
+    g_pcMax = ini_float("player_charge_max_m", 0.0f, 0.0f, 2000.0f) * WORLD_SCALE;   /* gem_melee 0.1.41-g5: 0 = any target the unit has (0.1.40 / 0.1.41: 50 m fixed) */
+    g_pcMeleeOnly = ini_int("player_charge_melee_only", 1);                   /* gem_melee 0.1.41-g5: melee-only units without the priority prop / tag charge too */
+    g_pcDiagMax = ini_int("player_charge_diag", 300);                         /* gem_melee 0.1.41-g5: refused player charges in the log (lines per process; 0 = off) */
+    if (g_pcDiagMax < 0) g_pcDiagMax = 0;
     g_swingTrace = ini_int("swing_trace", 0);                                 /* gem_melee 0.1.34-g3: every melee swing of a vehicle-brain unit and what the unit did after it, in the log (nothing is changed) */
     ini_str("swing_trace_anim_tag", "melee_sync_anm_is_playing", g_swingTag, sizeof g_swingTag);
     if (g_chaseMode > 7) g_chaseMode = 2;

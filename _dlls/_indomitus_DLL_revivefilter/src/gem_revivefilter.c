@@ -139,8 +139,6 @@ static void **find_vtable(const char *name)
 }
 
 /* ---------------------------------------------------------------- engine bindings */
-#define ENT_KIND   0x30
-#define KIND_HUMAN 0x04
 
 typedef uint64_t (*ExecFn)(void *order, uint64_t phase, uint64_t a3, uint64_t a4);
 typedef void (*ApplyFn)(void *act, uint8_t *actor, void *target, void *a4, uint64_t a5);

@@ -10,6 +10,7 @@
  *           the leader's walk/run pace and keep their formation slot      [simulation: every MP peer]
  *   bandage double-clicking a bandage in a fauna inventory uses it: +15% of max health  [simulation; in MP the host
  *           uses it and sends the result with the engine's inventory-remove and medic-heal commands]
+ *   kills   small fauna are booked as infantry kills, not vehicle kills (veterancy and multiplayer tabs)
  *   diag    crash log, ui_debug tracing
  *
  * Every address is re-derived at startup from strings, RTTI and byte patterns (nothing is hard-coded
@@ -26,6 +27,8 @@
  *   fx/sprint.c      fauna sprint (foot chassis mode commit)
  *   fx/contact.c     foot-chassis fauna: direct-control collision step, collider profile, AI vs allies, crush log
  *   fx/dodge.c       AI fauna dodge bigger units; soldiers and small fauna
+ *   fx/kills.c       small fauna count as infantry kills (veterancy counters / experience, multiplayer statistics)
+ *   fx/fsmweapons.c  foot fauna: the weapons no longer drive the unit's engine FSM (aim / fire / recoil / reload requests)
  *   fx/follow.c      fauna followers keep their formation slot (vehicle follow handler re-targeted)
  *   fx/bandage.c     double-clicking a bandage in a fauna inventory heals it (UseItem operation wrapped)
  *   fx/ui.c          vehicle panel health row + squad strip, ui_debug selection trace
@@ -52,7 +55,7 @@
 #include <string.h>
 #include <stdarg.h>
 
-#define FX_VERSION "0.14.10"
+#define FX_VERSION "0.15.3"
 #define FX_NAME    "GEM Fauna"
 #define FX_INI     L"\\gem_fauna.ini"
 #define FX_LOG     L"\\gem_fauna.log"
@@ -65,6 +68,8 @@
 #include "fx/sprint.c"
 #include "fx/contact.c"
 #include "fx/dodge.c"
+#include "fx/kills.c"
+#include "fx/fsmweapons.c"
 #include "fx/follow.c"
 #include "fx/bandage.c"
 #include "fx/ui.c"

@@ -104,14 +104,25 @@ static __attribute__((aligned(16))) uint8_t g_sizeTags[DODGE_SIZES][0x80], g_nev
 static uint64_t g_sizeIds[DODGE_SIZES], g_neverId;
 static volatile DWORD g_dodgeTid; static uint8_t *volatile g_dodgeUnit; static int g_dodgeUnitSize;
 
+/* 0.15.1: one 64-bit word per slot, read and written atomically (see g_faunaCache in fauna.c: a slot of several fields
+   could be read half-written when two threads used it) - the def pointer in bits 0..55 (a user-mode address has no bit
+   above 47), size in bits 56..59, never in bit 60, tank in bit 61. */
 #define SIZE_CACHE_N 64
-static struct { const void *volatile def; PropSig sig; int8_t size; int8_t never; int8_t tank; } g_sizeCache[SIZE_CACHE_N];   /* 0.14.9: sig, see prop_sig */
+#define SIZE_CACHE_PTR (((uint64_t)1 << 56) - 1)
+static struct { uint64_t word; PropSig sig; } g_sizeCache[SIZE_CACHE_N];   /* 0.15.3: + the PropSig of 0.14.9, see g_faunaCache */
 static void def_size_info(const uint8_t *e, int *size, int *never, int *tank)   /* size 0 = no size prop */
 {
     const void *def = *(const void *const *)(e + g_entDefOff);
     unsigned h = (unsigned)(((uintptr_t)def >> 4) % SIZE_CACHE_N);
-    PropSig sig = { 0, 0, 0, 0 }; if (def) sig = prop_sig((const uint8_t *)def);
-    if (def && g_sizeCache[h].def == def && sig_same(&g_sizeCache[h].sig, &sig)) { *size = g_sizeCache[h].size; *never = g_sizeCache[h].never; *tank = g_sizeCache[h].tank; return; }
+    int cacheable = def && !((uint64_t)(uintptr_t)def & ~SIZE_CACHE_PTR);
+    PropSig sig = { 0, 0, 0, 0 }; if (cacheable) sig = prop_sig((const uint8_t *)def);
+    if (cacheable) {
+        uint64_t v = __atomic_load_n(&g_sizeCache[h].word, __ATOMIC_ACQUIRE);
+        if ((v & SIZE_CACHE_PTR) == (uint64_t)(uintptr_t)def) {
+            PropSig c = sig_load(&g_sizeCache[h].sig);
+            if (sig_same(&c, &sig)) { *size = (int)((v >> 56) & 15); *never = (int)((v >> 60) & 1); *tank = (int)((v >> 61) & 1); return; }
+        }
+    }
     int s = 0, nv = 0, tk = 0;
     const uint8_t *b, *en;
     uint64_t tankId = g_dodgeTankTag ? TAG_ID(g_dodgeTankTag) : 0;
@@ -123,7 +134,11 @@ static void def_size_info(const uint8_t *e, int *size, int *never, int *tank)   
             if (tankId && id == tankId) tk = 1;
         }
     *size = s; *never = nv; *tank = tk;
-    if (def) { g_sizeCache[h].def = NULL; g_sizeCache[h].sig = sig; g_sizeCache[h].size = (int8_t)s; g_sizeCache[h].never = (int8_t)nv; g_sizeCache[h].tank = (int8_t)tk; g_sizeCache[h].def = def; }
+    if (cacheable) {
+        __atomic_store_n(&g_sizeCache[h].word, (uint64_t)0, __ATOMIC_RELEASE);
+        sig_store(&g_sizeCache[h].sig, &sig);
+        __atomic_store_n(&g_sizeCache[h].word, (uint64_t)(uintptr_t)def | ((uint64_t)(s & 15) << 56) | ((uint64_t)(nv != 0) << 60) | ((uint64_t)(tk != 0) << 61), __ATOMIC_RELEASE);
+    }
 }
 static int unit_size(const uint8_t *e, int fauna)
 {

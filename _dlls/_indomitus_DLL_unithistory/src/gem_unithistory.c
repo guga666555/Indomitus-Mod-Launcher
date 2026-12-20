@@ -2233,7 +2233,6 @@ static const char *col(char *out, size_t cap, const char *hex, const char *text)
 #define C_RED    "FF5A4A"
 #define C_ORANGE "FFA040"
 #define C_YELLOW "E6E05A"
-#define C_PALE   "B8FFD8"
 #define LK "main_menu2/dynamic_campaign/"
 /* 0.7: marker bar of a squad card ("cm_sxNN"): bright on the selected squad's card, dim on the others */
 #define MARK_ON  "/interface/pages/main/dynamic_campaign/cm_mark_on"

@@ -22,7 +22,6 @@
  * MaxAngle of the aim point - while the turret is still traversing toward the cursor, no correction.
  */
 #define GEM_NAME    "GEM Converge"
-#define GEM_VERSION "1.1.1"
 #define GEM_SECT    L"converge"
 #include "../common/gem_common.h"
 

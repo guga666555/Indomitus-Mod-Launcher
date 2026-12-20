@@ -4,7 +4,7 @@
  * Indomitus Launcher payload build (1.1): one dll, gem_weaponscript.dll, injected by the launcher before the
  * engine runs; gem_weaponscript.c holds DllMain, the log file and the ini and calls each module's <x>_init().
  *
- * Each module is one translation unit: define GEM_NAME (log tag), GEM_VERSION and GEM_SECT (L"x": its ini
+ * Each module is one translation unit: define GEM_NAME (log tag) and GEM_SECT (L"x": its ini
  * section) and include this file. Everything here is static, so every module has its own copy of the finders
  * and its own engine bindings - exactly as when they were three dlls - and the hooks still chain.
  *

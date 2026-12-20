@@ -48,6 +48,7 @@
 #include <stdarg.h>
 #include <math.h>
 #include "../core/core.h"                 /* gem_melee: core API (log sink, patch registry, epoch, link hooks) */
+#include "vit_state.h"                    /* gem_melee 0.1.41-g6: the vitality state AddOrder tests (dead / knocked down) */
 
 #define MS_VERSION "0.7.42"
 #define MAXT 24
@@ -311,6 +312,14 @@ static float    cfg_close_veh = 400.0f;  /* 0.7.8 [Vehicles] CloseDistance: the 
                                           * 200: the run goal is the hull CENTRE, the pather stops at the tank's obstacle edge, ~240 for a Russ, and the
                                           * unit stood there "watching the tank"; a stalled run at a vehicle also goes straight to the attack order) */
 static int g_vreflines;
+#ifdef MS_TEST
+#define WEAPON_ATTACK_DEFAULT 0      /* the offline tests keep the 0.1.41-g7 orders (eFight) unless a test sets it */
+#else
+#define WEAPON_ATTACK_DEFAULT 1
+#endif
+static int   cfg_weapon_attack = WEAPON_ATTACK_DEFAULT;  /* gem_melee 0.1.41-g8 [Charge] WeaponAttack: 1 = a unit with its melee weapon in hand gets the attack order (eAttack) on an
+                                      * enemy human too - it strikes with the weapon - instead of eFight, the engine's hand fight (the blow). 0 = eFight as before */
+static uint32_t st_weapon_attack;
 static int   cfg_veh_attack = 1;     /* [Vehicles] CloseOrder: 1 = the close part of a vehicle charge is the attack order (eAttack), 0 = eFight */
 /* 0.7.3 hull contact (Alex: units pressed into tanks, never swinging; "target the body volume instead of the centre"): the engine's
  * range test runs unit -> target point (the body volume's centre), and a 3.3 m sword can't get within 3.3 m of a hull centre from
@@ -420,6 +429,8 @@ static int is_vehicle(const uint8_t *t) { return t && (t[0x30] & 0x02) && !(t[0x
 static int   cfg_fm_on = 1;
 static char  cfg_fm_prop[TLEN] = "fauna_main";
 static float cfg_fm_extra = 60.0f;
+static float cfg_leave;                    /* gem_melee 0.1.41-g7: defined with [AutoDraw] below; used by the fauna fight-range stamp */
+static uint32_t st_fauna_fr;               /* gem_melee 0.1.41-g7: fight-range stamps from an enemy fauna */
 static int is_fauna(const uint8_t *t) { return cfg_fm_on && cfg_fm_prop[0] && core_def_has_prop && is_vehicle(t) && core_def_has_prop(t, cfg_fm_prop); }
 static float ad_dist_for(const uint8_t *t) { return is_fauna(t) ? cfg_ad_dist + cfg_fm_extra : cfg_ad_dist; }
 static int veh_ordered(const uint8_t *u, const uint8_t *tgt);      /* explicit attack order on that vehicle */
@@ -656,6 +667,8 @@ static const uint8_t *explicit_target(const uint8_t *ent) { return order_target(
 /* 0.7.16: the unit is running the melee order (eFight) on this enemy right now */
 static int fight_running(const uint8_t *ent, const uint8_t *tgt)
 {
+    /* gem_melee 0.1.41-g8: with [Charge] WeaponAttack the melee order of a unit holding its melee weapon is the attack order */
+    if (cfg_weapon_attack && tgt && vec_has(ent + cfg_enttags, g_ctagl, 1) == 1 && explicit_target(ent) == tgt) return 1;
     if (!g_vt_fight) return 0;
     const uint8_t *o = (const uint8_t *)front_order(ent);
     if (!o || *(void **const *)o != g_vt_fight) return 0;
@@ -1453,6 +1466,7 @@ static void charge_flush(const uint8_t *scanning)
         }
         void *u = ref_ent(p->uref), *t = ref_ent(p->tref);
         if (u == p->unit && t == p->tgt && !is_linked(p->unit) && !in_manual(p->unit) && may_melee(p->unit) && !is_friend(p->unit, p->tgt, "order flush")
+            && !vs_state(p->unit) && !((p->tgt[0x30] & 0x02) && (vs_state(p->tgt) & VS_DEAD))     /* gem_melee 0.1.41-g6: the unit takes no orders (dead / AddOrder's other state), or the enemy died since it was queued */
             && !(cfg_down_on && vec_has(p->unit + cfg_enttags, cfg_downtag, 1) == 1)) {   /* 0.7.11: taken over since it was queued -> dropped (0.7.42: or may not melee any more; gem_melee 0.1.21: or is down, AddOrder refuses a downed unit) */
             /* a direct attack order fires whatever the unit HOLDS (it bypasses the ammo.set choice the stance filters),
              * so a unit whose melee weapon is not in hand yet (no charge tag, set by skin_weapon.inc for the held
@@ -1522,6 +1536,10 @@ static void charge_flush(const uint8_t *scanning)
                     kind = g_mkmove ? "run" : "advance"; phase = 1;
                 } else {                                      /* the attack_melee order (eFight); attack order if the finder failed */
                     int usefight = g_fight && !(p->veh && cfg_veh_attack);   /* vehicles: the attack order (eFight is the hand fight) */
+                    /* gem_melee 0.1.41-g8 (Gustavo, Dec 19 2026: 18 cultists given eFight on one marine stood around him): eFight is the
+                     * engine's hand fight - the blow, one pair at a time. A unit that holds its melee weapon attacks with the weapon: the
+                     * attack order, as against vehicles and fauna. It can still be the target of someone else's eFight. */
+                    if (usefight && cfg_weapon_attack && !p->veh && vec_has(p->unit + cfg_enttags, g_ctagl, 1) == 1) { usefight = 0; st_weapon_attack++; }
                     order = usefight ? g_fight(p->tgt) : g_mkatk(p->tref, p->veh ? 1 : 0);   /* 0.7.1: vehicles get the double-click attack (flag -> order+0xC1) */
                     kind = usefight ? "melee" : (p->veh ? "attack-vehicle" : "attack"); phase = 2;
                 }
@@ -1904,6 +1922,17 @@ static void scan_note(const uint8_t *ctx)
         const uint8_t *br = *(const uint8_t *const *)(ent + 0xDC8);
         if (br && (br[0x398] & 3) == 1) in_ad = 0;
     }
+    /* gem_melee 0.1.41-g7: an enemy fauna in range counts as "an enemy in fight range" for the gun-back rule. The order poll
+     * (order_poll: enemy_within, nearest hostile) lists humans only, so with a fauna in front of him a unit that had drawn its
+     * melee weapon was told "nobody in fight range" in the same tick it got its attack order on the fauna, took the gun back,
+     * drew again... (Dec 19 2026 editor log: 6 re-draws in 7 s, front order changed 5 times in 2.4 s). ranged_back() holds off
+     * while fr_ms is younger than [AutoDraw] HoldMs; this scan runs at every weapon pick against the fauna and keeps it fresh.
+     * Range as the draw (Distance + [FaunaMelee] DrawExtra), times LeaveFactor once the blade is in hand, as for infantry. */
+    if (fa && cfg_ad_on && has_melee(ent)) {
+        unit_t *fs = unit_of(ent, 0);
+        float fr = ad * ((cfg_leave > 1.0f && fs && fs->gun[0] && vec_has(ent + cfg_enttags, g_ctagl, 1) == 1) ? cfg_leave : 1.0f);
+        if (d2 <= fr * fr) { fs = unit_of(ent, 1); if (fs) { fs->fr_ms = now; st_fauna_fr++; } }
+    }
     if (cfg_log && cfg_ad_on && d2 <= ad * ad) {                               /* 0.7.15: enemy infantry in auto-draw range - log each state change */
         const uint8_t *br = *(const uint8_t *const *)(ent + 0xDC8);
         int st = (has_melee(ent) ? 1 : 0) | (vec_has(ent + cfg_enttags, g_ctagl, 1) == 1 ? 2 : 0) | (in_ad ? 4 : 0)
@@ -2106,7 +2135,8 @@ static int cfg_poll_on = 1;                /* [AutoDraw] OrderPoll */
 static uint32_t cfg_poll_ms = 250;         /* [AutoDraw] PollMs */
 static uint32_t cfg_blind_ms = 8000;       /* 0.7.19 [AutoDraw] BlindCheckMs: a draw tried without knowing is judged after this */
 static uint32_t st_poll_fight, st_poll_draw, st_poll_unknown, st_poll_player, st_poll_nomm;   /* 0.7.42: st_poll_nomm */
-static int g_polllines, g_ovtlines;
+static uint32_t st_poll_dead, st_poll_down;      /* gem_melee 0.1.41-g6: dead units taken off the list, units in the other no-order state left alone for a round */
+static int g_polllines, g_ovtlines, g_deadlines, g_downlines;
 /* 0.7.35: known_note() runs twice per weapon pick (the scanning unit and its target) and searched all NKNOWN slots each time
  * (288 bytes apart: ~70 KB walked twice a call; Alex's Nov 10 Beta 3 match: 2.6 million picks, 22 us of dll time each against
  * 0.6 us for the engine's own MatchAmmo). A direct-mapped table of "noted at" times in front of it: a unit noted less than
@@ -2209,6 +2239,7 @@ static void want_poll(const uint8_t *scanning, uint32_t now)
         if (!w->used) continue;
         uint8_t *u = (uint8_t *)ref_ent(w->uref), *t = (uint8_t *)ref_ent(w->tref);
         if (u != w->unit || t != w->tgt || (uint32_t)(now - w->ms) > WANT_MS) { ref_free(w->uref); ref_free(w->tref); w->used = 0; continue; }
+        if ((vs_state(u) & VS_DEAD) || ((t[0x30] & 0x02) && (vs_state(t) & VS_DEAD))) { ref_free(w->uref); ref_free(w->tref); w->used = 0; continue; }   /* gem_melee 0.1.41-g6: one of them died */
         if (u == scanning || is_linked(u) || in_manual(u)) continue;
         if (cfg_down_on && vec_has(t + cfg_enttags, cfg_downtag, 1) == 1) { ref_free(w->uref); ref_free(w->tref); w->used = 0; continue; }
         if (w->kind == 1) {                                                     /* 0.7.26: the attack order the dll took away comes back */
@@ -2259,6 +2290,15 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
         uint8_t *v = (uint8_t *)ref_ent(k->ref);
         if (v != k->unit) { ref_free(k->ref); k->used = 0; continue; }          /* entity gone */
         if (!readable(v, 0xDB0)) { k->used = 0; continue; }                     /* 0.7.31: freed with its scene (ref not cleared) */
+        /* gem_melee 0.1.41-g6 (vit_state.h): a dead unit is no longer listed. Its entity (the body) stays in the scene with its
+         * weak ref intact, so it was polled like a live unit - every order refused by AddOrder - and stayed the "nearest hostile"
+         * of every live unit near the body: guns held off, the blade kept, melee orders on a dead man. Off the list it is
+         * neither. known_note() lists a unit again only when a weapon pick names it, which the engine does not do for the dead. */
+        if ((v[0x30] & 0x02) && (vs_state(v) & VS_DEAD)) {
+            st_poll_dead++;
+            if (cfg_log && g_deadlines < 12) { g_deadlines++; logf_("poll: [%u ms] unit %p is dead: taken off the poll list (%u so far)", now, (void *)v, st_poll_dead); }
+            ref_free(k->ref); k->used = 0; continue;
+        }
         live[i] = v;
     }
     for (int i = 0; i < NKNOWN; i++) {
@@ -2285,6 +2325,14 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
                       tty, (void *)tgt, tgt && (tgt[0x30] & 0x04) ? " (human)" : "", tgt ? dist3(u, tgt) : -1.0f);
             }
             ls->ovt = (const void *)vt;
+        }
+        /* gem_melee 0.1.41-g6: the other vitality state AddOrder refuses an order for (bit 1; knocked down, as far as the engine
+         * code was read): nothing is queued for the unit this round; it stays listed, and an enemy for the others. Below the
+         * orders: logger, as the no-melee test. */
+        if (vs_state(u)) {
+            st_poll_down++;
+            if (cfg_log && g_downlines < 4) { g_downlines++; logf_("poll: [%u ms] unit %p takes no orders now (vitality state %u, not dead: AddOrder refuses it): left alone this round (%u so far)", now, (void *)u, vs_state(u), st_poll_down); }
+            continue;
         }
         /* 0.7.42: never drawn for, held or sent a fight order; a melee weapon the dll drew while it could (stance since switched off)
          * still goes back for the gun. Below the orders: logger (review) so a no-melee unit's front-order flips stay in the log. */
@@ -3417,6 +3465,7 @@ static void log_epoch(uint32_t now)
         g_pclines = g_xlines = g_vfreelines = g_ghostlines = 0;                    /* 0.7.39 */
         g_nmlines = 0;                                                             /* 0.7.42 */
         g_frlines = 0;                                                             /* gem_melee 0.1.30 */
+        g_deadlines = g_downlines = 0;                                             /* gem_melee 0.1.41-g6 */
         g_lines = g_clines = g_hlines = g_vlines = g_vreflines = g_adjlines = g_adlines = g_rclines = g_dlines = g_mlines = g_mdiag = g_seenlines = g_addiag = g_plines = g_skiplines = g_olines = g_rawlines = g_polllines = g_ovtlines = g_rblines = g_reflines = 0;
         if (cfg_log) logf_("--- clock %u -> %u: new mission, log line caps reset, unit tables cleared (%u weak refs released, %u of them stale so far)", g_epoch_last, now, st_flush_refs, st_ref_stale);
         st_epoch_flushes++;                                     /* gem_melee: stance_epoch_probe */
@@ -4196,6 +4245,7 @@ static void load_ini(const char *ini)
     cfg_charge        = GetPrivateProfileIntA("Charge", "Enabled", 1, ini);
     GetPrivateProfileStringA("Charge", "Tag", "has_melee_weapon", cfg_ctag, sizeof cfg_ctag, ini);
     cfg_charge_inhand = GetPrivateProfileIntA("Charge", "MeleeInHand", 1, ini);
+    cfg_weapon_attack = GetPrivateProfileIntA("Charge", "WeaponAttack", 1, ini);    /* gem_melee 0.1.41-g8 */
     cfg_charge_player = GetPrivateProfileIntA("Charge", "PlayerUnits", 1, ini);
     cfg_zerg_on = GetPrivateProfileIntA("Zerg", "Enabled", 1, ini);                          /* 0.7.29 */
     cfg_zerg_dist = (float)GetPrivateProfileIntA("Zerg", "Distance", 1600, ini);
@@ -4369,8 +4419,15 @@ static void install(void)
         g_range = (range_t)s.range; g_scan_lo = s.scan_lo; g_scan_hi = s.scan_hi;
         g_exe_lo = base;                                                            /* 0.7.17: caller RVAs in the order: log */
         g_mkatk = (mkatk_t)s.mkatk; g_addorder = (addord_t)s.addorder; g_setent = (setent_t)s.setent;
+        {   /* gem_melee 0.1.41-g6: the vitality state AddOrder refuses an order for, from its own entry (vit_state.h) */
+            const char *ve = vs_find(s.addorder, 0x60, &g_vs);
+            if (ve) logf_("  dead units: AddOrder's vitality state test NOT recognised (%s) - dead units stay on the order poll list, as before 0.1.41-g6", ve);
+            else logf_("  dead units leave the order poll list; a unit in AddOrder's other no-order state gets no order (AddOrder exe+0x%llX: state byte [[unit+0x%X]+0x%X]+0x%X, mask %u; bit 0 = dead)",
+                       (unsigned long long)(s.addorder - base), g_vs.act, g_vs.vit, g_vs.st, g_vs.mask);
+        }
         g_mkmove = (mkmove_t)s.mkmove;
         g_fight = (fight_t)s.fight; g_mvchange = (mvchange_t)s.mvchange; g_uimove = (uimove_t)s.uimove;
+        logf_("  charge: melee order on an enemy human: %s", cfg_weapon_attack ? "attack order (eAttack) for a unit holding its melee weapon - it strikes with the weapon; eFight (the hand fight) only without one ([Charge] WeaponAttack=1, 0.1.41-g8)" : "eFight, the hand fight ([Charge] WeaponAttack=0)");
         if (!s.mkmove && !s.uimove) logf_("  charge: no move order factory found, the far part of the charge is the attack order too");
         else logf_("  charge: beyond CloseDistance=%.0f: %s (exe+0x%llX)%s, refreshed when the enemy moves %.0f or %.0f%% of the distance (at most %.0f; 0 = no limit); inside: %s (exe+0x%llX)",
                    cfg_close, s.mkmove ? "eMoveTask, the double-click run" : "eAdvance, the click walk", (unsigned long long)((s.mkmove ? s.mkmove : s.uimove) - base),

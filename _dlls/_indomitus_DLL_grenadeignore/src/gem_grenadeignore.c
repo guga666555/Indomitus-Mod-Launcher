@@ -189,7 +189,6 @@ static const char *ms_text(const MsString *s, size_t maxlen)
     if (s->size > maxlen || s->cap < s->size || s->cap < 15) return NULL;
     return s->cap > 15 ? s->u.ptr : s->u.buf;
 }
-#define VT(o)        (*(void ***)(o))
 #define PTR(o, off)  (*(uint8_t **)((uint8_t *)(o) + (off)))
 #define U32(o, off)  (*(uint32_t *)((uint8_t *)(o) + (off)))
 #define U64(o, off)  (*(uint64_t *)((uint8_t *)(o) + (off)))

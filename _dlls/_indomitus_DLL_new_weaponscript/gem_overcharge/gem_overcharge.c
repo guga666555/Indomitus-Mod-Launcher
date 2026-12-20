@@ -15,7 +15,6 @@
  * with GEM Converge / GEM Guidance; makes sure the right magazine is in when a bullet is created).
  */
 #define GEM_NAME    "GEM Overcharge"
-#define GEM_VERSION "1.1.17"
 #define GEM_SECT    L"overcharge"
 #include "../common/gem_common.h"
 

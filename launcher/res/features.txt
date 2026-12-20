@@ -111,6 +111,7 @@ summary=Creature units (vehicle-class units with the def prop `fauna_main`) beha
 - Sprint: the double-click run order and Shift in direct control make a creature sprint, limited by its stamina.
 - In direct control a creature has the same contacts as under AI: it runs into soldiers and into the objects its pather class can crush (the costs in `obstacles.reg`), and `on contact` scripts fire on both sides. Objects it cannot crush stop it.
 - Soldiers do not run aside from small creatures (def props `fauna_size1` and `fauna_size2`) as they do from vehicles, so they stand and fight them. Bigger creatures still make them step out of the way.
+- Killing a small creature (def props `fauna_size1` to `fauna_size3`) counts as an infantry kill, not a vehicle kill: it goes on the killer's man kill counter, gives the experience of a man kill, and counts in the infantry column of the multiplayer statistics. Bigger creatures stay vehicle kills.
 - `{extender "vitality"}` works on any chassis without crashing the game.
 
 ; ---------------------------------------------------------------- vehicles and weapons

@@ -563,7 +563,7 @@ static const char *find_visors(void)
         for (uint8_t *p = g_rdata.p + 1; p + sizeof kw <= g_rdata.p + g_rdata.n; p++)
             if (p[-1] == 0 && !memcmp(p, kw, sizeof kw)) { str = p; break; }
         if (!str) { g_vname_err = "\"visor\" string not found"; return NULL; }
-        uint32_t nm = 0; int sites = 0;
+        uint32_t nm = 0;
         for (int i = 0; i < g_nsites; i++) {
             uint8_t *c = g_sites[i], *lea = NULL;
             for (uint8_t *q = c + 5; q < c + 0x60; q++)
@@ -584,7 +584,7 @@ static const char *find_visors(void)
                          ((q[2] & 7) | ((q[0] & 1) << 3)) == vr) n8 = q[3];
                 if (!n8) continue;
                 if (nm && nm != n8) { g_vname_err = "visor name offset ambiguous"; return NULL; }
-                nm = n8; sites++; break;
+                nm = n8; break;
             }
         }
         if (!nm) { g_vname_err = "visor name offset not found"; return NULL; }
