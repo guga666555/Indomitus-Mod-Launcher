@@ -1,5 +1,5 @@
 /*
- * GEM ResearchTree 0.4  -  Call to Arms: Gates of Hell (GEM 2, game 1.069), Dynamic Campaign ("Conquest") research tree
+ * GEM ResearchTree 0.5  -  Call to Arms: Gates of Hell (GEM 2, game 1.069), Dynamic Campaign ("Conquest") research tree
  * Invictus mod, Indomitus Launcher payload dll. ini section [researchtree], log gem_researchtree.log next to the dll.
  *
  * Stage 1 = the parity port: every RESEARCH TREE feature of Guga's two dlls, in one dll.
@@ -38,7 +38,7 @@
  */
 #include <windows.h>
 #undef RT_VERSION            /* winuser.h has a resource type of this name */
-#define RT_VERSION "0.4"
+#define RT_VERSION "0.7"
 #define RT_NAME    "GEM ResearchTree"
 #define RT_SECT    "researchtree"
 

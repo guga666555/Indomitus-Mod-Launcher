@@ -124,6 +124,18 @@ int main(void)
     if (g_fleeOrig != fake_engine_threat) { g_fail++; printf("  FAIL the engine's test was not kept as the original\n"); } else printf("  OK   the engine's test is kept and called first\n");
     for (int i = 0; i < 6; i++) if (i != FLEE_SLOT && vt[i]) { g_fail++; printf("  FAIL slot %d was written\n", i); }
 
+    printf("0.14.9: another unit's def loaded at an address the caches know\n");
+    {   g_fleeMinSize = 3;
+        FakeEnt *r = make_ent(DEF("vehicle", "fauna_main", "fauna_size1"), F_ALIVE | F_VEH);
+        FakeDef *d = *(FakeDef **)(r->b + g_entDefOff);
+        FakeDef *t1 = DEF("vehicle", "tank", "x"), *t2 = DEF("vehicle", "fauna_main", "fauna_size5"), *t3 = DEF("vehicle", "fauna_main", "fauna_size2");
+        check("def A: fauna, fauna_size1", r, 0);
+        memcpy(d->b, t1->b, sizeof d->b); check("same address, now a tank", r, 1);
+        memcpy(d->b, t2->b, sizeof d->b); check("same address, now fauna_size5", r, 1);
+        memcpy(d->b, t3->b, sizeof d->b); check("same address, now fauna_size2", r, 0);
+        uint8_t *v = *(uint8_t **)(d->b + g_propBegOff); *(uint64_t *)(v + 2 * TAG_SIZE) = name_id("fauna_size6");
+        check("same address and same props vector, last prop now fauna_size6", r, 1);
+    }
     printf("fauna_soldier_flee_min_size = 3 (default)\n");
     g_fleeMinSize = 3;
     check("fauna, fauna_size1", f1, 0);

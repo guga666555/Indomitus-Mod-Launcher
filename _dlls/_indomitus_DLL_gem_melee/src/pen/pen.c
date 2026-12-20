@@ -1392,6 +1392,7 @@ static void epoch_check(uint32_t now)
         memset(c_blk, 0, sizeof c_blk); memset(c_hold, 0, sizeof c_hold); memset(c_unr, 0, sizeof c_unr);
         memset(m_ammo, 0, sizeof m_ammo); memset(m_par, 0, sizeof m_par); memset(m_bs, 0, sizeof m_bs);
         memset(m_mat, 0, sizeof m_mat); memset(m_thr, 0, sizeof m_thr); memset(g_vl, 0, sizeof g_vl);
+        memset(m_sh, 0, sizeof m_sh); memset(c_hpnt, 0, sizeof c_hpnt);   /* 0.1.42: defs are loaded anew, an old address can be another def */
         g_epoch++; ST.flushes++;
         g_vlines = 0; g_arclines = 0; g_diaglines = 0;                /* gem_melee 0.1.36: g_arclines; 0.1.37: g_diaglines */
         if (cfg_log) logf_("new battle [%u ms]: sim clock went back from %u ms, caches cleared (LogVerdicts budget restarts)", now, was);

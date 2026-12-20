@@ -79,6 +79,7 @@ static int g_dmgExecIdx[TP_NDMG];
 
 /* fixed engine layout (checked by the finders where a pattern shows it) */
 #define ENT_FLAGS   0x30
+#define ENT_ID      0xC0                                        /* 0.2.20: uint32, the key of the id -> entity map */
 #define ENT_POS     0x74
 #define ORD_ACTOR   0x08
 #define ORD_FLAGS   0x18
@@ -424,6 +425,53 @@ static int g_okAiJump, g_okParseHook;
 #define TGT_SIZE    0xA8
 #define TGT_REF     0x20
 #define TGT_TAG     0x30
+
+/* 0.2.20: the engine's id -> entity map (std::map, the finder of GEM ScriptTags 0.7): the recon airstrike set-up is the one
+   function that names both static Tags "no_scavenge" and "no_select_visor" (each built by lea rdx,<string> ; lea
+   rcx,<global> ; call). Its first call is FindEntityById: mov r8,[rip+MAP] = address of the map head pointer. */
+typedef struct TpMapNode { struct TpMapNode *left, *parent, *right; uint8_t color, isnil, pad[6]; uint32_t key, pad2; uint8_t *val; } TpMapNode;
+static TpMapNode **g_entMap;
+static uint8_t *rip_target(const uint8_t *p, int len) { return (uint8_t *)p + len + *(const int32_t *)(p + len - 4); }
+static uint8_t *static_tag(const char *name)
+{
+    size_t m = strlen(name) + 1; uint8_t *glob = NULL;
+    for (uint8_t *s = g_rdata.p; (s = find_bytes(s, g_rdata.p + g_rdata.n - s, (const uint8_t *)name, m)); s++) {
+        if (s > g_rdata.p && s[-1]) continue;
+        for (uint8_t *p = g_text.p; p + 14 <= g_text.p + g_text.n; p++) {
+            if (p[0] != 0x48 || p[1] != 0x8D || p[2] != 0x15 || rip_target(p, 7) != s) continue;
+            if (p[7] != 0x48 || p[8] != 0x8D || p[9] != 0x0D) continue;
+            uint8_t *g = rip_target(p + 7, 7);
+            if (!in_data(g)) continue;
+            if (glob && glob != g) return NULL;
+            glob = g;
+        }
+    }
+    return glob;
+}
+static int find_entity_map(void)
+{
+    g_entMap = NULL;
+    uint8_t *a = static_tag("no_select_visor"), *b = static_tag("no_scavenge"); uint32_t fn = 0;
+    if (!a || !b) { logf_("entity map                     not found (static tags)"); return 0; }
+    for (int i = 0; ; i++) {
+        uint8_t *p = find_lea_to(a, i);
+        if (!p) break;
+        uint32_t f = func_of(p);
+        if (!f || f == fn) continue;
+        const FxRtf *r = rtf_find((uint32_t)(p - g_base));
+        if (!r || !find_rip_ref(g_base + f, (size_t)(p - (g_base + f)), b)) continue;
+        if (fn) { logf_("entity map                     not found (recon set-up ambiguous)"); return 0; }
+        fn = f;
+    }
+    uint8_t *find = fn ? next_call(g_base + fn, 0x60, NULL) : NULL;
+    static const uint8_t isnil[] = { 0x80, 0x78, 0x19, 0x00 };                  /* cmp byte [rax+0x19],0 */
+    if (!find || find[0] != 0x4C || find[1] != 0x8B || find[2] != 0x05 || !find_bytes(find + 7, 0x20, isnil, 4) || !in_data(rip_target(find, 7))) {
+        logf_("entity map                     not found (FindEntityById not recognised)"); return 0;
+    }
+    g_entMap = (TpMapNode **)rip_target(find, 7);
+    logf_("entity map                     exe+0x%llX (FindEntityById exe+0x%llX)", EXE_OFF(g_entMap), EXE_OFF(find));
+    return 1;
+}
 
 static int find_ai_jump(void)
 {

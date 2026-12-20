@@ -78,7 +78,7 @@ int main(int argc, char **argv)
     if (argc == 4) for (int i = 0; i < 3; i++) snprintf(exes[i], MAX_PATH, "%s", argv[i + 1]);
     else {
         const char *bin = getenv("GOH_BIN");
-        if (!bin || !*bin) bin = "C:/Program Files (x86)/Steam/steamapps/common/Call to Arms - Gates of Hell/binaries/x64";
+        if (!bin || !*bin) bin = "D:/SteamLibrary/steamapps/common/Call to Arms - Gates of Hell/binaries/x64";
         for (int i = 0; i < 3; i++) snprintf(exes[i], MAX_PATH, "%s/%s", bin, k_exe[i]);
     }
     char me[MAX_PATH], dir[MAX_PATH], gm[MAX_PATH], itest[MAX_PATH + 32];

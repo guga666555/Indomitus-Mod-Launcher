@@ -48,12 +48,52 @@ static struct {
 static int g_hlFrame = 1, g_lineToResearched = 1, g_useLineTex;
 static uint32_t g_lineColor = 0xFFFFFFFF;               /* 0xAARRGGBB; white = the texture as drawn */
 static char g_glowName[32] = "rp_glow";
+/* 0.6: limit frames on research icons (asks GEM UnitHistory's GemUH_LimitKind: 0 none, 1 limited, 2 rare) */
+typedef int (*UhKindFn)(const char *entry);
+static UhKindFn g_uhKind;
+static int g_limitFrames = 1;
+static char g_limName[32] = "uc_limited", g_rareName[32] = "uc_rare";
+static int limit_frame_icon(uint8_t *icon, int kind)
+{
+    MsString a, b; ms_view(&a, g_limName, strlen(g_limName)); ms_view(&b, g_rareName, strlen(g_rareName));
+    uint8_t *l = g_limName[0] ? g_findChild(icon, &a) : NULL, *r = g_rareName[0] ? g_findChild(icon, &b) : NULL;
+    if (l == icon) l = NULL;
+    if (r == icon) r = NULL;
+    if (r) g_setActive(r, kind == 2);
+    if (l) g_setActive(l, kind == 1 || (kind == 2 && !r));
+    return l || r;
+}
+static void limit_frames(void)
+{
+    if (!g_limitFrames || !g_findChild || !g_setActive) return;
+    if (!g_uhKind) {
+        HMODULE uh = GetModuleHandleA("gem_unithistory.dll");
+        if (uh) g_uhKind = (UhKindFn)(void *)GetProcAddress(uh, "GemUH_LimitKind");
+        if (!g_uhKind) { LOG_CAPPED(3, "limit frames: GEM UnitHistory 0.31+ (GemUH_LimitKind) not loaded - research icons show no limit"); return; }
+    }
+    int lim = 0, rare = 0, nowidget = 0;
+    for (int i = 0; i < g_b.n; i++) {
+        int k = g_uhKind(g_b.e[i].key);
+        if (!limit_frame_icon(g_b.e[i].icon, k)) { if (k) nowidget++; continue; }
+        if (k == 1) lim++; else if (k == 2) rare++;
+    }
+    VLOG(20, "limit frames: %d limited, %d rare of %d research icons%s", lim, rare, g_b.n,
+         nowidget ? " - some limited icons have no uc_limited / uc_rare widget (UnitPortraitView.xml)" : "");
+}
 static int g_maxNames = 4;
 static char g_reqPrefix[128] = "\nRequires: ", g_reqSep[16] = ", ", g_reqMore[64] = ", +%d more";
 static char g_anyPrefix[128] = "\nRequires any of: ";
 static char g_lineTexName[64] = "progress_line_selected", g_lineTexSel[192];   /* ini name, full resource path */
 static size_t g_lineTexSelLen;
 static int g_lineTexCheck = 1;
+/* 0.5 no_lines: a unit whose research key holds one of these texts gets no link drawn to its prerequisites */
+#define MAX_NOLINES 16
+static char g_noLines[MAX_NOLINES][32]; static int g_nNoLines;
+static int no_lines_key(const char *key)
+{
+    for (int i = 0; i < g_nNoLines; i++) if (strstr(key, g_noLines[i])) return 1;
+    return 0;
+}
 
 static size_t hslot(const void *p) { unsigned long long v = (unsigned long long)(size_t)p; v ^= v >> 17; v *= 0x9E3779B97F4A7C15ull; return (size_t)(v >> 40) % (MAX_ICONS * 2); }
 
@@ -160,7 +200,7 @@ static void tree_bind(uint8_t *tree)
         for (int j = 0; j < np; j++)
             if (ms_ok(&pb[j], 256)) { if (ent_of_key(ms_data(&pb[j]), pb[j].size)) links++; else noIcon++; }
     }
-    int linesOk = 0;
+    int linesOk = 0, noLines = 0;
     uint8_t **lb, **le;
     if (g_on[FE_LINES] && (g_b.lines = PTR(tree, O_TREE_LINES)) && children(g_b.lines, &lb, &le, 4 * MAX_LINES)) {
         for (; lb < le && g_b.nl < MAX_LINES; lb++) {
@@ -170,10 +210,13 @@ static void tree_bind(uint8_t *tree)
             memset(L, 0, sizeof *L);
             L->line = l; L->a = ent_of_icon(PTR(l, O_LINE_A)); L->b = ent_of_icon(PTR(l, O_LINE_B));
             if (L->a && L->b) linesOk++;
+            if (g_nNoLines && L->a && no_lines_key(L->a->key)) { dlg_set_visible(l, 0); noLines++; }
         }
     }
     VLOG(20, "research path: tree bound: %d icons (%d with a glow widget), %d prerequisite links (%d to units without an icon), %d lines (%d between two icons)%s",
          g_b.n, glows, links, noIcon, g_b.nl, linesOk, skipped ? " - some icons skipped" : "");
+    if (noLines) VLOG(20, "research path: no_lines: %d link(s) hidden", noLines);
+    limit_frames();
 }
 
 /* ---- any-of: which single prerequisite the walk follows ---- */
@@ -311,11 +354,40 @@ static const char *ent_name(Ent *e)
     return e->name ? e->name : "?";
 }
 
+/* 0.7: the tooltip words from the language files, once the game's texts are there: gem_rt_requires ("Requires:"),
+   gem_rt_requires_any ("Requires any of:"), gem_rt_more ("+%d more", exactly one %d). A key the game has no text for
+   (nothing, or the key itself) keeps the ini's text. They win over the ini's tooltip_prefix / _anyof_prefix / _more. */
+static int g_reqLoc;
+static int more_ok(const char *more);
+static int rt_loc_text(const char *key, char *out, size_t n)
+{
+    void *e = g_locEntry ? g_locEntry(key) : NULL;
+    const MsString *t = e ? g_locEntryText(e) : NULL;
+    size_t kl = strlen(key);
+    if (!t || !ms_ok(t, 400) || !t->size || t->size >= n || (t->size == kl && !memcmp(ms_data(t), key, kl))) return 0;
+    snprintf(out, n, "%.*s", (int)t->size, ms_data(t));
+    return 1;
+}
+static void req_loc(void)
+{
+    char t[100];
+    int a = 0, b = 0, c = 0;
+    if (g_reqLoc || !g_locEntry || !g_locEntryText) return;
+    g_reqLoc = 1;
+    if ((a = rt_loc_text("main_menu2/dynamic_campaign/gem_rt_requires", t, sizeof t))) snprintf(g_reqPrefix, sizeof g_reqPrefix, "\n%s ", t);
+    if ((b = rt_loc_text("main_menu2/dynamic_campaign/gem_rt_requires_any", t, sizeof t))) snprintf(g_anyPrefix, sizeof g_anyPrefix, "\n%s ", t);
+    if (rt_loc_text("main_menu2/dynamic_campaign/gem_rt_more", t, sizeof t)) {
+        if ((c = more_ok(t))) snprintf(g_reqMore, sizeof g_reqMore, ", %s", t);
+        else logf_("tooltip: gem_rt_more must hold exactly one %%d - the ini's text is used");
+    }
+    logf_("tooltip: language texts: requires %s, any-of %s, more %s", a ? "yes" : "no (ini)", b ? "yes" : "no (ini)", c ? "yes" : "no (ini)");
+}
 /* "<prefix>A, B, C[, +N more]" for e (distinct names) into buf; returns its length (0 = nothing missing) */
 static size_t requires_text(Ent *e, char *buf, size_t cap)
 {
     static Ent *chain[MAX_ICONS];
     static const char *names[MAX_ICONS];
+    req_loc();                                           /* 0.7 */
     const char *prefix = g_reqPrefix;
     int n = 0, un = 0;
     if (e->anyof) {                                      /* any-of with a real choice: its direct prerequisites */
@@ -586,12 +658,27 @@ static void path_read_ini(void)
     if (g_hlFrame < 0 || g_hlFrame > 3) g_hlFrame = 1;
     ini_str("glow_widget", "rp_glow", g_glowName, sizeof g_glowName);
     g_lineToResearched = ini_int("line_to_researched", 1);
+    g_limitFrames = ini_int("limit_frames", 1);                                  /* 0.6 */
+    ini_str("limit_widget", "uc_limited", g_limName, sizeof g_limName);
+    ini_str("rare_widget", "uc_rare", g_rareName, sizeof g_rareName);
     ini_str("line_texture", "progress_line_selected", g_lineTexName, sizeof g_lineTexName);
     g_lineTexCheck     = ini_int("line_texture_check", 1);
     char lc[32]; ini_str("line_color", "FFFFFFFF", lc, sizeof lc);
     g_lineColor = 0xFFFFFFFF;
     if (!parse_color(lc, &g_lineColor)) logf_("ini: line_color=%s is not AARRGGBB / RRGGBB - FFFFFFFF used", lc);
+    char nlb[400]; ini_str("no_lines", "", nlb, sizeof nlb);
+    g_nNoLines = 0;
+    for (char *p = nlb; *p && g_nNoLines < MAX_NOLINES;) {
+        char *e = strchr(p, ','); size_t n = e ? (size_t)(e - p) : strlen(p);
+        while (n && (*p == ' ' || *p == '\t')) { p++; n--; }
+        while (n && (p[n - 1] == ' ' || p[n - 1] == '\t')) n--;
+        if (n >= 3 && n < 32) { memcpy(g_noLines[g_nNoLines], p, n); g_noLines[g_nNoLines++][n] = 0; }
+        else if (n) logf_("ini: no_lines item \"%.*s\" must be 3-31 characters - ignored", (int)n, p);
+        if (!e) break;
+        p = e + 1;
+    }
     g_maxNames         = clampi(ini_int("tooltip_max_names", 4), 1, 64);
+    g_reqLoc = 0;                                        /* 0.7: the language texts are looked up again */
     ini_str("tooltip_prefix", "\\nRequires:\\s", g_reqPrefix, sizeof g_reqPrefix); unescape(g_reqPrefix);
     ini_str("tooltip_separator", ",\\s", g_reqSep, sizeof g_reqSep); unescape(g_reqSep);
     ini_str("tooltip_anyof_prefix", "\\nRequires any of:\\s", g_anyPrefix, sizeof g_anyPrefix); unescape(g_anyPrefix);

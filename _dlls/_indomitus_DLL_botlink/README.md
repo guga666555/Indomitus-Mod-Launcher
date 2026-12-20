@@ -1,4 +1,8 @@
-# GEM BotLink 0.2.0
+# GEM BotLink 0.2.1
+
+0.2.1 (Dec 17 2026, dll QC small items, cleared by Alex; offline test OK, NOT run in game): `@stop` drops the orders with `DropOrders=0` too (it
+answered true and did nothing); `@follow` orders again at once when the follower is 100 units farther away than at its last order (the flag
+rotation had sent it off and the dll kept quiet for up to 20 s).
 
 Extra squad commands and scene questions for the bot Lua of Call to Arms: Gates of Hell 1.069 (game exe timestamp `6AFC6D57`).
 

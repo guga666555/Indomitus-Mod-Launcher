@@ -5,6 +5,7 @@
  *   gem_converge.c     barrel convergence ("converge") + multi-shot ("bullets_per_shot_N")      [converge]
  *   gem_overcharge.c   ammo swap by unit tag (plasma overcharge)                               [overcharge]
  *   gem_guidance.c     lock-on ("lock_on" + "atgm"), drift_N, turn_N, lock_lead                 [guidance]
+ *   gem_ammoswitch.c   switch ammo (Space) on single-round launchers in direct control (1.1.18) [ammoswitch]
  *
  * This file is the process-level part: DllMain, the exe filter, the one-copy mutex, the log file
  * (gem_weaponscript.log) and the ini (gem_weaponscript.ini, one section per module + [weaponscript]),
@@ -12,7 +13,7 @@
  * dlls did and chain on each other in the same way; the only change is the packaging.
  */
 #define GEM_NAME    "GEM WeaponScript"
-#define GEM_VERSION "1.1.8"
+#define GEM_VERSION "1.1.20"
 #define GEM_FILE    L"gem_weaponscript"
 #define GEM_SECT    L"weaponscript"
 #include "../common/gem_common.h"
@@ -20,6 +21,7 @@
 int converge_init(void);
 int overcharge_init(void);
 int guidance_init(void);
+int ammoswitch_init(void);
 
 /* ---- dll-wide log + ini (the modules' logf_ / ini_* wrappers end up here) ------------- */
 static wchar_t g_dir[MAX_PATH];           /* folder of this dll = the launcher's payload folder */
@@ -157,8 +159,9 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID reserved)
             int a = converge_init();
             int b = overcharge_init();
             int c = guidance_init();
-            logf_("modules: convergence / multi-shot %s, overcharge %s, lock-on / drift %s", a ? "ON" : "OFF", b ? "ON" : "OFF", c ? "ON" : "OFF");
-            if (a || b || c) {
+            int d = ammoswitch_init();
+            logf_("modules: convergence / multi-shot %s, overcharge %s, lock-on / drift %s, ammo switch %s", a ? "ON" : "OFF", b ? "ON" : "OFF", c ? "ON" : "OFF", d ? "ON" : "OFF");
+            if (a || b || c || d) {
                 /* the engine now jumps into this dll: it must never be unloaded */
                 HMODULE pin;
                 if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)(void *)&DllMain, &pin))

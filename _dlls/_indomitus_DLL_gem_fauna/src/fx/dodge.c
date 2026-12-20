@@ -105,12 +105,13 @@ static uint64_t g_sizeIds[DODGE_SIZES], g_neverId;
 static volatile DWORD g_dodgeTid; static uint8_t *volatile g_dodgeUnit; static int g_dodgeUnitSize;
 
 #define SIZE_CACHE_N 64
-static struct { const void *def; int8_t size; int8_t never; int8_t tank; } g_sizeCache[SIZE_CACHE_N];
+static struct { const void *volatile def; PropSig sig; int8_t size; int8_t never; int8_t tank; } g_sizeCache[SIZE_CACHE_N];   /* 0.14.9: sig, see prop_sig */
 static void def_size_info(const uint8_t *e, int *size, int *never, int *tank)   /* size 0 = no size prop */
 {
     const void *def = *(const void *const *)(e + g_entDefOff);
     unsigned h = (unsigned)(((uintptr_t)def >> 4) % SIZE_CACHE_N);
-    if (def && g_sizeCache[h].def == def) { *size = g_sizeCache[h].size; *never = g_sizeCache[h].never; *tank = g_sizeCache[h].tank; return; }
+    PropSig sig = { 0, 0, 0, 0 }; if (def) sig = prop_sig((const uint8_t *)def);
+    if (def && g_sizeCache[h].def == def && sig_same(&g_sizeCache[h].sig, &sig)) { *size = g_sizeCache[h].size; *never = g_sizeCache[h].never; *tank = g_sizeCache[h].tank; return; }
     int s = 0, nv = 0, tk = 0;
     const uint8_t *b, *en;
     uint64_t tankId = g_dodgeTankTag ? TAG_ID(g_dodgeTankTag) : 0;
@@ -122,7 +123,7 @@ static void def_size_info(const uint8_t *e, int *size, int *never, int *tank)   
             if (tankId && id == tankId) tk = 1;
         }
     *size = s; *never = nv; *tank = tk;
-    if (def) { g_sizeCache[h].def = def; g_sizeCache[h].size = (int8_t)s; g_sizeCache[h].never = (int8_t)nv; g_sizeCache[h].tank = (int8_t)tk; }
+    if (def) { g_sizeCache[h].def = NULL; g_sizeCache[h].sig = sig; g_sizeCache[h].size = (int8_t)s; g_sizeCache[h].never = (int8_t)nv; g_sizeCache[h].tank = (int8_t)tk; g_sizeCache[h].def = def; }
 }
 static int unit_size(const uint8_t *e, int fauna)
 {

@@ -9,7 +9,7 @@ import os
 import shutil
 import sys
 
-P = ("C:/Program Files (x86)/Steam/steamapps/common/Call to Arms - Gates of Hell/mods/Indomitus_DEV"
+P = ("D:/SteamLibrary/steamapps/common/Call to Arms - Gates of Hell/mods/Invictus_DEV"
      "/resource/set/breed/mp/sm/warhammer/um_vet_assault_plasma.set")
 BAK = "C:/Users/alex_/Documents/Indomitus_backups/_tools/gem_melee/bak_assault_tags/um_vet_assault_plasma.set.before_pistol_in_hand"
 OLD = (b'\t\t{item "sm_hammer_artificer" filled}\r\n'

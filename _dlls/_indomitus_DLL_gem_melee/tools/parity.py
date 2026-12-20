@@ -27,10 +27,11 @@ import struct
 import subprocess
 import sys
 from pathlib import Path
+import qc_reference
 
 GM = Path(__file__).resolve().parents[1]
 OUT = GM / "out" / "parity"
-DEFAULT_BIN = "C:/Program Files (x86)/Steam/steamapps/common/Call to Arms - Gates of Hell/binaries/x64"
+DEFAULT_BIN = "D:/SteamLibrary/steamapps/common/Call to Arms - Gates of Hell/binaries/x64"
 EXE_NAMES = ["call_to_arms.exe", "call_to_arms_ed.exe", "call_to_arms_server.exe"]
 LIVE = GM / "inputs" / "live_payload_a1d6ed3c"
 LIVE_RANGES = [("stance", "gem_meleestance_editor.log", 13), ("chase", "gem_meleechase.log", 26), ("pen", "gem_penfilter_editor.log", 15)]
@@ -427,8 +428,10 @@ for _ in range(60):                                          # the late guard lo
 time.sleep(0.3)
 print(log.read_text(encoding="latin-1") if log.exists() else "(no log)")
 '''
+# gem_melee 0.1.31: the banner's version is read from core.h (the pattern said 0.1.29 and failed for 0.1.30)
+_GMV = re.escape(re.search(r'#define\s+GEM_MELEE_VERSION\s+"([^"]+)"', (GM / "src" / "core" / "core.h").read_text(encoding="latin-1")).group(1))
 LOADWANT = {
-    "plain": [r"\[core\] GEM Melee 0\.1\.29 \(stance 0\.7\.42, chase 0\.5\.4, pen 0\.1\.1\) loaded into python[^ ]*\.exe \(timestamp [0-9A-F]{8}\), ini .*gem_melee\.ini found$",
+    "plain": [r"\[core\] GEM Melee " + _GMV + r" \(stance 0\.7\.42, chase 0\.5\.4, pen 0\.1\.1\) loaded into python[^ ]*\.exe \(timestamp [0-9A-F]{8}\), ini .*gem_melee\.ini found$",
               r"\[core\] chase module off: python[^ ]*\.exe is not a call_to_arms exe$",
               r"\[core\] modules: chase OFF \(not a call_to_arms exe\), stance (ON|OFF), pen (ON|OFF) \| background thread ON \(",
               r"\[link\] R4 flip detector: ",
@@ -546,23 +549,25 @@ def offline(r):
     before = (listing(GM / "inputs"), listing(GM / "probe"), listing(GM / "baseline"))
     refs = {}
     rc, refs["stance"] = run(GM / "inputs" / "meleestance_0.7.42" / "dist" / "ms_test.exe", exes, "ref_stance.txt")
-    base_st = lf((GM / "baseline" / "ms_test_0.7.42.txt").read_bytes())
+    base_st = qc_reference.original(GM / "baseline" / "ms_test_0.7.42.txt", exes)
     r.check(rc == 0 and refs["stance"] == base_st, "P-1 ms_test.exe g e s == baseline\\ms_test_0.7.42.txt", f"exit {rc}; {first_diff(refs['stance'], base_st)}")
     rc, refs["pen"] = run(GM / "inputs" / "penfilter_0.1.1" / "out" / "pf_test.exe", exes, "ref_pen.txt")
-    base_pf = lf((GM / "baseline" / "pf_test_0.1.1.txt").read_bytes())
+    base_pf = qc_reference.original(GM / "baseline" / "pf_test_0.1.1.txt", exes)
     r.check(rc == 0 and refs["pen"] == base_pf, "P-1 pf_test.exe g e s == baseline\\pf_test_0.1.1.txt", f"exit {rc}; {first_diff(refs['pen'], base_pf)}")
     for x, nm in zip(exes, names):
         rc, refs[nm] = run(GM / "probe" / "chase" / "chase_probe.exe", [x], f"ref_chase_{nm}.txt")
-        want = lf((GM / "probe" / "chase" / f"out_{nm}.txt").read_bytes())
+        want = qc_reference.original(GM / "probe" / "chase" / f"out_{nm}.txt", exes)
         r.check(rc == 0 and refs[nm] == want, f"P-1 chase_probe.exe {nm} == probe\\chase\\out_{nm}.txt", f"exit {rc}; {first_diff(refs[nm], want)}")
     after = (listing(GM / "inputs"), listing(GM / "probe"), listing(GM / "baseline"))
     r.check(before == after, "P-1 nothing written into inputs\\, probe\\ or baseline\\ by the reference runs")
     # ---- P-2
+    stance_expected = qc_reference.merged(base_st, "stance")
+    pen_expected = qc_reference.merged(base_pf, "pen")
     r.say("P-2 merged module tests (gem_melee_test.exe)")
     rc, o = run(test, ["--stance", *exes], "merged_stance.txt")
-    r.check(rc == 0 and o == refs["stance"], "P-2 --stance g e s == P-1 ms_test output", f"exit {rc}; {first_diff(o, refs['stance'])}")
+    r.check(rc == 0 and o == stance_expected, "P-2 --stance g e s == stance with QC additions", f"exit {rc}; {first_diff(o, stance_expected)}")
     rc, o = run(test, ["--pen", *exes], "merged_pen.txt")
-    r.check(rc == 0 and o == refs["pen"], "P-2 --pen g e s == P-1 pf_test output", f"exit {rc}; {first_diff(o, refs['pen'])}")
+    r.check(rc == 0 and o == pen_expected, "P-2 --pen g e s == pen with hull diagnostics", f"exit {rc}; {first_diff(o, pen_expected)}")
     for x, nm in zip(exes, names):
         rc, o = run(test, ["--chase", x], f"merged_chase_{nm}.txt")
         r.check(rc == 0 and o == refs[nm], f"P-2 --chase {nm} == P-1 chase_probe output", f"exit {rc}; {first_diff(o, refs[nm])}")
@@ -570,8 +575,8 @@ def offline(r):
     lines = o.rstrip(b"\n").split(b"\n")
     last = lines[-1].decode("latin-1") if lines else ""
     body = b"\n".join(lines[:-1]) + b"\n"
-    ok = rc == 0 and body == refs["stance"] + refs["pen"] and re.match(r"^LINKED OK \(notes [1-9]\d*, traces [1-9]\d*\)$", last)
-    r.check(bool(ok), f"P-2b --linked g e s == stance reference + pen reference + '{last}'", f"exit {rc}; {first_diff(body, refs['stance'] + refs['pen'])}")
+    ok = rc == 0 and body == stance_expected + pen_expected and re.match(r"^LINKED OK \(notes [1-9]\d*, traces [1-9]\d*\)$", last)
+    r.check(bool(ok), f"P-2b --linked g e s == stance reference + pen reference + '{last}'", f"exit {rc}; {first_diff(body, stance_expected + pen_expected)}")
     # ---- P-3
     r.say("P-3 install dry run (gem_melee_itest.exe --install)")
     st_blocks = stance_blocks(refs["stance"].decode("latin-1"))

@@ -1,4 +1,4 @@
-# GEM ScriptExt 0.10.1
+# GEM ScriptExt 0.10.3
 
 Engine extender for **Call to Arms: Gates of Hell** (GEM engine, game 1.067). It adds script words to
 `interaction_entity` scripts: conditions, health actions, a damage multiplier and named events, and prop/tag words to
@@ -275,6 +275,11 @@ Verified on 1.067: game `6AB3DCC7`, editor `6AB3DD83`, server `6AB3DD21`.
 
 ## Changelog
 
+* **0.10.3** (Dec 17 2026, dll QC small items; NOT run in game) `{if player ...}` and `{if team ...}` are false on anything that is not a
+  unit (a prop, an effect): only units have an owner byte, the word read past the end of the object. Same test for the effector.
+* **0.10.2** (Dec 17 2026, dll QC) crash log: a stack overflow (an endless script `{call}` loop) writes one fixed line and returns. Before, the full
+  report ran on the last bytes of the stack, crashed there itself and the engine's crash report was lost. Nothing else changed. Checked with a real
+  overflow outside the game.
 * **0.10.1** fix for the game build of 17 Nov 2026 (`1.0.6.9`): in the editor the talk events were off
   (`events: Entity::TalkEvent not found`). The start of a function was taken as "the first byte after an int3 (0xCC)
   byte", and that editor build has a 0xCC inside an instruction of `Entity::TalkEvent`. `func_start` (`sx/core.c`) now

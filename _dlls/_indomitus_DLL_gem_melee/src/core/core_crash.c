@@ -97,14 +97,19 @@ static void install_exit_hooks(void)
 static LONG CALLBACK fx_veh(EXCEPTION_POINTERS *ep)
 {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
-    static volatile LONG cxx;
+    static volatile LONG cxx, so;
+    if (code == 0xC00000FD) {                                            /* 0.1.42: the stack is used up; the full report below faulted again
+                                                                            and the engine's own crash dump was lost (Nov 10 2026) */
+        if (!InterlockedExchange(&so, 1)) core_log_raw("[core] EXCEPTION 0xC00000FD: stack overflow (an endless script {call} loop?), see the engine's crash dump\n");
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
     if (code == 0xE06D7363) {                                            /* C++ throw: log the first few with their call chain */
         if (InterlockedIncrement(&cxx) > 6) return EXCEPTION_CONTINUE_SEARCH;
         logf_("C++ exception thrown (thread %lu)", GetCurrentThreadId());
         log_stack((uint64_t)(uintptr_t)ep->ContextRecord->Rsp, 10);
         return EXCEPTION_CONTINUE_SEARCH;
     }
-    if (code != 0xC0000005 && code != 0xC000001D && code != 0xC0000096 && code != 0xC00000FD && code != 0xC0000409 &&
+    if (code != 0xC0000005 && code != 0xC000001D && code != 0xC0000096 && code != 0xC0000409 &&
         code != 0xC0000374 && code != 0xC0000094 && code != 0xC000008C) return EXCEPTION_CONTINUE_SEARCH;
     if (InterlockedIncrement(&g_vehCount) > 8) return EXCEPTION_CONTINUE_SEARCH;
     CONTEXT *c = ep->ContextRecord; char at[160]; addr_desc((uint64_t)(uintptr_t)ep->ExceptionRecord->ExceptionAddress, at, sizeof at);

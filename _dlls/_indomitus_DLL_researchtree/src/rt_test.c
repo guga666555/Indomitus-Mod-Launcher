@@ -25,6 +25,8 @@
 
 static int g_fail;
 #define CHECK(c) do { if (!(c)) { printf("  FAIL line %d: %s\n", __LINE__, #c); g_fail++; } } while (0)
+static void *uf_loc_entry(const char *key);             /* 0.7: used by the tooltip test before its definition */
+static int u_reqLoc;
 
 /* real 1.069 offsets for the fake objects */
 enum { F_PARENT = 0xF0, F_CHILD = 0xD8, F_NAME = 0x58, F_POS = 0x98, F_SIZE = 0xA0, F_PREF = 0x120, F_MIN = 0x128, F_MAX = 0x130,
@@ -353,6 +355,29 @@ static void *fk_hint(void *icon, void *out, void *c, void *d)
 }
 static int hl_count(void) { int hl = 0; for (int i = 0; i < g_b.n; i++) hl += g_b.e[i].hl; return hl; }
 
+/* 0.6 limit frames: two distinct child widgets per icon; SetActive writes byte 0x10 */
+static uint8_t lf_kids[3][2][0x20];
+static uint8_t *lf_find(void *dlg, const MsString *name)
+{
+    int i = (int)(((uint8_t *)dlg)[0]);
+    return !strcmp(ms_data(name), "uc_limited") ? lf_kids[i][0] : !strcmp(ms_data(name), "uc_rare") ? lf_kids[i][1] : NULL;
+}
+static int lf_kind(const char *e) { return !strcmp(e, "knight") ? 2 : !strcmp(e, "landraider") ? 1 : 0; }
+static void limit_test(void)
+{
+    printf("== limit frames (0.6) ==\n");
+    void *of = (void *)g_findChild, *os = (void *)g_setActive; int on = g_b.n;
+    g_findChild = lf_find; g_setActive = fk_set_active; g_uhKind = lf_kind; g_limitFrames = 1;
+    static uint8_t icons[3][0x20]; static char *keys[3] = { "knight", "landraider", "tac" };
+    Ent save[3]; memcpy(save, g_b.e, sizeof save);
+    for (int i = 0; i < 3; i++) { icons[i][0] = (uint8_t)i; g_b.e[i].icon = icons[i]; g_b.e[i].key = keys[i]; lf_kids[i][0][0x10] = lf_kids[i][1][0x10] = 7; }
+    g_b.n = 3;
+    limit_frames();
+    int ok = lf_kids[0][0][0x10] == 0 && lf_kids[0][1][0x10] == 1 && lf_kids[1][0][0x10] == 1 && lf_kids[1][1][0x10] == 0 && lf_kids[2][0][0x10] == 0 && lf_kids[2][1][0x10] == 0;
+    printf("  knight (rare) purple, land raider (limited) gold, tactical none: %s\n", ok ? "OK" : "FAIL"); CHECK(ok);
+    memcpy(g_b.e, save, sizeof save); g_b.n = on; g_findChild = (void *)of; g_setActive = (void *)os; g_uhKind = NULL;
+}
+
 static void path_test(void)
 {
     printf("== path highlight / glow / lines / tooltip ==\n");
@@ -491,6 +516,25 @@ static void path_test(void)
     CHECK(!strcmp(g_reqPrefix, "\nNeeds: "));
     CHECK(requires_text(ent_of_icon(ic[2]), big, sizeof big) > 0 && !strncmp(big, "\nNeeds: Unit u_a", 16));
     printf("  tooltip text checked (max names, duplicate names, non-unit node, icon-less prerequisite, engine strings freed)\n");
+    {   /* 0.7: tooltip words from the language files; a "more" text without exactly one %d is refused */
+        LocEntryFn le0 = g_locEntry; LocTextFn lt0 = g_locEntryText;
+        char p0[128], a0[128], m0[64];
+        strcpy(p0, g_reqPrefix); strcpy(a0, g_anyPrefix); strcpy(m0, g_reqMore);
+        strcpy(g_reqPrefix, "\nRequires: "); strcpy(g_anyPrefix, "\nRequires any of: "); strcpy(g_reqMore, ", +%d more");
+        g_locEntry = uf_loc_entry; g_locEntryText = fk_loctext;
+        u_reqLoc = 1; g_reqLoc = 0; g_maxNames = 1;
+        CHECK(requires_text(ent_of_icon(ic[2]), big, sizeof big) > 0 && !strncmp(big, "\nBraucht: Unit u_a", 18));
+        CHECK(!strcmp(g_anyPrefix, "\nBraucht eins von: ") && !strcmp(g_reqMore, ", +%d mehr"));
+        strcpy(g_reqMore, ", +%d more"); u_reqLoc = 2; g_reqLoc = 0;
+        requires_text(ent_of_icon(ic[2]), big, sizeof big);
+        CHECK(!strcmp(g_reqMore, ", +%d more"));
+        u_reqLoc = 0; g_reqLoc = 0; strcpy(g_reqPrefix, "\nRequires: "); strcpy(g_anyPrefix, "\nRequires any of: ");
+        requires_text(ent_of_icon(ic[2]), big, sizeof big);
+        CHECK(!strncmp(big, "\nRequires: Unit u_a", 19));                        /* no text in the game: the ini's */
+        g_locEntry = le0; g_locEntryText = lt0; g_reqLoc = 0; g_maxNames = 4;
+        strcpy(g_reqPrefix, p0); strcpy(g_anyPrefix, a0); strcpy(g_reqMore, m0);
+        printf("  tooltip words from the language files (0.7): checked\n");
+    }
 
     hoveredRef = btn; hk_tree_draw(tree, 0, 0, 0); CHECK(hl_count() > 0);
     hk_tree_close(tree, 0, 0, 0);                                                  /* closing clears the highlight and unbinds */
@@ -686,6 +730,13 @@ static MsString u_locOut;
 static void *uf_loc_entry(const char *key)
 {
     if (!strcmp(key, "main_menu2/dynamic_campaign/none")) return NULL;
+    if (u_reqLoc) {
+        static const char *const w[] = { "main_menu2/dynamic_campaign/gem_rt_requires", "Braucht:",
+                                         "main_menu2/dynamic_campaign/gem_rt_requires_any", "Braucht eins von:",
+                                         "main_menu2/dynamic_campaign/gem_rt_more", "+%d mehr", NULL };
+        for (int i = 0; w[i]; i += 2)
+            if (!strcmp(key, w[i])) { ms_set(&u_locOut, i == 4 && u_reqLoc == 2 ? "%d mehr %d" : w[i + 1]); return &u_locOut; }
+    }
     ms_set(&u_locOut, !strcmp(key, "main_menu2/dynamic_campaign/gem_rt_tab_command") ? "Kommando" : key);
     return &u_locOut;
 }
@@ -3000,12 +3051,16 @@ static int ini_test(const char *file)
     int ok = hdr && ini_int("enabled", 0) == 1 && g_zoomKey == 0x11 && fabs(g_zoomMin - 0.4) < 1e-9 && fabs(g_zoomMax - 1.5) < 1e-9 && fabs(g_zoomStep - 1.2) < 1e-9 &&
              g_zoomDelayMs == 150 && g_zoomRemember == 1 && g_hlFrame == 1 && !strcmp(g_glowName, "rp_glow") && !strcmp(g_lineTexName, "progress_line_selected") &&
              g_lineColor == 0xFFFFFFFF && g_maxNames == 4 && !strcmp(g_reqPrefix, "\nRequires: ") && !strcmp(g_reqSep, ", ") && !strcmp(g_reqMore, ", +%d more") &&
-             !strcmp(g_inspectorName, "inspector");
+             !strcmp(g_inspectorName, "inspector") &&
+             g_nNoLines == 2 && no_lines_key("sm_squad_tac_pod(sm)") && no_lines_key("sm_predator_thunderhawk") && !no_lines_key("sm_deepstrike_term_tac_sb") &&
+             !no_lines_key("sm_landspeeder_hb_rocketpods") && !no_lines_key("sm_squad_tac(sm)");   /* 0.5 */
     for (int f2 = 0; f2 < FE_N; f2++) ok = ok && (g_feat[f2].want || f2 == FE_SECTIONS || f2 == FE_SECLABELS);
     /* 0.2 - 0.4: every switch on but the bands; [anyof] empty (the rule is armed by the file marks); the ig / tg sections
        (0.4: Support starts at the firesupport row: ig 10, tg 6) */
     static const double igRows[6] = { 0, 10, 15, 37, 60, 86 }, tgRows[6] = { 0, 6, 11, 24, 33.5, 47 };
-    static const char *const bandNames[6] = { "Command", "Support", "Specialists", "Squads", "Emplacements", "Vehicles" };
+    /* 0.7: the shipped labels are text keys */
+    static const char *const bandNames[6] = { "main_menu2/dynamic_campaign/gem_rt_tab_command", "main_menu2/dynamic_campaign/gem_rt_tab_support", "main_menu2/dynamic_campaign/gem_rt_tab_specialists",
+                                              "main_menu2/dynamic_campaign/gem_rt_tab_squads", "main_menu2/dynamic_campaign/gem_rt_tab_emplacements", "main_menu2/dynamic_campaign/gem_rt_tab_vehicles" };
     const TabList *ig = tablist_of("ig"), *tg = tablist_of("tg");
     int ok2 = ini_int("any_of", 0) == 1 && ini_int("tabs", 0) == 1 && ini_int("preview_toggle", 0) == 1 && ini_int("background", 0) == 1 &&
               g_feat[FE_ANYOF].want && g_feat[FE_MARKS].want && ini_int("any_of_marks", 0) == 1 && anyof_total() == 0 && g_nAnyEff[(int)g_anyEffIdx & 1] == g_nAnyLists &&
@@ -3017,9 +3072,10 @@ static int ini_test(const char *file)
     /* 0.4: the bands and their labels are OFF in the shipped ini; their other keys keep the 0.3 values */
     int ok3 = ini_int("sections", 1) == 0 && g_secMode == 0 && !g_feat[FE_SECTIONS].want && !g_feat[FE_SECLABELS].want && !strcmp(g_secCanvas, "rt_sec_canvas") && !strcmp(g_secPrefix, "rt_sec_") && !strcmp(g_secBgPrefix, "rt_secbg_") &&
               g_secMargin == -1 && ini_int("section_labels", 1) == 0 && !strcmp(g_secLabPrefix, "rt_sec_label_") && g_secLabX == 12 && g_secLabY == 4 &&
-              ini_int("tab_active", 0) == 1 && !strcmp(g_tabFmt, "<c(ffd24a)>%s") && g_tabLine == 25;
+              ini_int("tab_active", 0) == 1 && !strcmp(g_tabFmt, "<c(80fc90)>%s") && g_tabLine == 25;   /* 0.7: the shipped colour (green since 0.6) */
     /* 0.4: the shipped doctrines; every row inside its own section */
-    static const char *const docN[6] = { "Cadian", "Krieg", "Elysian", "Steel Legion", "Blood Pact", "Death Guard" };
+    static const char *const docN[6] = { "main_menu2/dynamic_campaign/gem_rt_doc_cadian", "main_menu2/dynamic_campaign/gem_rt_doc_krieg", "main_menu2/dynamic_campaign/gem_rt_doc_elysian",
+                                         "main_menu2/dynamic_campaign/gem_rt_doc_steel_legion", "main_menu2/dynamic_campaign/gem_rt_doc_blood_pact", "main_menu2/dynamic_campaign/gem_rt_doc_death_guard" };
     static const double docR[6][4] = { { 17, 39, 60, 86 }, { 22, 45, 68, 95 }, { 27, 51, 74, 103 }, { 32, 55, 80, 113 }, { 13, 24, 33.5, 47 }, { 18, 28, 40, 58 } };
     const DocList *igd = doclist_of("ig"), *tgd = doclist_of("tg");
     int ok4 = ini_int("doctrines", 0) == 1 && g_feat[FE_DOCS].want && ini_int("zoom_hint_fit", 0) == 1 && g_nDocLists == 2 && igd && tgd && igd->n == 4 && tgd->n == 2 &&
@@ -3033,6 +3089,7 @@ static int ini_test(const char *file)
     printf(ok ? "OK: the shipped ini gives Guga's defaults for the stage 1 features, every switch on except the section bands + labels (0.4), [anyof] empty (any-of armed: the \";any\" "
                 "marks of the research file), the ig / tg sections with Support at the firesupport row, 4 ig + 2 tg doctrines with every row inside its own section\n"
               : "FAIL: the shipped ini does not give the documented defaults\n");
+    if (!ok) printf("      parts: header %d, tabs %d, sections %d, doctrines %d\n", hdr, ok2, ok3, ok4);   /* 0.7 */
     return !ok;
 }
 
@@ -3048,6 +3105,7 @@ int main(int argc, char **argv)
     o_treeDtor = fk_any;
     zoom_test();
     path_test();
+    limit_test();
     preview_test();
     lists_test();
     ui_test();

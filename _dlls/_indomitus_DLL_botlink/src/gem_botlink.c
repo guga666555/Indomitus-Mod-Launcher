@@ -55,6 +55,7 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,7 +63,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define BL_VERSION "0.2.0"
+#define BL_VERSION "0.2.1"
 #define BL_SECT    "BotLink"
 
 typedef struct { union { char buf[16]; char *ptr; } u; size_t size, cap; } MsString;
@@ -627,9 +628,9 @@ static int do_tags(const uint8_t *sq, cmd_t *c)
     return done > 0;
 }
 
-static void drop_orders(uint8_t *ent)
+static void drop_orders(uint8_t *ent)      /* 0.2.1: DropOrders is for move orders only; @stop always drops */
 {
-    if (!cfg_drop || !g_can_drop) return;
+    if (!g_can_drop) return;
     void **brain = *(void ***)(ent + ENT_BRAIN);
     if (!brain || !*brain) return;
     BrainEventFn ev = *(BrainEventFn *)((uint8_t *)*brain + BRAIN_EVENT);
@@ -668,7 +669,7 @@ static int do_move(const uint8_t *sq, float x, float y, int mode)
     float xy[2] = { x, y };
     for (int i = 0; i < n; i++) {
         uint32_t fl = (uint32_t)cfg_flags;
-        drop_orders(u[i]);
+        if (cfg_drop) drop_orders(u[i]);
         if (set_mode(u[i], mode, fl)) fl = 1;                                /* the move goes behind its own movement change */
         void *o = f_mkmove(xy, 0);
         if (o) *(uint16_t *)((uint8_t *)o + 0x18) = 4;                       /* as Action::e_move does on a click move */
@@ -680,7 +681,8 @@ static int do_move(const uint8_t *sq, float x, float y, int mode)
 
 /* @follow: last goal per squad; the same goal is not ordered again until it moved cfg_repath or cfg_repath_s passed */
 #define NFOL 64
-typedef struct { int squad; float x, y; DWORD tick; } fol_t;
+typedef struct { int squad; float x, y, d; DWORD tick; } fol_t;     /* d = how far the follower was when it was ordered */
+#define FOL_AWAY 100.0f                  /* 0.2.1: this much farther away than then: something else moved it off, order again */
 static fol_t g_fol[NFOL];
 static int   g_fol_i;
 #ifdef BL_TEST
@@ -694,18 +696,19 @@ static fol_t *fol_of(int squad)
     for (int i = 0; i < NFOL; i++) if (g_fol[i].squad == squad && g_fol[i].tick) return &g_fol[i];
     return NULL;
 }
-static int fol_same(int squad, float x, float y)
+static int fol_same(int squad, float x, float y, float d)
 {
     fol_t *f = fol_of(squad);
     if (!f) return 0;
     float dx = f->x - x, dy = f->y - y;
+    if (d > f->d + FOL_AWAY) return 0;
     return dx * dx + dy * dy < cfg_repath * cfg_repath && (NOW() - f->tick) < (DWORD)cfg_repath_s * 1000u;
 }
-static void fol_set(int squad, float x, float y)
+static void fol_set(int squad, float x, float y, float d)
 {
     fol_t *f = fol_of(squad);
     if (!f) { f = &g_fol[g_fol_i]; g_fol_i = (g_fol_i + 1) % NFOL; }
-    f->squad = squad; f->x = x; f->y = y; f->tick = NOW() ? NOW() : 1;
+    f->squad = squad; f->x = x; f->y = y; f->d = d; f->tick = NOW() ? NOW() : 1;
 }
 static void fol_clear(int squad) { fol_t *f = fol_of(squad); if (f) f->tick = 0; }
 
@@ -823,9 +826,10 @@ static uint8_t run(const uint8_t *sq, cmd_t *c, int squad)
         if (c->kind == C_NEAR) { r = (uint8_t)inside; break; }
         float hx = *(const float *)(him + ENT_POS_X), hy = *(const float *)(him + ENT_POS_Y);
         if (inside) { r = 1; note = " (inside)"; break; }
-        if (fol_same(squad, hx, hy)) { r = 1; note = " (same goal: not ordered again)"; break; }
+        float far_ = sqrtf(dist2(me, him));
+        if (fol_same(squad, hx, hy, far_)) { r = 1; note = " (same goal: not ordered again)"; break; }
         r = (uint8_t)do_move(sq, hx, hy, c->mode);
-        if (r) fol_set(squad, hx, hy);
+        if (r) fol_set(squad, hx, hy, far_);
         break; }
     case C_COUNT: {
         static char nb[60];
@@ -1158,6 +1162,20 @@ int main(int argc, char **argv)
     t_moves = 1;
     *(float *)(t_ent[3] + ENT_POS_X) = 1200;
     CHECK("@follow inside distance: no order", run(t_sq[1], &c, 2) == 1 && t_moves == 1);
+    {   /* 0.2.1: pulled away by another order, and @stop with DropOrders=0 */
+        P("@follow 1");
+        *(float *)(t_ent[3] + ENT_POS_X) = 3000; t_moves = 0; t_tick += 60000;
+        run(t_sq[1], &c, 2); int m1 = t_moves;
+        *(float *)(t_ent[3] + ENT_POS_X) = 3080; run(t_sq[1], &c, 2); int m2 = t_moves;
+        *(float *)(t_ent[3] + ENT_POS_X) = 3150; run(t_sq[1], &c, 2); int m3 = t_moves;
+        CHECK("@follow: 80 farther away than at the order: quiet, 150 farther: ordered again", m1 == 1 && m2 == 1 && m3 == 2);
+        *(float *)(t_ent[3] + ENT_POS_X) = 1200;
+        cfg_drop = 0; t_drops = 0;
+        P("@stop"); run(t_sq[0], &c, 1); int d1 = t_drops;
+        P("@move 500 600"); run(t_sq[0], &c, 1); int d2 = t_drops;
+        cfg_drop = 1;
+        CHECK("DropOrders=0: @stop still drops, @move does not", d1 > 0 && d2 == d1);
+    }
     P("@follow 9");
     CHECK("@follow unknown squad = false", run(t_sq[1], &c, 2) == 0);
     P("@stop foot");

@@ -1,4 +1,4 @@
-; Indomitus Launcher - text of the "engine features" page (the SHOW THE ENGINE FEATURES button).
+; Invictus Launcher - text of the "engine features" page (the SHOW THE ENGINE FEATURES button).
 ; Compiled into the exe as RCDATA 800. UTF-8.
 ;
 ; One [section] per payload DLL, named like the file in launcher\payload without ".dll".
@@ -23,6 +23,7 @@ summary=Melee stance, charges and the automatic melee draw for infantry, melee c
 - AI melee infantry (`melee_infantry`) run in on enemy infantry from up to 80 m.
 - Every AI soldier with a melee weapon draws it when an enemy comes within about 5 m and takes the gun back 2 s after. A player's own units only follow the toggle.
 - Soldiers in stance can attack vehicles with melee ammo that carries a vehicle melee tag.
+- Creatures (units whose def has the prop `fauna_main`: Ogryns, Terminators, daemons) are meleed like infantry: the automatic draw, the charge and ordered attacks work on them without the stance (0.1.32, ini section `[FaunaMelee]`).
 - Paired melee blows start from further away (45 world units instead of the vanilla 17 / 29 / 35).
 - Buttons with `{instant}` and `{apply_to_all}` (melee toggle, overcharge, jetpack) work on several selected units at once.
 - Downed units (tag `start_personage`) are ignored by the AI and are not charged.
@@ -30,12 +31,12 @@ summary=Melee stance, charges and the automatic melee draw for infantry, melee c
 - A creature or vehicle with a melee weapon (stuff tag `melee`, or `veh_melee` on vehicle weapon sets) re-plans its approach while the target moves and aims ahead of a running target. In melee range only the melee weapon attacks.
 - Melee walkers walk up to a vehicle's hull and swing there; reach is measured to the nearest part of a large target, not its centre.
 - Units with both melee and ranged weapons choose by the def props `ai_prioritize_melee` / `ai_prioritize_ranged`. The same words as entity tags switch it during the battle, and `melee_hold` keeps a unit at range (the vehicle melee button).
-- A walker with the tag `chassis_halt` stops dead whenever its chassis goes off (melee swing, engine or leg break, stun) instead of rolling on for up to 2 s. Meant for dreadnoughts, Knights and stalk tanks; creatures on a foot chassis (ogryns) are not affected.
+- A unit tagged `chassis_halt` (dreadnoughts, Knights, stalk tanks, Sentinels) stops dead whenever its chassis goes off (melee swing, engine or leg break, stun) instead of rolling on for up to 2 s.
 - Aircraft (tag `air_vehicle`) are never melee targets.
-- Allies are never melee targets either: who counts as an enemy is read from the game's own alliance table at every charge, draw and order.
-- AI soldiers with a jump pack (breed tag `jetpack_unit`) use it by themselves: they jump at enemy infantry and vehicles 22 to 45 m away, land just short of them and attack. They do not jump at walkers (`chassis_halt`), aircraft or vehicles with the def prop `superheavy`. A player's own units only jump when ordered. Needs GEM Teleport.
 - The AI does not fire `pierce` ammo at vehicle armour it cannot penetrate from where it stands, and aims at the most important part it can penetrate. Melee ammo is never filtered. A raised Knight ion shield panel (volume tag `ion`) can always be shot.
 - Needs GEM ContactDamage (melee hits on vehicles crash without it). Every player of a multiplayer match and the server need the same build.
+- AI units never try to melee an allied unit or a player's own unit: every melee target and order is checked against the game's own ally test (0.1.30).
+- AI-owned jump pack soldiers (tag `jetpack_unit`) jump at enemy infantry and vehicles 22-45 m away on their own and attack after landing (ini section [Jump]; needs GEM Teleport 0.2.15). A player's own soldiers never jump by themselves (0.1.31).
 
 [gem_meleestance]
 name=MeleeStance
@@ -96,15 +97,6 @@ summary=Tags decide who may revive a downed soldier.
 - A soldier without a `revive_by_` tag is revived by anyone, as in the base game.
 - A refused revive command fires the script event `revive_refused` on the downed soldier, for an on-screen message.
 
-[gem_grenadeignore]
-name=GrenadeIgnore
-group=Infantry and melee
-summary=Armoured troops no longer run from grenades that cannot hurt them.
-- Space Marines and Chaos Space Marines (unit tag `astartes`) do not dodge frag grenades or mortar gas clouds.
-- Units with a gas mask (unit tag `gasmask`: Krieg, Astartes and others) do not dodge gas grenades.
-- Everything else still makes them move: krak, melta, inferno and stun grenades, satchels and mines.
-- The rules are lines in the ini (`RuleN=unit_tag : item_tag, item_tag`, up to 8), so a mod can add its own.
-
 ; ---------------------------------------------------------------- creatures
 
 [gem_fauna]
@@ -130,12 +122,10 @@ summary=New weapon behaviours switched on by tags in the weapon and ammo files.
 - `converge` on a multi-barrel weapon: every barrel fires at the point the gun is aimed at. In vanilla the barrels fire parallel and never meet.
 - `bullets_per_shot_<N>`: one trigger pull fires N projectiles inside a cone (`bullet_spread_<deg>`).
 - Overcharge: while the firing unit has the tag `overcharge`, its weapon fires the ammo variant named `<ammo>.overcharge`.
-- `lock_on` on the weapon with `atgm` on its ammo: fire-and-forget missiles that keep tracking their target. The target is the unit under the sight when they leave or, with nothing under the sight, the unit the weapon was ordered to attack. The lock follows the target's body, so it also holds on aircraft that fly as an animation.
-- `turn_<N>` on a `lock_on` weapon: its missiles turn at N degrees per second instead of the engine's fixed 10, and keep chasing a target they have flown past.
-- `lock_lead` on a `lock_on` weapon: its missiles steer at the point where they will meet a moving target.
-- A `turn_<N>` or `lock_lead` missile whose target ends up more than 90 degrees off its nose loses the lock and flies straight on.
-- `lock_air` on a `lock_on` weapon: an anti-air missile. A round that locked the ground, or a unit without one of the tags `air_vehicle` and `valkyrie`, explodes a tenth of a second after launch, and the firing unit gets the script event `lock_air_refused` so the mod can show a warning.
+- `lock_on` on the weapon with `atgm` on its ammo: fire-and-forget missiles that keep tracking the target that was under the sight when they left.
 - `drift_<N>` on the weapon: its rounds veer off their line with a steady sideways pull.
+- `turn_<N>` and `lock_lead` on a `lock_on` weapon: its missiles turn at N degrees a second and aim at where a moving target will be; an attack order locks the ordered target even when the sight line misses it, and a lock follows the target's body, not its map position (WeaponScript 1.1.5).
+- A `lock_on` weapon that also carries the tag `lock_air` is for aircraft only: a missile whose lock is the ground or a unit without the tag `air_vehicle` / `valkyrie` explodes in flight 0.1 s after launch and the firing unit gets the script event `lock_air_refused` (1.1.8, ini keys AirLockTag, AirTags, AirFuseMs).
 
 [gem_bombbay]
 name=BombBay
@@ -143,6 +133,7 @@ group=Vehicles and weapons
 summary=Airstrike planes drop their own bombs from the bomb bay.
 - With an action like `{action "airstrike:marauder_bomb_1250ms_35m"}` the plane opens its doors and releases its loaded bombs one after another, so the stick lands centred on the clicked point. In vanilla the engine spawns one bomb at the click.
 - The release interval and the altitude are part of the action name.
+- In multiplayer and co-op the host drops the same stick of bombs for every player (0.8), and they fly forward with the plane (0.9).
 
 [gem_boardfilter]
 name=BoardFilter
@@ -162,22 +153,22 @@ summary=Tags decide who may repair a vehicle.
 - A vehicle without a `repair_by_` tag is repaired by anyone, as in the base game.
 - A refused repair command fires the script event `repair_refused` on the vehicle, for an on-screen message.
 
+[gem_smokelauncher]
+name=SmokeLauncher
+group=Vehicles and weapons
+summary=Vehicle smoke launchers on crewless and unarmed vehicles.
+- `smoke_crewless` on a vehicle (tag or def prop): its smoke button works with no crew aboard (walkers, drones).
+- `smoke_unarmed` on a vehicle: its smoke button works without a gun.
+- Smoke grenades and cooldown work as in the base game.
+
 [gem_crewvoice]
 name=CrewVoice
 group=Vehicles and weapons
 summary=Voice lines for vehicles that have no crew (walkers, drones, daemon engines).
 - A crewless vehicle whose def has a prop starting with `voice_` speaks with that voice set on every engine talk moment (select, move, attack, kill).
 - A vehicle that has a crew keeps the crew's voice.
-- When several of them are selected or ordered at once, only one speaks.
-
-[gem_smokelauncher]
-name=SmokeLauncher
-group=Vehicles and weapons
-summary=The vehicle smoke launcher works on crewless vehicles and on vehicles without a gun.
-- In the base game the smoke button (`{extender "smokescreen"}`) needs a weapon on the vehicle and a crewman aboard.
-- `smoke_crewless` (tag or def prop): the vehicle needs no crew for its smoke launcher. It must be operatable instead, so a wrecked walker cannot use it.
-- `smoke_unarmed` (tag or def prop): the vehicle needs no weapon. A crewman must still be aboard unless it also has `smoke_crewless`.
-- The smoke grenades in the inventory and the cooldown work as in the base game.
+- 0.2: a group select or order gives one voice line, not one per Terminator / dreadnought / Knight.
+- 0.3: a unit you cannot hear no longer silences the next one.
 
 [gem_teleport]
 name=Teleport
@@ -186,79 +177,8 @@ summary=A `{teleport}` instruction for action buttons: the jump pack.
 - A soldier given an action with `{teleport}` is locked, moved to the clicked ground point and released. The mod's animations and effects cover the flight.
 - `{spread M}` scatters the soldiers of a squad within M metres of the click.
 - The jump's script events also reach the players of a dedicated-server match.
-- AI units can jump too: GEM Melee picks who jumps at what, and the jump is the same order a player's click gives, with the same effects, lock and cooldown.
-- Group jumps: with `{far_clamp 1}` a unit too far from the click jumps its maximum distance toward it instead of staying behind.
-
-[gem_forcefield]
-name=Forcefield
-group=Vehicles and weapons
-summary=Forcefields behave like shields: they stop blasts, grenades and flame, and the AI shoots them down.
-- A forcefield that is up absorbs the blast of an explosion outside it. The units behind it, and its wearer, take nothing; the shield takes the damage.
-- The AI fires at a unit inside a carried shield (Terminator Iron Halo, Knight ion shield) and the carrier fires out. Before, the AI held its fire because its test shot hit the shield.
-- An up shield stops enemy grenades and flame, plasma, melta and plague projectiles coming in from outside. Your own and allied ones pass, and so does anything thrown or fired from inside.
-- Shields do not collide with units, vehicles, buildings or each other.
-- A worn shield goes away when its wearer dies, instead of recharging on the body.
-- A psyker's forcefield only works on a psyker: one looted or handed to another soldier switches itself off.
-
-; ---------------------------------------------------------------- conquest
-
-[gem_defdoctrine]
-name=DefDoctrine
-group=Conquest
-summary=Conquest: the defenders the game places on a map come from one regiment instead of a mix of all of them.
-- When the AI defends, its garrison is the regiment (doctrine) the AI army plays in that battle: Cadian, Elysian, Krieg or Steel Legion for the Imperial Guard, Blood Pact or Death Guard for the Traitor Guard.
-- When you defend, your garrison is the regiment you have spent the most research points on.
-- While that regiment has no soldier at the current research stage, the Imperial Guard garrison is the PDF (units named `ig_pdf_`). The same when you have researched no doctrine yet.
-- A regiment is told by the start of the unit name (`ig_`, `ely_`, `dk_`, `sl_`, `bp_`, `dg_`). Emplaced guns are not filtered.
-- Only in the game and the host server; the editor has no Conquest.
-- When GEM CampaignLink has a garrison for the attacked world, the defenders are that garrison's regiment.
-
-[gem_campaignlink]
-name=CampaignLink
-group=Conquest
-summary=Conquest: the campaign map is a star cluster of named worlds with garrisons, scouting and enemy invasions.
-- The campaign and the battle can read and change each other: a mission sees your research, your resources and the world being fought over, and can give or take research and resources when the battle ends.
-- Free campaign map: every enemy world next to one of yours can be attacked, and the enemy can attack any of your worlds next to one of its own. The warp lanes come from the ini (`[Lanes]`). A world cut off from its owner's capital changes sides without a battle.
-- Worlds: every system is an agri, forge or hive world with a name and a reward badge. Now and then a warp storm closes a world at the front for a few battles.
-- Garrisons: every enemy world holds a regiment with a primary and a secondary force and a strength. A scout between two battles reveals it, a won battle on an airfield world banks an extra scout, and the map shows how many scouts are left.
-- Enemy air wings and artillery batteries are based on worlds and show as warnings on the worlds in their reach. Take the world an asset is based on and it is destroyed for the rest of the campaign.
-- When you defend, the map shows the attacked world, the force that attacks and the lanes it comes by, and the enemy's AI fights with that force.
-- Invasion warnings: on your attack turn the map shows where the enemy will strike next and from which world. Take that world first and the invasion is disrupted.
-- Battle conditions: about one world in five is Fortified (its defender fields one more unit per wave) or holds a Supply cache (300 manpower for the first battle won there).
-- Campaign map sounds: your fleet's voice and an alarm when a turn opens, warp storm crackle, a line when a scout goes out and when a battle is confirmed. Needs the mod's `sound\gui\cl` folder; the support symbols need the mod's `sector\link` pictures.
-- GEM DefDoctrine places the garrison's regiment as the defenders of the battle.
-
-[gem_unithistory]
-name=UnitHistory
-group=Conquest
-summary=Conquest: a combat log for your army. Every battle, every unit's kills and every loss is kept for the campaign.
-- The `COMBAT LOG` button on the Conquest army page opens a full page in the look of the Combat Monitor.
-- Campaign totals: battles, victories, defeats, ground held, kills, units in service, the fallen, vehicles lost.
-- Battle log: one row per battle with its world, the result, whether you attacked or defended, your losses, your kills and the most expensive kill.
-- The Fallen: every man and vehicle you lost, with his name, his kills, the battles he fought and what killed him. Sort by newest, kills or battles.
-- Squads: pick any squad on the page to see its battles fought, infantry and vehicle kills and its most expensive kill, with unit portraits.
-- A vehicle whose hull you get back after the battle is not counted as lost. Ammo crates, trailers, off-map strike units and possessed vehicles are not counted as units or losses.
-- Two page sizes, so it fits a 1080p window.
-- Works in the game only; it does nothing in the editor or on a hosted server.
-
-[gem_flagpick]
-name=FlagPick
-group=Conquest
-summary=Conquest: the flags of a battle and the map side the attacker enters from are chosen together.
-- The game picks the flags at random and then flips a coin for the map side, so the attacker could arrive right next to a flag.
-- Now the flag sets that leave the attacker a fair entry point stay in the draw, and the attacker gets the map side that keeps its entry points further from every flag.
-- Applies when you attack and when the AI attacks (`UserAttacks=0` leaves your own attacks to the game).
-- On the tested conquest maps the attacker starts 350 m or more from every flag in about 96 % of two-flag battles (the game alone: 85 %) and 89 % of three-flag battles (75 %), and nearly every flag set still comes up.
-- If a map gives it nothing to work with, the game's own pick is used.
-
-[gem_botlink]
-name=BotLink
-group=Conquest
-summary=Conquest: the bot's script can give squad orders and check a squad's surroundings, which the game's own bot commands cannot do.
-- Bot infantry squads that come under fire stop and fight as a whole squad, instead of some men stopping while the rest walk on.
-- The bot's script can also move a squad, have one squad follow another, and ask whether enemies or friends are near a squad.
-- Only the machine that runs the bot needs it: your own game in single player, the host or server in multiplayer.
-- Conquest only for now. It does nothing in the editor.
+- GEM Melee can order the jump for AI soldiers (`ai_jump=1`); it is the same order a player's click gives, so the flight, the scatter and the cooldown are the same (0.2.15).
+- 0.2.18 (with GEM Melee 0.1.34): range rings no longer wait for GEM Melee; {teleport} accepts vehicle-class units (the Terminator teleport button); bot-owned hammer / claw / sword Terminators teleport at enemies on their own.
 
 ; ---------------------------------------------------------------- scripting
 
@@ -290,14 +210,17 @@ summary=Every unit carries a tag for its owning player.
 [gem_scripttags]
 name=ScriptTags
 group=Scripting for mod makers
-summary=Tags a script puts on a unit to drive the engine: sight and targeting, towed cargo, hatches and bot airstrikes. Called SensorTags before.
-- `sensor_off`: the unit sees nothing and spots nothing for its side until the tag is removed. Its sight cones are not drawn either, crew aboard or not (call-ins waiting to arrive).
-- `visor_off_<name>`: switches off the one visor called `<name>` in the unit's `{sensor}` block. It sees nothing and draws no cone, while the unit's other visors keep working. Example: `visor_off_radar` while a radar dish is broken.
+summary=Tags set by script that drive the engine: sight off, no targeting, airstrikes, trailers, cargo places, hatches.
+- `sensor_off`: the unit sees nothing and spots nothing for its side until the tag is removed.
 - `no_target`: enemies do not shoot at the unit or walk up to it (used for drop pods until they land).
-- `recon_go_<key>` on a plane: it flies the engine's reconnaissance airstrike to the unit tagged `recon_at_<key>`, circles there for 50 seconds, flies back and is removed. Used for the aircraft the multiplayer bots buy.
-- `to_trailer_<word>` added to a towing unit: the tag `<word>` goes onto the trailer it tows, which a script cannot reach otherwise.
-- `cargo_load_<place>` added to a carrier: the vehicle it tows is taken into the carrier's place `<place>` and carried on that place's bone. The carrier gets the tag `cargo_in_<place>` once it is loaded, and `{with_linked_entity "<place>" {unlink}}` sets the vehicle down again.
-- `hatch_close` and `hatch_open` added to a vehicle: its hatch closes or opens as with the hatch button, hiding or showing the crew in `{sealable}` places.
+- A unit held by `sensor_off` draws no sight cones, crewed seats included (SensorTags 0.5).
+- `visor_off_<name>` on a unit: that one sight of the unit (its `{visor "<name>"}`) sees nothing and draws no cone; the rest of the unit sees as before (SensorTags 0.6).
+- A plane tagged `recon_go_<key>` flies the engine's own airstrike (the order a player's Marauder click gives) to the unit tagged `recon_at_<key>`; used by the MP bots' Marauders (0.7, ini section [Recon]).
+- A tower that adds the tag `to_trailer_<word>` gives its towed trailer the tag `<word>`; a Thunderhawk Transport / Thunderfire drop lost before its set-down deletes the tank it carries (0.8, ini section [Trailer]).
+- A carrier that adds the tag `cargo_load_<place>` takes its towed vehicle into that place of its own: Thunderhawk Transport, Thunderfire drop and dreadnought drop pods carry their vehicle on a bone (0.9, ini section [Cargo]).
+- A vehicle that adds the tag `hatch_close` / `hatch_open` closes / opens its hatch as the hatch button does: the Thunderfire's techmarine is shut in while a Thunderhawk carries the gun (0.10, ini section [Hatch]).
+- A vehicle that adds the tag `hatch_seal` shuts in every crewman aboard even without a hatch (`hatch_open` lets them out again); such a vehicle never shows the hatch button: the Tauros of the Valkyrie drops and the Thunderfire (0.11, ini section [Hatch] `Seal`).
+- Called GEM SensorTags (gem_sensortags.dll) up to 0.9; the ini sections keep their names.
 
 [gem_usercontrol]
 name=UserControl
@@ -310,7 +233,9 @@ summary=A tag hands a unit to its player at once.
 [gem_conquestui]
 name=ConquestUI
 group=Interface
-summary=Dynamic campaign screens: portrait filter and an inspector crash guard.
+summary=Dynamic campaign screens: unit preview, research tree zoom, portrait filter.
+- Selecting a unit in the research tree shows it in the inspector.
+- Ctrl + mouse wheel zooms the research tree.
 - A SHOW LOCKED / HIDE LOCKED button filters the unit portraits of the reinforcement, airstrike and emplacement panels.
 - Guards the game against a vanilla crash of the unit inspector in that screen.
 
@@ -333,6 +258,7 @@ name=CostRed
 group=Interface
 summary=Multiplayer buy menu: a cost you cannot afford is always red.
 - In vanilla the price only turns red under the mouse. Now every unit you cannot afford shows its MP / CP cost in red.
+- 0.2: a red price shows its decimals (2.5 stayed 3 before).
 
 [gem_unitname]
 name=UnitName
@@ -377,3 +303,100 @@ name=SessionDump
 group=Diagnostics
 summary=A crash-analysis tool for the developers. Shipped switched off.
 - When enabled it writes a Windows dump file each time the game, editor or server closes, and Ctrl+Alt+F12 writes a snapshot during a match.
+
+[gem_defdoctrine]
+name=DefDoctrine
+group=Conquest
+summary=Conquest: the defenders a side gets from its defence level come from one doctrine.
+- When the AI defends, the men the game places on the map's defence positions are all taken from the doctrine the conquest AI plays that battle (Cadian, Elysian, Krieg, Steel Legion; Blood Pact, Death Guard), not from every regiment of the army at once.
+- When you defend, your men come from your primary doctrine: the one you have spent the most research points in. While that doctrine has no eligible man yet at the campaign's research stage, or you have researched no doctrine, Imperial Guard players get the PDF.
+- The same for an Imperial Guard AI: its garrison is PDF while its doctrine has no eligible man yet. A Cadian garrison no longer has PDF mixed in.
+- The emplaced guns are not changed.
+- 0.5: when CampaignLink has a garrison for the attacked map point, the defenders are that garrison's regiment.
+
+[gem_campaignlink]
+name=CampaignLink
+group=Conquest
+summary=Conquest: the campaign and the battle can read and change each other.
+- At the start of a conquest battle the mission can see what you have researched, your resources and which map point is being fought over, so missions and the AI can react to your campaign.
+- At the end of a battle the mission can unlock or lock research and give or take resources, so what happens in a battle can carry over into the campaign.
+- Does nothing by itself: it is the base for campaign features of the mod.
+- 0.2: free campaign map. Every enemy point next to one of yours can be attacked, and the enemy can attack any of your points next to one of its own (the game: front columns only). Extra map links from the ini.
+- 0.3 / 0.4: garrisons. Every enemy map point holds a fixed garrison: a regiment, a primary and a secondary force and a strength (the skulls). A scout between two battles reveals the selected point's garrison on the campaign map. A won battle on an airfield point banks an extra scout. Enemy air and artillery support assets roam the map and show on scouted points.
+- 0.5: the campaign map opens in a layout made for the game window (large from 2280 x 1390, medium from 1700 x 1050) and shows NATO-style symbols beside the enemy points: primary force and strength, secondary force, air and artillery support in reach, "?" on an unscouted point that can be attacked.
+- 0.6: the campaign map is a star cluster. The warp lanes come from the ini ([Lanes]); a world with no chain of its owner's worlds to his capital changes sides without a battle and without a reward (the game's own rule), and the map's bottom line says how many did.
+- 0.7: worlds. A new campaign deals every system of the star cluster one world type (agri / forge / hive) at random; the chart shows each world as a planet of its type with its reward as a badge; every world has a name; now and then a warp storm closes one world at the front for a few battles.
+- 0.8: the campaign map's popup opens beside its world, not over it, with the world's name and garrison in bigger text; the garrison symbols and the reward badge (now under the world's name) tell what they mean when the mouse rests on them.
+- 0.9: enemy air and off-map artillery in reach of a world read as warnings on the campaign map ("Warning: Enemy Air Assets operating in this AO", "Warning: Enemy Fires active in this AO"), one per row in the popup and on the symbols.
+- 0.10: the campaign map popup labels its rows ("Garrison: ...", "Forces: ..."); 0.9: enemy air and off-map artillery in reach of a world read as warnings in the popup and on the symbols.
+- 0.11: the hint on a garrison symbol names the unit by its size mark (I company, II battalion, III regiment): "Moebian 6th: Infantry Battalion".
+- 0.12: what a world pays and the world the enemy attacks are fixed by the campaign (saving and loading no longer rolls them again); every campaign has its own sky on the map.
+- 0.13: when you defend, the map shows a headline, a warning and a ring on the attacked world and the enemy's lanes to it glow; a world under a warp storm carries a warning. 0.12: rewards and the enemy's attack no longer re-roll at a load; a sky per campaign.
+- 0.14: when you defend, the map shows the force that attacks (regiment, unit, support) and the enemy's AI fights with it. 0.13: defence headline, a warning and ring on the attacked world, glowing enemy lanes, a warp storm warning. 0.12: rewards and the enemy's attack no longer re-roll at a load; a sky per campaign.
+- 0.15: a garrison or attack only names tanks, artillery or anti-air once that regiment can buy them; more skies. 0.14: when you defend, the map shows the force that attacks and the enemy's AI fights with it. 0.13: defence headline, warnings and glowing enemy lanes. 0.12: no re-rolls at a load; a sky per campaign.
+- 0.16: mechanised enemy forces (squads in transports, light vehicles, towed guns) with their own map symbol. 0.15: a garrison or attack only names tanks, artillery or anti-air once that regiment can buy them; more skies. 0.14: when you defend, the map shows the force that attacks and the enemy's AI fights with it.
+- 0.17: air assault enemy forces (Elysians always; squads landed by Valkyrie) and light vehicle support, with their own map symbols. 0.16: mechanised enemy forces. 0.15: a garrison or attack only names tanks, artillery or anti-air once that regiment can buy them; more skies. 0.14: when you defend, the map shows the force that attacks and the enemy's AI fights with it.
+- 0.18: the campaign map marks the world an enemy air wing or artillery battery is based on (filled symbol): on scouted worlds when you attack, and for the assets joining the enemy's attack when you defend. Take that world and the asset is destroyed for the rest of the campaign.
+- 0.19: battle conditions. About one world in five is Fortified (its defender fields one more unit per wave) or holds a Supply cache (the first battle you win there pays 300 manpower). Shown in the world's popup, as a mark beside the world's badge and on the map's bottom line, once the world is scouted.
+- 0.20: invasion warnings. On your attack turn the map shows where the enemy will strike next turn and the enemy world the attack comes from. Take that world first (or lose the target) and the invasion is disrupted: the enemy attacks elsewhere with one unit fewer per wave.
+- 0.21: campaign map sounds. Your fleet's voice and an alarm when a turn opens (attack, defence, a warned invasion), warp storm crackle, a line when a scout goes out and when you confirm a battle. Needs the mod's sound\gui\cl folder.
+- 0.22: on the campaign map the air and artillery symbols are joined to their regiment's symbol by a thin dotted line, or to their own world when no regiment symbol shows there. Needs the mod's sector\link pictures.
+- 0.23: the campaign map shows how many scouts you have left, beside the Scout button.
+- 0.25: world names come from the language files (dlg_conquest_dlls), so they can be translated.
+- 0.26: 48 names per world type; the translated names are one list per type, like the soldier names.
+- 0.27: a sector under an invasion warning no longer loses a defender per wave, the relic you win is the one that was shown, and a sold relic squad stays sold.
+- 0.28: after loading an older campaign save, relics and supply caches won later than that save can be won again.
+
+[gem_unithistory]
+name=UnitHistory
+group=Conquest
+summary=Conquest: a combat log for your army. Every battle, every unit's kills and every loss is kept for the campaign.
+- The `COMBAT LOG` button on the Conquest army page opens a full page in the look of the Combat Monitor.
+- Campaign totals: battles, victories, defeats, ground held, kills, units in service, the fallen, vehicles lost.
+- Battle log: one row per battle with its world, the result, whether you attacked or defended, your losses, your kills and the most expensive kill.
+- The Fallen: every man and vehicle you lost, with his name, his kills, the battles he fought and what killed him. Sort by newest, kills or battles.
+- Squads: pick any squad on the page to see its battles fought, infantry and vehicle kills and its most expensive kill, with unit portraits.
+- A vehicle whose hull you get back after the battle is not counted as lost. Ammo crates, trailers, off-map strike units and possessed vehicles are not counted as units or losses.
+- Two page sizes, so it fits a 1080p window.
+- Works in the game only; it does nothing in the editor or on a hosted server.
+
+[gem_flagpick]
+name=FlagPick
+group=Conquest
+summary=Conquest: the flags of a battle and the map side the attacker enters from are chosen together.
+- The game picks the flags at random and then flips a coin for the map side, so the attacker could arrive right next to a flag.
+- Now the flag sets that leave the attacker a fair entry point stay in the draw, and the attacker gets the map side that keeps its entry points further from every flag.
+- Applies when you attack and when the AI attacks (`UserAttacks=0` leaves your own attacks to the game).
+- On the tested conquest maps the attacker starts 350 m or more from every flag in about 96 % of two-flag battles (the game alone: 85 %) and 89 % of three-flag battles (75 %), and nearly every flag set still comes up.
+- If a map gives it nothing to work with, the game's own pick is used.
+
+[gem_forcefield]
+name=Forcefield
+group=Vehicles and weapons
+summary=Forcefields behave like shields: they stop blasts, grenades and flame, and the AI shoots them down.
+- A forcefield that is up absorbs the blast of an explosion outside it. The units behind it, and its wearer, take nothing; the shield takes the damage.
+- The AI fires at a unit inside a carried shield (Terminator Iron Halo, Knight ion shield) and the carrier fires out. Before, the AI held its fire because its test shot hit the shield.
+- An up shield stops enemy grenades and flame, plasma, melta and plague projectiles coming in from outside. Your own and allied ones pass, and so does anything thrown or fired from inside.
+- Shields do not collide with units, vehicles, buildings or each other.
+- A worn shield goes away when its wearer dies, instead of recharging on the body.
+- A psyker's forcefield only works on a psyker: one looted or handed to another soldier switches itself off.
+
+[gem_grenadeignore]
+name=GrenadeIgnore
+group=Infantry and melee
+summary=Armoured troops no longer run from grenades that cannot hurt them.
+- Space Marines and Chaos Space Marines (unit tag `astartes`) do not dodge frag grenades or mortar gas clouds.
+- Units with a gas mask (unit tag `gasmask`: Krieg, Astartes and others) do not dodge gas grenades.
+- Everything else still makes them move: krak, melta, inferno and stun grenades, satchels and mines.
+- The rules are lines in the ini (`RuleN=unit_tag : item_tag, item_tag`, up to 8), so a mod can add its own.
+
+[gem_botlink]
+name=BotLink
+group=Conquest
+summary=Conquest: the bot's script can give squad orders and check a squad's surroundings, which the game's own bot commands cannot do.
+- Bot infantry squads that come under fire stop and fight as a whole squad, instead of some men stopping while the rest walk on.
+- The bot's script can also move a squad, have one squad follow another, and ask whether enemies or friends are near a squad.
+- Only the machine that runs the bot needs it: your own game in single player, the host or server in multiplayer.
+- Conquest only for now. It does nothing in the editor.
+
+; ---------------------------------------------------------------- scripting

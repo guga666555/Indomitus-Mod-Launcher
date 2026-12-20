@@ -252,3 +252,158 @@ Alex: "add the world column to the combat log".
 - 0.23 fallen sort: `UH_CODE_FSORT 0x4748000A`, `g_fsort` (0 newest, 1 kills, 2 battles), `g_ford[]` index order + `fl_cmp`, button `btn_cm_fsort[_s]`, label `cm_fsort[_s]`.
 - 0.23 mission type: engine fact (1.069, 6AFC6D57): the campaign session has a byte `attacking` at +0x248 (status reader exe+0xF6F20: `lea rcx,[r15+0x248]` ... `lea rdx,["attacking"]` at exe+0xF7525; written `{attacking}` when set, `{attacking 0}` when not). `find_attack()` takes the nearest `lea r,[r15+disp32]` before the keyword's `lea rdx` and accepts it only just under the won counter. `Snap.kind` / `Battle.kind` = 'a' / 'd' / 0; `b` line 20th field; page cell `cm_bx`.
 - dll 122,880 bytes, sha256 FFE1E04C08E359DF; copy in `old\0.23`. Offline test ALL OK (`attacking flag (0.23): found, session +248`). Untested in game.
+
+## 0.24 (Dec 14 2026): unit caps on the army page
+- Alex: "I want option one, the restriction only on the player", plus "only three Chapter Masters available for the entire campaign and if you lose all three, it just goes permanently greyed out".
+- Ini `[UnitCaps]`: one line per pool `<pool>=<at once>,<per campaign>,<unit set entries>` (0 = no rule; entries match with or without the `(side)` suffix the army holds, `*` = any run). Shipped: `ChapterMaster=1,3,sm_squad_chapter_command` (the 1 at once is Claude's pick, not ruled). `Limits=0` turns the per-campaign counting off; `CapText` / `LimitText` = the tooltip.
+- How a card is refused: hook on `eGUI_ReinforcementsPortrait` vt[75] (the "DLC locked" virtual, exe+0x195D00; the mod has no DLC units). The engine's can-buy exe+0x194C00 asks vt[74] / vt[75]; every buy path asks can-buy (double click exe+0xEE4D0, drag start card vt[72], BUY button exe+0x113E71). Card vt[59] shows `is_locked_dlc` and puts the reason in the card's tooltip. Code: `uh_caps_core.c` (pools, counting rules, purchase file, finder; in the offline test) and `uh_caps_live.c` (army walk, tags, hooks).
+- Counting: squad ids are a process counter (exe+0x1495398, not saved), so a counted squad's units get the entity tag `uc_<serial>`; `<launcher data>\unit_caps\<campaign>.txt` keeps `p <serial> <played games when counted> <entry>`. On a fully loaded army: untagged pool squad -> new serial + tag; tagged squad with no line -> line back; a line of this turn or later whose squad is gone -> dropped (sold back, or an older save). Lines of earlier turns stay: lost / dismissed after a battle still counts.
+- Walks happen on the page's events (bind, update, notify, the panels' notify, and a new hook on the veterans / stage panels' drop slot 72); the card hook only reads the counts, and walks again (read only) when it runs on the page's thread and the squad count moved.
+- Known gaps: squads lost before 0.24 was installed are not counted (only the army as it stands then); a campaign renamed = a new record; the per-campaign file is not inside the save, so it lives next to the launcher data like the combat log.
+- dll 136,704 bytes, sha256 CA4BF8C4CED06C9C; copy in `old\0.24`. Offline test ALL OK on the 1.069 exe (`unit caps (0.24): found | can-buy 194C00 locked virtual slot 75 (195D00) entry +2E8 string copy B8BA0` and the scenario line). Desktop `Invictus.exe` rebuilt (payload about 672adf3e; only UnitHistory changed). **Untested in game.**
+
+## 0.25 (Dec 14 2026): limits in the mod's rosters, the count on the card
+- Alex: "how do players know how many they get? and can we set limits in a mod file".
+- Mod file (`uh_caps_mod.c`): a conquest roster row carries `; LIMIT army N campaign N [pool NAME]` in its comment (example: the Chapter Command row of `units_sm.set`). Read once, on the first army page event, from the loose `resource\set\multiplayer\units\conquest\units_*.set` of each mod game.log names in `Mod: activate mod <name>` (`<game>\mods\<name>`, or `mod_<id>` = `<steamapps>\workshop\content\400750\<id>`); a packed set folder is logged and skipped. Ini pools win over a row of the same unit; rows of one pool share the numbers of its first row. Ini: `ModFiles=0` turns it off. The ini's ChapterMaster example line is gone (the row holds it now).
+- Card count: engine fact (1.069, static read): card vt[59] exe+0x194CB0 fills the card's hint (tooltip) = `[card+0x1C8]` string +0xA8: the lock reason when vt[75] / vt[74] says locked, else "" through SetHint exe+0x196D50 (compare, assign exe+0xA6400, hint vt[17]). The engine has four setters with the same code for other offsets (exe+0x359650 / +0xAD64A0 / +0xBC4E90), so the setter is taken from the call inside vt[59], not by a signature. The dll chains vt[59]: after it, a card of a pool whose hint is empty gets `InfoCap` / `InfoLimit` (`Rare: %d of %d in your army` / `%d of %d left this campaign`, ini `Info=0` turns it off). Each run sets the hint twice (the engine's "" then the count); the log line `card count set N times in 10 s` tells how often the engine runs it.
+- dll 148,992 bytes, sha256 7CC746E6E4EBDC1E; copy in `old\0.25`. Offline test ALL OK on the 1.069 exe (`card count (0.25): found | SetHint 196D50 hint virtual slot 59 (194CB0) card hint +1C8 string +A8`; it also read this PC's game.log and found the Chapter Command row: army 1, campaign 3). Desktop `Invictus.exe` rebuilt 17:43 (payload about 55835701). **Untested in game.**
+
+## 0.26 (Dec 14 2026): rare frame, LIMIT in vehicle blocks
+- Alex: "can rare units have a special border for their unitcards". `uc_rare` picture in `UnitPortraitView.xml` (`frame_rare.png`, placeholder), switched on after card vt[59] on buy, veterans and stage cards (`uc_border`, `uc_info_hook`); SetActive exe+0xED4F0 taken from vt[59]. Ini `Border=uc_rare`.
+- LIMIT also read in vehicle / gun blocks `{"ENTRY" ... }` (`uc_block_name`; `uc_row` takes the current block).
+- dll 151,552 bytes, sha256 AFB39F3F2299C937; copy in `old\0.26`. Offline test ALL OK (`rare border (0.26): SetActive ED4F0, veterans / stage cards share the virtual: yes / yes`). NOT packed: the launcher builder waits for a CampaignLink 0.24 tree. **Untested in game.**
+
+## 0.27 (Dec 14 2026)
+- Several `; LIMIT` on one line (`uc_row_n`, nth match), pools 32 -> 64 (masks uint64_t). dll 151,040 bytes, sha256 6EC255F411B3D750, copy in `old\0.27`. Offline test ALL OK; mod read 65 LIMIT rows / 29 pools. Packed in Invictus.exe 18:15. Untested in game.
+
+## 0.28 (Dec 14 2026)
+- 256 pools (was 64): pool masks are `UcMask` (4 x uint64), `UC_HAS`, `uc_many`; test checks every pool past 64 matches its unit. dll 151,552 bytes, sha256 D7A6804F9EAECB9E, copy in `old\0.28`; sources before it in `old\pre0.28src`. In Invictus.exe 19:04. Untested in game.
+
+## 0.29 (Dec 14 2026)
+- Unique frame: `uc_unique()` (core) = any pool of the unit with cap or limit 1; `uc_border(card, kind)` 0 / 1 rare / 2 unique (falls back to the rare picture when the layout lacks `uc_unique`). Ini `BorderUnique`. Test on the real rosters: knight 1, land raider 0, chapter command 1. dll 152,064 bytes, sha256 7CEB87D70A9279E9, `old\0.29`; sources before it `old\pre0.29src`. In Invictus.exe 19:26. Untested in game.
+
+## 0.30 (Dec 14 2026)
+- Frames: `uc_limited` (gold) for limited units, `uc_rare` (purple) when a pool number is 1..RareMax (ini, default 2). Keys Border / BorderRare / RareMax. dll 152,064 bytes, sha256 273B93ABEADE80A3, `old\0.30`; sources before it `old\pre0.30src`. In Invictus.exe 19:44. Untested in game.
+
+## 0.31 (Dec 15 2026)
+- Export `GemUH_LimitKind(const char *entry)` for GEM ResearchTree 0.6 (frames on research icons). Per army refusal texts `CapText_<army>` / `LimitText_<army>`. dll sha256 2D00759D3FC29966, `old\0.31`. Untested in game.
+- 0.31 (same day, Alex "flavor it and change the ig text"): InfoCap_<army> / InfoLimit_<army> too (buyable rare card tooltip); IG texts now Departmento Munitorum (no Warmaster). uc_set_army moved to uh_caps_mod.c. Offline tests ALL OK; untested in game.
+
+## 0.32 (Dec 16 2026)
+- World names in the THEATRE box and the battle log World column are shown by `gem_cl_world_<slug>` (the key GEM CampaignLink
+  0.25 makes; `world_shown()`), else as recorded (English; the record file is unchanged). World type words are keys
+  `gem_cm_land_agri / _forge / _hive` (`loc_word()`). Offline tests ALL OK; NOT run in game. Source before
+  in `old\pre0.32src` (0.31 dll in `old\0.31`).
+- Same day, same version (Alex: "All of it" = every text the dlls still had in English):
+  - Unit limit texts: `uc_loc()` in `uh_caps_mod.c`. Order: `gem_cm_uc_<cap|limit|infocap|infolimit>_<army>`, then the
+    ini `<Key>_<army>`, then `gem_cm_uc_<what>`, then the ini base text. A language text whose `%d` count differs from
+    the ini's, or that has any other `%` conversion (`uc_pctd()`), is skipped. The ini texts stay as the fallback.
+  - Army names on the page header: `gem_cm_army_ig / _tg / _sm / _csm` (`army_text()`).
+  - THEATRE box lore: `lore()` = `gem_cm_lore_<slug>` for the 8 made-up sectors, 5 segmentums and the 4 tithe grades
+    of `tithe_text()`. `world_of()`'s own grade list is dead: `tithe_text()` overwrites it.
+  - The game's economy word in front of the tithe grade ("Rich") is already the game's own text.
+  - Offline tests ALL OK; NOT run in game. dll sha256 795ad2ba7e218588..., 155,648 bytes.
+
+## 0.33 (Dec 16 2026)
+- World names (THEATRE box, battle log World column) are now shown by GEM CampaignLink 0.26's export
+  `cl_world_shown`, which reads its `gem_cl_world_names_<type>` lists. UnitHistory no longer builds
+  `gem_cl_world_<slug>` keys itself.
+- No CampaignLink, or one older than 0.26 = the name as recorded. One log line says which.
+- Offline tests ALL OK; NOT run in game. dll sha256 2eb23b512133894e.... Source before in `old\pre0.33src`; the 0.32 dll
+  is in `old\0.32`.
+## 0.34 (Dec 16 2026)
+- KIBER's redesigned combat log page: CLOSE, SORT (squads, the fallen) and a new SORT for the battle log are `<PictureButton>`s
+  (`.?AVePicturebutton@@`, vtable exe+0x102F3B0). `map_button()` takes them: the click is slot 70, the same code as the frame
+  button's (`mov edx,7 ; jmp Notify`); the frame flag is only set on frame buttons.
+- Battle log sort `btn_cm_bsort` / `cm_bsort` (code 0x4748000B): newest first, by date (oldest first), by result (victories
+  first), by mission (attacks first), by world (shown name). Ties newest first. Keys `gem_cm_fsort0`, `gem_cm_bsort1..4`.
+- The icon of a sort button follows the order: `ePicturebutton::SetResource(path)` = vt[73] (exe+0x119230),
+  `button\dynamic_campaign\btn_sort_<number|date|result|mission|world|new|kills|battles|order|under_strength>`.
+- Not recognised = one log line, frame buttons work as before. Compact page (`_s`) unchanged: frame buttons.
+- Offline tests ALL OK (sort orders, class and slots on the 1.069 exe); NOT run in game. dll sha256 1b23290f68ba9993...,
+  159,232 bytes. Source before in `old\pre0.34src`, the 0.33 dll in `old\0.33`. In `Desktop\Invictus.exe` Dec 16 23:00.
+
+## 0.35 (Dec 17 2026, dll QC)
+- One record per campaign: file names kept only plain letters, digits, `-`, `_` and space, so all Cyrillic names of the same length shared
+  one battle record and one unit-limit file, and opening the second campaign cut the first one's battles. A name with other bytes now gets
+  a hash of the full name added to its file name; a plain name keeps its old file. The old shared file is taken over once, by the first
+  campaign that opens it.
+- Campaign names up to 160 bytes (was 64: 32 Cyrillic letters got no record at all).
+- Offline tests ALL OK on game / editor / server; NOT run in game. dll sha256 1c56ecf1a28bf59b. Source before: `_tools\dll_qc\before_fixes_2026-12-16\gem_unithistory`.
+## 0.36 (Dec 17 2026)
+- FEATURE GUIDE on the new conquest page (Alex: a button on the create conquest screen that shows a window with the new
+  conquest features). Hooks `GUI2::eCampaignCreate` (vtable exe+0x1026BD8 on 1.069): Bind vt[69] binds `btn_feature_guide`
+  (code 0x4748000C) and `btn_fg_close` (0x4748000D) with `map_button()`, hides the window `feature_guide` and shows the
+  button; Notify vt[34] toggles the window. Ini `Guide=1` (0 = button stays hidden). Log line `feature guide (new campaign)`.
+- Mod side: `DynamicCampaignCreate.xml` + `gem_fg_*` keys in `dlg_conquest_dlls` (`_tools\feature_guide\apply_guide.py`,
+  check `_tools\feature_guide\check_layout.py`). Patch applied by `_tools\feature_guide\patch_uh_036.py`.
+- Offline tests ALL OK (game: page found, offsets as noted; editor / server inert); NOT run in game. dll sha256 e387838c920cf970...,
+  160,768 bytes. Source before in `old\pre0.36src`, the 0.35 dll in `old\0.35`.
+
+## 0.37 (Dec 17 2026, dll QC review)
+- A record under the old file name is copied instead of taken over when that name has letters in it: "Test: A" could take the file of a campaign
+  really named "Test_ A". Names without any letter (Cyrillic ones) are still taken over once, by the first campaign that opens them.
+- Offline tests ALL OK (run `build.bat test` with the real `binaries\x64` folder: with a copy of the exes the mod's unit lists are not found and the
+  rare frame check fails). NOT run in game. dll sha256 5c1082abe2ecbafd, 161,280 bytes. 0.36 is in `old\0.36` + `old\pre0.37src`.
+## 0.38 (Dec 17 2026)
+- Feature guide v2 (Alex: the button under the window in the main-menu button look; icons, a bigger window, bigger
+  text, clear breaks between sections). The button row `fg_row` / `btn_feature_guide` (a LargeFrameButton) and the
+  window `feature_guide` / `btn_fg_close` moved from DynamicCampaignCreate.xml to MenuPopupDialogView.xml (the popup
+  every menu dialog is built from; hidden there). Bind walks the page's parents (dialog parent +0xF0 on 1.069, found
+  from the location resolver like CampaignLink 0.8) to the first ancestor that holds an id, only through dialogs
+  whose FindChild is eDialog's; shows `fg_row` only when row, button, close and window are all there. Log line
+  `new campaign page ...: guide row found (level N) button bound (class exe+0x...)`.
+- `map_button()` also takes any button class whose click virtual (slot 70) is the picture button's
+  (eFrameButton, eLargeMenuButton, eMenuButton share exe+0xAD7660 on 1.069; checked in the offline test).
+- Offline tests ALL OK; NOT run in game. dll sha256 908f6feea962a292..., 162,816 bytes. Source before in
+  `old\pre0.38src`, the 0.37 dll in `old\0.37`. Patch: `_tools\feature_guide\patch_uh_038.py`.
+
+## 0.39 (Dec 17 2026, dll QC small items, cleared by Alex)
+- new campaign before the first purchase: the squad list does not exist yet; with no battle played that now reads as an army of 0
+  squads, so the page shows the ground held and the buy cards their limits at once (`squads_none`).
+- tithe grade / sector / world text buffers 160 bytes (was 48 / 96): Russian and Ukrainian were cut.
+- ini: `[UnitCaps] Tag=uc_` is now listed (the key was read, but not in the file).
+- `uh_k_` tags outside conquest: checked, only units tagged `_user` get them, nothing reads them there; left as it is.
+- tests ALL OK, not seen in game. Source before: `_tools\dll_qc\before_fixes_2026-12-17\gem_unithistory_038`.
+## 0.40 (Dec 17 2026)
+- Feature guide fix. 0.39 in game (Alex, 23:56): no button; log `guide row MISSING (level -1)`: at Bind the page is not
+  inside its popup yet. Now Bind tries once, then the page's per-frame update (vt[20] = exe+0xABC6C0, the eDialog
+  update that walks the children) retries until the row or window turns up, max 300 frames, then logs what it found
+  plus the parent chain (`level N: ... class exe+0x...`).
+- Offline test ALL OK; NOT run in game. dll sha256 37b5e953758efca8..., 163,840 bytes. Source before in
+  `old\pre0.40src`, 0.39 in `old\0.39`. Patch: `_tools\feature_guide\patch_uh_040.py`.
+## 0.41 (Dec 18 2026)
+- Feature guide click fix. 0.40 in game: button shown and bound, but a click did nothing (no `feature guide opened`
+  line): a notify mapping from a button OUTSIDE the target page never reaches the page. Now the click virtual
+  (vt[70]) of eFrameButton and ePicturebutton is hooked: after the original click runs, if an ancestor of the clicked
+  button holds it as `btn_feature_guide` / `btn_fg_close`, that ancestor's `feature_guide` is shown / hidden.
+  Only active once a new conquest page has been set up. No notify mapping for the guide any more.
+- Offline test ALL OK; NOT run in game. dll sha256 294ede1cc696e186..., 164,352 bytes. Source before in
+  `old\pre0.41src`, 0.40 in `old\0.40`. Patch: `_tools\feature_guide\patch_uh_041.py`.
+## 0.42 (Dec 18 2026)
+- Feature guide click fix 2. The button and window are back inside DynamicCampaignCreate.xml (a popup passes the
+  mouse only to its frame: under the popup the button got no hover, no click). 0.41 there: clicks arrive, log
+  `feature guide closed (button level 1, window MISSING)`: the window was looked up only in the first ancestor that
+  knows the button. Now the walk goes on upward from there until an ancestor holds `feature_guide`.
+- Offline test ALL OK; NOT run in game. dll sha256 5fdaea921d1590a9..., 164,352 bytes. Source before in
+  `old\pre0.42src`, 0.41 in `old\0.41`. Patch: `_tools\feature_guide\patch_uh_042.py`.
+## 0.43 (Dec 18 2026)
+- Abilities guide on the main menu (Alex: "one for unique gameplay features and unit abilities in the main menu to
+  replace the mod launcher button"). The click hook of 0.41 / 0.42 now serves a table `GUIDES[]` = { open button,
+  close button, window, log name, needs the new conquest page }: the conquest guide (needs the page set up) and the
+  main menu one (`btn_gp_guide` in components\ModLinks.xml, `gp_guide` / `btn_gp_close` in PageMain.xml).
+  Log: `abilities guide opened (button level N, window found)`.
+- Offline test: the 0.30 rare-frame check FAILS because the newest game.log (01:50, 154 bytes) has no
+  "Mod: activate mod" line, so no mod unit caps were read; nothing in 0.43 touches that code. Rerun the test after a
+  normal modded game start. NOT run in game. dll sha256 49fa5d2d2f6063b6..., 164,352 bytes. Source before in
+  `old\pre0.43src`, 0.42 in `old\0.42`. Patch: `_tools\feature_guide\patch_uh_043.py`.
+## 0.44 (Dec 19 2026)
+- Dead Terminators on the combat log (Alex: "no losses in my combat log despite losing terminators"). Terminators are
+  vehicle-class and ride in deep strike squads `sm_deepstrike_term_*`, which `sm_deepstrike_*` in `Spawners=` matched,
+  so on_kill dropped them ("is a spawner - not counted") and the army count left them out. New ini key
+  `AsMen=sm_terminator_*,gk_terminator_*,ig_ogryn_*,bp_ogryn_*,plague_ogryn` (def names, `is_asman`; Ogryns added the same
+  night, Alex: "Yes, Ogryns too"; not `*ogryn*`, which would catch the call-in `transport_ig_ogryn`): a loss of such a unit is type `h` (before the spawner
+  and emplacement tests, no soldier name), the army count adds it to the squad's men; `unit_text` for `h` falls back to
+  `desc/entity/<x>` when `desc/human/<x>` is missing. The marker keeps being a spawner by its def name.
+- Offline test ALL OK (new line "Terminators and Ogryns counted as men (0.44)", the 0.30 rare-frame check passes again);
+  NOT run in game. dll sha256 1205a321beac5b87..., 165,376 bytes. Source before in `old\pre0.44src`. Rules: `_notes\rules\ui.md`.

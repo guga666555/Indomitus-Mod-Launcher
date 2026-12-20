@@ -1,8 +1,26 @@
-# GEM Melee 0.1.41-g4
+# GEM Melee 0.1.43
 
 `gem_melee.dll` is GEM MeleeStance 0.7.42, GEM MeleeChase 0.5.4 and GEM PenFilter 0.1.1 in one engine hook DLL for Call to
 Arms: Gates of Hell 1.069 (the Indomitus launcher payload; game, editor and dedicated server, one file for all three exes).
 It replaces `gem_meleestance.dll`, `gem_meleechase.dll` and `gem_penfilter.dll` and their three inis.
+
+0.1.43 (Dec 17 2026, small items of the same QC, cleared by Alex):
+- an order counts as the dll's own only with the same address, class and unit (before: address only, so a player's order could be taken for it).
+- a new unit made at a dead unit's address starts without the dead one's records (`reuse_check`, entity id +0xC0).
+- test logs off: `swing_trace=0` (also switches the `adiag:` approach lines of 0.1.39); its tag is the mod's `melee_sync_anm_is_playing`.
+- `hb:` lines go on after 400 (then one a minute); an empty `[BlowReach]` value = the default 45.
+- offline tests OK; NOT seen in game.
+
+0.1.42 (Dec 17 2026, QC of Dec 16, cleared by Alex; base = Guga's 0.1.41-g4):
+- unit tables (`g_unit`, `g_seen`, `g_last`): new hash, 1024 slots, a full chain gives up its OLDEST slot. Humans lie 0x1510 apart
+  and the old hash put them in neighbouring slots, so living units lost their record in big battles and drew the melee weapon
+  again every 0.2-0.3 s (log 3572103b). Self-test: 600 units with the engine's spacing, none lost (580 lost with the old hash).
+- tick hook: an order given on the loading thread no longer ends the search; that thread is skipped and the next one tried (8 tries).
+  Before, the dll's tick was off for the whole session in 9 of Alex's campaign logs ("slot belongs to .?AVeMainThread@Core@@").
+- ClientGate is per battle (`g_gate_open`), so a hosted game played after a single-player battle closes it again.
+- new battle: the shield-panel and no_target memos of `pen` and the charge / aimer tables of `chase` are emptied too.
+- a stack overflow (0xC00000FD) writes one fixed line and leaves the crash to the engine's own dump.
+- no ini change. Offline tests OK on game / editor / server; NOT seen in game.
 
 0.1.1 (Nov 21 2026, after Alex's first editor sessions on 0.1.0): the melee toggle's switch-off click gives the gun back
 (section 6 item 8; 0.7.42 and 0.1.0 left the melee weapon in hand until the next fight); `AutoMeleeTag=melee_infantry,melee_auto`

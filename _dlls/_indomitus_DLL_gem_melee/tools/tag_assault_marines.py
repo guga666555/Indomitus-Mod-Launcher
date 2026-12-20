@@ -15,7 +15,7 @@ import re
 import shutil
 import sys
 
-MOD = "C:/Program Files (x86)/Steam/steamapps/common/Call to Arms - Gates of Hell/mods/Indomitus_DEV"
+MOD = "D:/SteamLibrary/steamapps/common/Call to Arms - Gates of Hell/mods/Invictus_DEV"
 DIR = MOD + "/resource/set/breed/mp/sm/warhammer"
 BAK = "C:/Users/alex_/Documents/Indomitus_backups/_tools/gem_melee/bak_assault_tags"
 TAG = ('"' + (sys.argv[sys.argv.index("--tag") + 1] if "--tag" in sys.argv else "melee_auto") + '"').encode()

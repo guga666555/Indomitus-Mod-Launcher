@@ -1,5 +1,30 @@
 /*
- * GEM BombBay 0.7  -  Call to Arms: Gates of Hell 1.067 (GEM engine)  -  Indomitus Launcher payload DLL
+ * GEM BombBay 0.9  -  Call to Arms: Gates of Hell 1.069 (GEM engine)  -  Indomitus Launcher payload DLL
+ *
+ * 0.9 (Dec 17 2026, Alex: "why dont marauder bombs fly forwards in MP" -> do it): bombs of a network game fly on with the
+ *   plane's speed, like in solo. The engine's synced drop spawns the bomb and gives it no speed on any machine; Launch (solo)
+ *   does, with one call on the bomb's physics body (SetVelocity(body + 8, float3*, 1)). Now every machine makes that call:
+ *   - The speed travels inside the x/y of eOrderBombDropCommand: positions snap to 4 units (20 cm) and the fraction holds the
+ *     speed in 1/256 unit/ms (throw_pack / throw_unpack; 0 = no throw, also written into every drop that is not ours).
+ *   - The server unpacks the same x/y it sends, so server and players use bit-equal numbers. The server also sends the
+ *     position of a moving entity every 150 ms, so the paths cannot drift apart.
+ *   - Players' PCs: vtable slot 4 (run) of eOrderBombDropCommand. Both: an entry hook on the entity spawner gives the bomb
+ *     its direction (nose down as out of the bay) and hands over the new entity.
+ *   - The stick is released where solo releases it (same lead, same BombLeadDelay).
+ *   - A finder that fails = the 0.8 behaviour (straight down, lead without the forward flight).
+ *
+ * 0.8 (Dec 17 2026, Alex: "i want the marauder to drop its 4 bombs in MP and coop"): the bay run works in network games.
+ *   Until 0.7 a network game dropped nothing (the run was refused and the engine's own drop step skipped).
+ *   - Orders tick on the server only, and eBombShooter::Launch sends nothing to the players. eBombDropOrder::Execute does:
+ *     it spawns an entity by name at (order x/y, plane height) and sends eOrderBombDropCommand, so every player's PC spawns
+ *     the same one and pairs it with the server's id. In a network game each bomb goes through that function with an order
+ *     of our own that names the bay's bomb and the bay's position (sync_drop).
+ *   - Such a bomb has no forward speed on any machine (the command carries none): 0.9 adds it.
+ *   - "bomb_run" / "bomb_run_dropN" also go to every player's PC the way the engine's {effect} does it (find_net_effect,
+ *     from GEM Teleport 0.2.12): doors, the bombs on the racks and the call-in voice are script, which runs per machine.
+ *   - A player's own PC never drops (net_role -1).
+ *   - Times come from the engine's battle clock (ms), not the PC clock: pausing no longer ends a run, and the stagger
+ *     follows the battle when the server runs slow.
  *
  * Bomb-bay airstrikes. A conquest / MP roster {action "airstrike:<name>"} normally flies the plane over the
  * click and eBombDropOrder spawns ONE entity <name> there. With this dll a roster line
@@ -31,8 +56,8 @@
  *
  * Payload coexistence: the launcher loads payload DLLs in alphabetical order, so gem_bombbay.dll runs
  * its finders FIRST, on a pristine image. It leaves these changes behind for the DLLs after it:
- *   .rdata  eAirstrike vtable [3], eBombDropOrder vtable [19]           (slot swaps)
- *   .text   GetVelocity entry, StrikeSetup A entry, StrikeSetup B entry   (FF 25 jmp, 14 bytes + nops)
+ *   .rdata  eAirstrike vtable [3], eBombDropOrder vtable [19], eOrderBombDropCommand vtable [4]   (slot swaps)
+ *   .text   GetVelocity, StrikeSetup A, StrikeSetup B and entity spawn entries   (FF 25 jmp, 14 bytes + nops)
  * The log lists the exe+offset of every patched address.
  *
  * Build: build.bat  (zig cc from the launcher's zig\, else zig on PATH, else python -m ziglang)
@@ -47,7 +72,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define BB_VERSION "0.7"
+#define BB_VERSION "0.9"
 #define BB_NAME    "GEM BombBay"
 #define BB_INI     L"\\gem_bombbay.ini"
 #define BB_LOG     L"\\gem_bombbay.log"
@@ -388,6 +413,27 @@ static EvInitFn g_evInit;
 static EvSendFn g_evSend;
 static uint32_t g_ifaceOff, g_bdTargetOff, g_weaponryOff, g_placesOff, g_placeNameOff, g_placeWeaponOff;
 
+/* network games (0.8) */
+typedef void *(*MakeNetEffectFn)(void *buf, void *entity, const void *tag);
+static IsNetGameFn g_isServer;              /* 1 on the machine that runs the battle of a network game (asked by every engine send) */
+static MakeNetEffectFn g_makeNetEffect;     /* builds the message that makes every player's PC run a script event on an entity */
+static uint32_t g_stuffEntOff;              /* eStuff: std::string entity name (what eBombShooter::Launch spawns) */
+static volatile uint32_t *g_simClk;         /* the engine's battle clock, ms */
+static int find_net_effect(void);
+static void find_sim_clock(void);
+
+/* the forward speed of a synced bomb (0.9) */
+typedef void (*SetVelFn)(void *body, const float *vel, char wake);
+typedef uint8_t *(*SpawnFn)(uint8_t *builder);
+typedef void (*DropCmdFn)(uint8_t *cmd);
+static SetVelFn g_setVel;                   /* sets the speed of a physics body, units/ms (what Launch calls on the new bomb) */
+static uint8_t *g_spawn;                    /* spawns what an entity builder describes; every spawn of the engine goes through it */
+static uint8_t *g_spawnSite[2];             /* the spawn calls of the two drop functions (server's Execute, player's message). Only these are
+                                               redirected: GEM Forcefield reads and hooks the spawn function's own first bytes */
+static uint8_t *g_vtDropCmd;                /* eOrderBombDropCommand: slot 4 = run it on a player's PC */
+static uint32_t g_entFlagsOff, g_entBodyOff;   /* entity: flags (bit 4 = has a physics body), that body */
+static int find_throw(void);
+
 static uint8_t *vslot(uint8_t *vt, int i) { uint8_t *f = *(uint8_t **)(vt + 8 * i); return in_text(f) ? f : NULL; }
 static uint8_t *call_after(uint8_t *p, size_t n) { uint8_t *c = find_bytes(p, n, (const uint8_t *)"\xE8", 1); return c ? c + 5 + *(int32_t *)(c + 1) : NULL; }
 
@@ -462,8 +508,103 @@ static int find_bombbay(void)
     logf_("bomb bay: airstrike tick = exe+0x%llX, drop Execute = exe+0x%llX, carrier iface +0x%X, drop target +0x%X, weaponry +0x%X, places +0x%X, place name +0x%X, place weapon +0x%X, event %s",
           (unsigned long long)(g_asTick - g_base), (unsigned long long)(g_bdExec - g_base),
           g_ifaceOff, g_bdTargetOff, g_weaponryOff, g_placesOff, g_placeNameOff, g_placeWeaponOff, g_evSend ? "found" : "off");
+    /* Launch: call GetStuff ; ... lea rdx,[rbx+name] (the entity name string inside the eStuff) ; call Builder::SetName */
+    for (p = (uint8_t *)g_bombLaunch; p < (uint8_t *)g_bombLaunch + 0x200 && !g_stuffEntOff; p++)
+        if (p[0] == 0x48 && p[1] == 0x8D && p[2] == 0x53 && p[4] == 0x48 && p[5] == 0x8D) g_stuffEntOff = p[3];
     find_strike_altitude();                              /* optional: altitude stays vanilla when it fails */
+    find_net_effect();                                   /* optional: without it the doors stay shut on the players' PCs */
+    find_sim_clock();                                    /* optional: PC clock when it fails */
+    find_throw();                                        /* optional: synced bombs fall straight down when it fails */
+    logf_("bomb bay: network games: bomb entity name @ stuff+0x%X, server test %s, events to the players %s, battle clock %s", g_stuffEntOff,
+          g_isServer ? "found" : "NOT found", g_makeNetEffect ? "found" : "NOT found", g_simClk ? "found" : "NOT found (PC clock)");
     return 1;
+}
+
+/* next call rel32 into .text in [p, p+n): its target, *site = the call */
+static uint8_t *next_call(uint8_t *p, size_t n, uint8_t **site)
+{
+    for (size_t i = 0; i + 5 <= n; i++)
+        if (p[i] == 0xE8) { uint8_t *t = p + i + 5 + *(int32_t *)(p + i + 1); if (in_text(t)) { *site = p + i; return t; } }
+    return NULL;
+}
+
+/* The engine's {effect "x"} instruction (eInstruction_effect, vtable slot 3 = execute; finder from GEM Teleport 0.2.12):
+       Ctx(ctx, entity) ; if (IsServer()) { m = MakeNetEffect(buf, entity, &tag) ; m->vt[1](m) ; ~Ctx(buf + 0x10) }
+       FireNamed(ctx, &tag) ; ~Ctx(ctx)
+   Calls 1, 4, 5 and 6 must be the event functions find_bombbay already has, else the feature stays off. */
+static int find_net_effect(void)
+{
+    uint8_t *vt = find_vtable(".?AUeInstruction_effect@Action@Interface@@"), *p = vt ? vslot(vt, 3) : NULL, *site, *c[6];
+    if (!p || !g_evSend) { logf_("net events: eInstruction_effect not found, off"); return 0; }
+    for (int i = 0; i < 6; i++) { c[i] = next_call(p, 0x40, &site); if (!c[i]) { logf_("net events: effect execute not recognised (call %d), off", i + 1); return 0; } p = site + 5; }
+    if (c[0] != (uint8_t *)g_evInit || c[3] != (uint8_t *)g_evDtor || c[4] != (uint8_t *)g_evSend || c[5] != (uint8_t *)g_evDtor) { logf_("net events: effect execute has another shape, off"); return 0; }
+    if (!find_bytes(c[2], 0x90, (const uint8_t *)"\x48\x8D\x4E\x10", 4)) { logf_("net events: message layout not recognised, off"); return 0; }   /* lea rcx,[rsi+10h] : the message holds a Ctx at +0x10 */
+    g_isServer = (IsNetGameFn)c[1]; g_makeNetEffect = (MakeNetEffectFn)c[2];
+    logf_("net events: IsServer = exe+0x%llX, MakeNetEffect = exe+0x%llX", (unsigned long long)(c[1] - g_base), (unsigned long long)(c[2] - g_base));
+    return 1;
+}
+
+/* eBombShooter::Launch, after it has spawned the bomb: mov eax,[rbx+flags] ; shr eax,4 ; test al,1 ; ... mov rbx,[rbx+body] ;
+   call GetVelocity ; mov rdx,rax ; lea rcx,[rbx+8] ; mov r8b,1 ; call SetVelocity. Its spawn call is the wrapper
+   sub rsp,28h ; call Spawn ; test rax,rax ; je ; test byte [rax+30h],1. */
+static uint8_t *only_call_to(uint8_t *fn, size_t n, const uint8_t *to)
+{
+    uint8_t *hit = NULL;
+    for (uint8_t *p = fn; fn && p < fn + n; p++) if (*p == 0xE8 && p + 5 + *(int32_t *)(p + 1) == to) { if (hit) return NULL; hit = p; }
+    return hit;
+}
+static int find_throw(void)
+{
+    uint8_t *L = (uint8_t *)g_bombLaunch, *gv = NULL, *spawn = NULL, *p; SetVelFn sv = NULL; uint32_t fl = 0, body = 0;
+    for (p = L; p < L + 0x380 && !gv; p++) {
+        if (*p != 0xE8) continue;
+        uint8_t *t = p + 5 + *(int32_t *)(p + 1);
+        if (!in_text(t)) continue;
+        if (t == (uint8_t *)g_getVel) gv = p;
+        else if (!memcmp(t, "\x48\x83\xEC\x28\xE8", 5) && !memcmp(t + 9, "\x48\x85\xC0\x74", 4) && !memcmp(t + 14, "\xF6\x40\x30\x01", 4)) spawn = t + 9 + *(int32_t *)(t + 5);
+    }
+    if (gv) {
+        uint8_t *site, *t = next_call(gv + 5, 0x20, &site);
+        if (t && find_bytes(gv + 5, (size_t)(site - gv - 5), (const uint8_t *)"\x48\x8D\x4B\x08", 4) && find_bytes(gv + 5, (size_t)(site - gv - 5), (const uint8_t *)"\x41\xB0\x01", 3)) sv = (SetVelFn)t;
+        for (p = gv - 0x50; p < gv; p++) {
+            if (p[0] == 0x8B && p[1] == 0x83 && !memcmp(p + 6, "\xC1\xE8\x04", 3)) fl = *(uint32_t *)(p + 2);
+            if (p[0] == 0x48 && p[1] == 0x8B && p[2] == 0x9B) body = *(uint32_t *)(p + 3);
+        }
+    }
+    /* the builder's "direction" setter: or dword [rcx],10h ; movsd xmm0,[rdx] ; movsd [rcx+60h],xmm0 (hook_spawn writes both fields) */
+    int dir = !!find_bytes(g_text.p, g_text.n, (const uint8_t *)"\x83\x09\x10\xF2\x0F\x10\x02\xF2\x0F\x11\x41\x60", 12);
+    /* slot 4: lea r8,[rcx+20h] (name) ; lea rdx,[rcx+18h] (x, y) ; mov rcx,[rcx+10h] (plane) ; jmp */
+    uint8_t *vt = find_vtable(".?AUeOrderBombDropCommand@@"), *run = vt ? vslot(vt, 4) : NULL;
+    int cmd = run && !memcmp(run, "\x4C\x8D\x41\x20\x48\x8D\x51\x18\x48\x8B\x49\x10\xE9", 13);
+    uint8_t *s1 = spawn ? only_call_to(g_bdExec, 0x1C0, spawn) : NULL, *s2 = spawn && cmd ? only_call_to(run + 17 + *(int32_t *)(run + 13), 0x1C0, spawn) : NULL;
+    if (!sv || !spawn || !fl || !body || fl > 0x1000 || body > 0x1000 || !dir || !cmd || !s1 || !s2) {
+        logf_("throw: SetVelocity %d, spawn %d, entity flags 0x%X, body 0x%X, builder %d, drop command %d, spawn calls %d %d: bombs of network games fall straight down", !!sv, !!spawn, fl, body, dir, cmd, !!s1, !!s2); return 0; }
+    g_spawnSite[0] = s1; g_spawnSite[1] = s2;
+    g_setVel = sv; g_spawn = spawn; g_entFlagsOff = fl; g_entBodyOff = body; g_vtDropCmd = vt;
+    logf_("throw: SetVelocity = exe+0x%llX, spawn = exe+0x%llX (called at exe+0x%llX, exe+0x%llX), drop command run = exe+0x%llX, entity flags +0x%X, body +0x%X",
+          (unsigned long long)((uint8_t *)sv - g_base), (unsigned long long)(spawn - g_base), (unsigned long long)(s1 - g_base), (unsigned long long)(s2 - g_base),
+          (unsigned long long)(run - g_base), fl, body);
+    return 1;
+}
+
+/* battle clock: the getter `mov eax,[rip+clock] ; ret` behind the brain timers `mov ebx,[rdi+X] ; call getter ;
+   cmp eax,ebx ; jb` (finder from GEM Melee core_clock_find: the variable most of those sites agree on) */
+static void find_sim_clock(void)
+{
+    uint8_t *cg[8] = { 0 }; int cc[8] = { 0 }, n = 0, best = -1;
+    for (uint8_t *p = g_text.p; p + 15 <= g_text.p + g_text.n; p++) {
+        if (p[0] != 0x8B || p[1] != 0x9F || p[4] || p[5] || p[6] != 0xE8 || p[11] != 0x3B || p[12] != 0xC3 || p[13] != 0x0F || p[14] != 0x82) continue;
+        uint8_t *t = p + 11 + *(int32_t *)(p + 7);
+        if (!in_text(t) || t[0] != 0x8B || t[1] != 0x05 || t[6] != 0xC3) continue;
+        uint8_t *g = t + 6 + *(int32_t *)(t + 2);
+        int i = 0; while (i < n && cg[i] != g) i++;
+        if (i == n) { if (n == 8) continue; cg[n++] = g; }
+        cc[i]++;
+    }
+    for (int i = 0; i < n; i++) if (best < 0 || cc[i] > cc[best]) best = i;
+    if (best < 0 || cc[best] < 5 || !in_data(cg[best])) { logf_("battle clock not found: PC clock used"); return; }
+    g_simClk = (volatile uint32_t *)cg[best];
+    logf_("battle clock = exe+0x%llX (%d getter calls)", (unsigned long long)(cg[best] - g_base), cc[best]);
 }
 
 /* Airstrike altitude: the flight setup (called by StrikeSetup(carrier, name, spawn, target, exit)) stores one static
@@ -562,7 +703,8 @@ static int install_hook_at(const char *what, void *target, void *hook, void **or
 
 static OrderFn g_asTickOrig, g_bdExecOrig;
 static char g_bombPlace[64] = "bomb", g_bombEvent[64] = "bomb_run";
-static int g_bombNet = 0, g_bombLog = 16;
+static int g_bombNet = 1, g_bombLog = 16;
+static int g_bayForward = 80;                     /* units: the bay is this far ahead of the plane's origin (network drops are placed by position) */
 static int g_bombInterval = 200;                  /* ms between the bombs of one stick */
 static int g_bombVelPct = 100, g_bombLead = 1;    /* % of the plane's velocity the bombs carry; 1 = release early so the stick lands on the click */
 static char g_bombAction[64] = "marauder_bomb";   /* {action "airstrike:<BombAction>[_<N>ms][_<N>m]"} = bay run (N ms between bombs, N m altitude); other airstrikes stay vanilla (empty = every airstrike) */
@@ -671,6 +813,29 @@ static float *hook_getvel(void *entity, float *out)
 static BombRun g_runs[MAX_RUNS];
 static int g_runNext;
 
+typedef struct { const void *order; const uint8_t *carrier; DWORD last; } SeenRun;   /* orders already parsed; an entry silent for RUN_STALE_MS is dropped (order addresses get reused) */
+#define MAX_SEEN 32
+static SeenRun g_seen[MAX_SEEN];
+static int g_seenNext;
+
+/* ms; the battle clock starts again at 0 with every battle: nothing of the last battle is kept then */
+static DWORD now_ms(void)
+{
+    static DWORD prev;
+    if (!g_simClk) return GetTickCount();
+    DWORD now = *g_simClk;
+    if (now < prev) { memset(g_runs, 0, sizeof g_runs); memset(g_seen, 0, sizeof g_seen); }
+    return prev = now;
+}
+
+/* 0 = no network game: the engine's own bomb shooter drops; 1 = the server of a network game: synced drops;
+   -1 = a player's PC in a network game: the server's drops arrive by message, nothing may be dropped here */
+static int net_role(void)
+{
+    if (!g_isNetGame || !g_isNetGame()) return 0;
+    return !g_isServer || g_isServer() ? 1 : -1;
+}
+
 /* the weapon's item (loaded magazine), NULL when unknown */
 static uint8_t *weapon_item(uint8_t *w)
 {
@@ -695,7 +860,7 @@ static int bomb_place_match(const char *nm)
     return m && !_strnicmp(nm, g_bombPlace, m);
 }
 
-/* script event <name> on the carrier (Tags built once per name) */
+/* script event <name> on the carrier (Tags built once per name); the server of a network game also sends it to the players */
 static void bomb_event(uint8_t *carrier, const char *name)
 {
     static struct { char name[64]; uint8_t tag[0x80]; } tags[12];
@@ -712,6 +877,12 @@ static void bomb_event(uint8_t *carrier, const char *name)
     static uint8_t ev[0x400];
     memset(ev, 0, sizeof ev);
     g_evInit(ev, carrier);
+    if (g_makeNetEffect && g_isServer && g_isServer()) {
+        __attribute__((aligned(16))) uint8_t msg[0x400];
+        memset(msg, 0, sizeof msg);
+        void **m = (void **)g_makeNetEffect(msg, carrier, tag);
+        if (m && *m) { ((void (*)(void *))(*(void ***)m)[1])(m); g_evDtor((uint8_t *)m + 0x10); }
+    }
     g_evSend(ev, tag);
     g_evDtor(ev);
 }
@@ -729,7 +900,8 @@ static uint8_t *weapon_bomb_shooter(uint8_t *w)
 static void bomb_start(uint8_t *carrier, const float *xy, const char *action, int actionMs)
 {
     if (!carrier || !xy) return;
-    if (g_isNetGame && g_isNetGame() && !g_bombNet) return;
+    int role = net_role();
+    if (role < 0 || (role > 0 && !g_bombNet)) return;
     uint8_t *wr, *b, *e;
     if (!rd_mem(carrier + g_weaponryOff, &wr, 8) || !wr || !rd_mem(wr + g_placesOff, &b, 8) || !rd_mem(wr + g_placesOff + 8, &e, 8)) return;
     if (!b || e < b || e - b > 64 * 8) return;
@@ -743,15 +915,15 @@ static void bomb_start(uint8_t *carrier, const float *xy, const char *action, in
         s = weapon_bomb_shooter(w);
         if (rounds < 0) snprintf(names + strlen(names), sizeof names - strlen(names), "%s%s (rounds UNKNOWN - magazine offsets not found, shooter %s)", r.n ? ", " : "", nm, s ? "found" : "NOT found");
         else snprintf(names + strlen(names), sizeof names - strlen(names), "%s%s (rounds %d, shooter %s)", r.n ? ", " : "", nm, rounds, s ? "found" : "NOT found");
-        if (!s || rounds <= 0) continue;
+        if ((!s && !role) || rounds <= 0) continue;                              /* a synced drop needs no shooter */
         if (rounds > 16) rounds = 16;
         if (!r.n) r.interval = actionMs >= 0 ? actionMs : bomb_interval_of(w);
         r.weapon[r.n] = w; r.shooter[r.n] = s; r.left[r.n] = rounds; r.total += rounds; r.n++;
     }
-    if (g_bombLog > 0) { g_bombLog--; logf_("bomb bay: run started (airstrike:%s), target (%.1f %.1f), %s, interval %d ms", action, xy[0], xy[1], names[0] ? names : "no bomb place", r.interval); }
+    if (g_bombLog > 0) { g_bombLog--; logf_("bomb bay: run started (airstrike:%s)%s, target (%.1f %.1f), %s, interval %d ms", action, role ? " on the server" : "", xy[0], xy[1], names[0] ? names : "no bomb place", r.interval); }
     for (int i = 0; i < MAX_RUNS; i++) if (g_runs[i].carrier == carrier) g_runs[i].carrier = NULL;   /* a reused entity address */
     if (!r.n) return;
-    r.carrier = carrier; r.tx = xy[0]; r.ty = xy[1]; r.t0 = r.last = GetTickCount();
+    r.carrier = carrier; r.tx = xy[0]; r.ty = xy[1]; r.t0 = r.last = now_ms();
     g_runs[g_runNext] = r; g_runNext = (g_runNext + 1) % MAX_RUNS;
     bomb_event(carrier, g_bombEvent);
 }
@@ -760,7 +932,7 @@ static void bomb_start(uint8_t *carrier, const float *xy, const char *action, in
    forgotten here instead of surviving until its entity address is reused by another plane */
 static BombRun *bomb_run_of(const uint8_t *carrier)
 {
-    DWORD now = GetTickCount();
+    DWORD now = now_ms();
     for (int i = 0; i < MAX_RUNS && carrier; i++) {
         if (g_runs[i].carrier != carrier) continue;
         if (now - g_runs[i].last > RUN_STALE_MS) { g_runs[i].carrier = NULL; return NULL; }
@@ -769,35 +941,136 @@ static BombRun *bomb_run_of(const uint8_t *carrier)
     return NULL;
 }
 
+/* ---- the forward speed of a synced bomb ---- */
+#define THROW_GRID 4.f          /* units: a drop position snaps to this grid, the fraction of it carries the speed */
+#define THROW_STEP 256.f        /* 1/256 unit/ms per step, +-511 steps = +-2 units/ms (the Marauder flies 0.54-0.65) */
+static int g_throwOk;           /* every part is in place: synced bombs get the plane's speed on the server and on the players' PCs */
+static SpawnFn g_spawnOrig;
+static DropCmdFn g_dropCmdOrig;
+static struct { int on; DWORD tid; float dir[3]; uint8_t *ent; } g_throw;
+
+/* v = NULL: a drop without a speed. A float holds the steps exactly up to 65536 units from the map's origin. */
+static void throw_pack(float *xy, const float *v)
+{
+    for (int i = 0; i < 2; i++) {
+        float g = floorf(xy[i] / THROW_GRID + (v ? 0.f : 0.5f)) * THROW_GRID; int c = 0;
+        if (v) { c = (int)floorf(v[i] * THROW_STEP + 0.5f); c = (c < -511 ? -511 : c > 511 ? 511 : c) + 512; }
+        xy[i] = g + c / 256.f;
+    }
+}
+static int throw_unpack(const float *xy, float *v)
+{
+    v[0] = v[1] = v[2] = 0.f;
+    for (int i = 0; i < 2; i++) {
+        float f = (xy[i] - floorf(xy[i] / THROW_GRID) * THROW_GRID) * 256.f; int c = (int)(f + 0.5f);
+        if (!(fabsf(xy[i]) < 65536.f) || f != (float)c || c < 1 || c > 1023) return 0;
+        v[i] = (c - 512) / THROW_STEP;
+    }
+    float s = sqrtf(v[0] * v[0] + v[1] * v[1]);
+    return s >= 0.05f && s <= 3.f;
+}
+
+/* the next spawn on this thread is the bomb: 80 degrees nose down along the flight, as the bay's shooter bones hold it */
+static void throw_arm(const float *v)
+{
+    float s = sqrtf(v[0] * v[0] + v[1] * v[1]);
+    g_throw.dir[0] = v[0] / s * 0.1736f; g_throw.dir[1] = v[1] / s * 0.1736f; g_throw.dir[2] = -0.9848f;
+    g_throw.ent = NULL; g_throw.tid = GetCurrentThreadId(); g_throw.on = 1;
+}
+static uint8_t *hook_spawn(uint8_t *b)
+{
+    if (!g_throw.on || g_throw.tid != GetCurrentThreadId() || (*(uint32_t *)b & 1)) return g_spawnOrig(b);   /* bit 0 = this builder has spawned already */
+    g_throw.on = 0;
+    *(uint32_t *)b |= 0x10; memcpy(b + 0x60, g_throw.dir, 12);
+    return g_throw.ent = g_spawnOrig(b);
+}
+static int throw_apply(const float *v)
+{
+    uint8_t *e = g_throw.ent, *body = NULL; uint32_t fl = 0;
+    g_throw.on = 0; g_throw.ent = NULL;
+    if (!e || !rd_mem(e + g_entFlagsOff, &fl, 4) || !(fl >> 4 & 1) || !rd_mem(e + g_entBodyOff, &body, 8) || !body) return 0;
+    g_setVel(body + 8, v, 1);
+    return 1;
+}
+
+/* a player's PC runs the server's drop message: plane, x/y (with the speed inside), name */
+static void hook_drop_cmd(uint8_t *cmd)
+{
+    float v[3];
+    int t = g_throwOk && throw_unpack((const float *)(cmd + 0x18), v);
+    if (t) throw_arm(v);
+    g_dropCmdOrig(cmd);
+    if (!t) return;
+    int ok = throw_apply(v);
+    if (g_bombLog > 0) { g_bombLog--; logf_("bomb bay: bomb from the server at (%.1f %.1f), speed (%.3f %.3f) units/ms%s", *(float *)(cmd + 0x18), *(float *)(cmd + 0x1C), v[0], v[1], ok ? "" : " NOT set (no physics body)"); }
+}
+
+/* Network games: one bomb through the engine's own drop step, which spawns it here and tells every player's PC to spawn the
+   same one. Execute reads only +8 (carrier), the name string and the target x/y of the order (game + server 1.069), and takes
+   the height from the plane (its origin is the wheels' height, just under the bay). */
+static void sync_drop(BombRun *r, const uint8_t *item, float *at)
+{
+    char name[64] = ""; const uint8_t *stuff = NULL;
+    if (g_stuffEntOff && rd_mem(item + g_fillStuffOff, &stuff, 8) && stuff) rd_msstr(stuff + g_stuffEntOff, name, sizeof name);
+    int ok = name[0] != 0;
+    for (const char *s = name; *s; s++) if (*s <= 0x20 || *s > 0x7E) ok = 0;
+    if (!ok) { strcpy(name, "sc_250_mp"); if (g_bombLog > 0) { g_bombLog--; logf_("bomb bay: the bomb's entity name could not be read: %s used", name); } }
+    float p[3] = { 0 }; rd_mem(r->carrier + ENT_POS, p, 12);
+    float hv = r->haveVel ? sqrtf(r->vel[0] * r->vel[0] + r->vel[1] * r->vel[1]) : 0.f;
+    if (hv > 1e-4f) { p[0] += r->vel[0] / hv * g_bayForward; p[1] += r->vel[1] / hv * g_bayForward; }
+    __attribute__((aligned(16))) uint8_t o[0x100];
+    memset(o, 0, sizeof o);
+    *(uint8_t **)o = g_vtBD;
+    *(uint8_t **)(o + 8) = r->carrier + g_ifaceOff;
+    MsString s; memset(&s, 0, sizeof s); s.size = strlen(name);
+    if (s.size <= 15) { s.cap = 15; memcpy(s.u.buf, name, s.size); } else { s.cap = sizeof name - 1; s.u.ptr = name; }
+    memcpy(o + BD_NAME_OFF, &s, sizeof s);
+    float want[2] = { r->vel[0] * (g_bombVelPct / 100.f), r->vel[1] * (g_bombVelPct / 100.f) }, v[3] = { 0 };
+    int t = 0;
+    if (g_throwOk) { throw_pack(p, hv > 1e-4f && g_bombVelPct > 0 ? want : NULL); t = throw_unpack(p, v); }
+    memcpy(o + g_bdTargetOff, p, 8);
+    if (t) throw_arm(v);
+    g_bdExecOrig(o, 0, 0, 0);
+    if (t && !throw_apply(v) && g_bombLog > 0) { g_bombLog--; logf_("bomb bay: the new bomb has no physics body: its speed was not set"); }
+    memcpy(at, p, 12);
+}
+
 /* one bomb out of the bay: the bomb shooter's own Launch on the next barrel, one round off the magazine, event
    "<BombEvent>_drop<N>" (N = barrel + 1, matching the mdl's bomb_01..04 bones) */
 static void bomb_release(BombRun *r)
 {
+    int role = net_role();
+    if (role < 0) return;
     for (int k = 0; k < r->n; k++) {
         if (r->left[k] <= 0) continue;
         uint8_t *s = r->shooter[k], *vt = NULL, *back = NULL;
-        if (!rd_mem(s, &vt, 8) || vt != g_vtBombShooter || !rd_mem(s + 8, &back, 8) || back != r->weapon[k]) {   /* weapon gone (plane damaged)? */
+        if ((s || !role) && (!rd_mem(s, &vt, 8) || vt != g_vtBombShooter || !rd_mem(s + 8, &back, 8) || back != r->weapon[k])) {   /* weapon gone (plane damaged)? */
             if (g_bombLog > 0) { g_bombLog--; logf_("bomb bay: bomb place %d no longer has its shooter - %d bomb(s) left in it skipped", k + 1, r->left[k]); }
             r->released += r->left[k]; r->left[k] = 0; continue;
         }
         uint8_t *item = weapon_item(r->weapon[k]);
         int have = item ? weapon_rounds(r->weapon[k]) : -1;
-        if (have == 0) { r->released += r->left[k]; r->left[k] = 0; continue; }     /* magazine emptied by something else */
+        if (have == 0 || (role && !item)) { r->released += r->left[k]; r->left[k] = 0; continue; }     /* magazine emptied by something else */
         int barrel = r->barrel[k]++;
+        float at[3] = { 0 };
+        if (role) sync_drop(r, item, at);
+        else {
+        rd_mem(r->carrier + ENT_POS, at, 12);
         *(int32_t *)(s + 0x10) = barrel;
         for (int i = 0; i < 3; i++) g_bombVel[i] = r->haveVel ? r->vel[i] * (g_bombVelPct / 100.f) : 0.f;
         g_bombVelOwner = r->carrier;
         g_bombVelActive = g_getVelOrig && g_bombVelPct > 0;
         g_bombLaunch(s);
         g_bombVelActive = 0; g_bombVelOwner = NULL;
+        }
         r->left[k]--; r->released++;
         int rounds;
         if (item && rd_mem(item + g_fillStuffOff + 8, &rounds, 4) && rounds > 0) *(int32_t *)(item + g_fillStuffOff + 8) = rounds - 1;
         char ev[96]; snprintf(ev, sizeof ev, "%s_drop%d", g_bombEvent, barrel + 1);
         bomb_event(r->carrier, ev);
         if (g_bombLog > 0) {
-            float p[3] = { 0 }; rd_mem(r->carrier + ENT_POS, p, 12); g_bombLog--;
-            logf_("bomb bay: bomb %d/%d released from barrel %02d at (%.1f %.1f %.1f), %.1f s after the run started", r->released, r->total, barrel, p[0], p[1], p[2], (GetTickCount() - r->t0) / 1000.0);
+            g_bombLog--;
+            logf_("bomb bay: bomb %d/%d released from barrel %02d at (%.1f %.1f %.1f), %.1f s after the run started%s", r->released, r->total, barrel, at[0], at[1], at[2], (now_ms() - r->t0) / 1000.0, role ? ", sent to the players" : "");
         }
         return;
     }
@@ -806,11 +1079,13 @@ static void bomb_release(BombRun *r)
 /* every airstrike tick: measure the plane's velocity from its movement; with BombLead the stick starts when the
    remaining along-track distance to the click point equals what the bombs will carry forward while falling
    (v_h x sqrt(2h/g), engine time in ms) plus half the stagger, so the stick lands centred on the click; otherwise it
-   starts when the engine's own drop step fires (plane over the click). Then one bomb per BombInterval ms. */
+   starts when the engine's own drop step fires (plane over the click). Then one bomb per BombInterval ms.
+   Network games: the same, or when the bombs cannot be given a speed there (g_throwOk 0: they fall straight down from the bay)
+   only the stagger and the bay's place in the plane count (BombLeadDelay corrects the forward carry, which is 0 then). */
 static void bomb_tick(BombRun *r)
 {
     if (r->released >= r->total) { if (r->passed) r->carrier = NULL; return; }
-    DWORD now = GetTickCount();
+    DWORD now = now_ms();
     float p[3];
     if (rd_mem(r->carrier + ENT_POS, p, 12)) {
         if (r->lt && now > r->lt) {
@@ -829,11 +1104,12 @@ static void bomb_tick(BombRun *r)
                 float dist = (dx * r->vel[0] + dy * r->vel[1]) / hv;          /* along-track distance still to go */
                 float xy[2] = { r->tx, r->ty }, h = p[2] - g_groundZ(xy);
                 float tf = h > 0.f ? sqrtf(2.f * h / g) : 0.f;                  /* ms to fall onto the click point */
-                float carry = (g_getVelOrig && g_bombVelPct > 0) ? hv * (g_bombVelPct / 100.f) * tf : 0.f;
-                float stagger = hv * r->interval * (r->total - 1) * 0.5f, lead = carry + stagger - hv * g_bombLeadDelay;
+                int net = net_role() > 0, drop = net && !(g_throwOk && g_bombVelPct > 0), delay = drop ? 0 : g_bombLeadDelay;
+                float carry = drop ? (float)g_bayForward : ((net || g_getVelOrig) && g_bombVelPct > 0) ? hv * (g_bombVelPct / 100.f) * tf : 0.f;
+                float stagger = hv * r->interval * (r->total - 1) * 0.5f, lead = carry + stagger - hv * delay;
                 if (dist <= lead) {
                     r->dropping = 1; r->next = now;
-                    if (g_bombLog > 0) { g_bombLog--; logf_("bomb bay: early release %.0f units before the click (speed %.3f units/ms, height %.0f, fall %.0f ms, carry %.0f, stagger %.0f, delay -%.0f)", dist, hv, h, tf, carry, stagger, hv * g_bombLeadDelay); }
+                    if (g_bombLog > 0) { g_bombLog--; logf_("bomb bay: early release %.0f units before the click (speed %.3f units/ms, height %.0f, fall %.0f ms, carry %.0f, stagger %.0f, delay -%.0f)", dist, hv, h, tf, carry, stagger, hv * delay); }
                 }
             }
         }
@@ -886,10 +1162,7 @@ static int drop_child_target(const uint8_t *seq, float *xy, uint8_t **child)
     return 0;
 }
 
-typedef struct { const void *order; const uint8_t *carrier; DWORD last; } SeenRun;   /* orders already parsed; an entry silent for RUN_STALE_MS is dropped (order addresses get reused) */
-#define MAX_SEEN 32
-static SeenRun g_seen[MAX_SEEN];
-static int g_seenNext, g_seqDumpLog = 2;
+static int g_seqDumpLog = 2;
 
 static intptr_t hook_as_tick(void *order, intptr_t a, intptr_t b, intptr_t c)
 {
@@ -900,8 +1173,8 @@ static intptr_t hook_as_tick(void *order, intptr_t a, intptr_t b, intptr_t c)
     if (rd_mem(order, &vt, 8) && vt == g_vtAS && rd_mem((uint8_t *)order + 8, &iface, 8) && iface) {
         carrier = iface - g_ifaceOff;
         BombRun *run = bomb_run_of(carrier);
-        if (run) { run->last = GetTickCount(); bomb_tick(run); }   /* before the tick: the last child deletes the plane */
-        int seen = 0; DWORD now = GetTickCount();
+        if (run) { run->last = now_ms(); bomb_tick(run); }   /* before the tick: the last child deletes the plane */
+        int seen = 0; DWORD now = now_ms();
         for (int i = 0; i < MAX_SEEN; i++)
             if (g_seen[i].order == order && g_seen[i].carrier == carrier) { seen = now - g_seen[i].last <= RUN_STALE_MS; g_seen[i].last = now; break; }
         if (!seen) {
@@ -927,10 +1200,10 @@ static intptr_t hook_bd_exec(void *order, intptr_t state_, intptr_t b, intptr_t 
         uint8_t *carrier = iface ? iface - g_ifaceOff : NULL;
         BombRun *r = bomb_run_of(carrier);
         if (r) {
-            if (g_bombLog > 0) { g_bombLog--; logf_("bomb bay: over the click after %.1f s, %d of %d bombs out -> %s (vanilla spawn skipped)", (GetTickCount() - r->t0) / 1000.0, r->released, r->total,
+            if (g_bombLog > 0) { g_bombLog--; logf_("bomb bay: over the click after %.1f s, %d of %d bombs out -> %s (vanilla spawn skipped)", (now_ms() - r->t0) / 1000.0, r->released, r->total,
                                                     r->dropping ? "stick already running" : "releasing the bay now"); }
             r->passed = 1;
-            if (!r->dropping) { r->dropping = 1; r->next = GetTickCount(); bomb_tick(r); }   /* the first bomb now, the rest on the following ticks */
+            if (!r->dropping) { r->dropping = 1; r->next = now_ms(); bomb_tick(r); }   /* the first bomb now, the rest on the following ticks */
             if (r->released >= r->total) r->carrier = NULL;   /* engine step passed and bay empty: forget the run before the plane is deleted */
             return 1;
         }
@@ -939,6 +1212,8 @@ static intptr_t hook_bd_exec(void *order, intptr_t state_, intptr_t b, intptr_t 
             if (g_bombLog > 0) { g_bombLog--; logf_("bomb bay: airstrike:%s on a plane without a usable bomb place -> nothing dropped", action); }
             return 1;
         }
+        float *xy = (float *)((uint8_t *)order + g_bdTargetOff);
+        if (g_throwOk && net_role() > 0 && fabsf(xy[0]) < 65536.f && fabsf(xy[1]) < 65536.f) throw_pack(xy, NULL);   /* an engine airstrike: "no speed" for the players' PCs */
     }
     return g_bdExecOrig(order, state_, b, c);
 }
@@ -956,12 +1231,37 @@ static int patch_vslot(const char *what, uint8_t *vt, int slot, void *hook, void
     return 1;
 }
 
+/* the two spawn calls go to hook_spawn through a jump near the exe; hook_spawn then calls the engine's function by its address, so
+   another dll's hook on its first bytes (GEM Forcefield) stays in the chain */
+static int install_spawn_calls(void)
+{
+    SYSTEM_INFO si; GetSystemInfo(&si);
+    uintptr_t gr = si.dwAllocationGranularity, lo = (uintptr_t)g_text.p, hi = lo + g_text.n; uint8_t *pg = NULL; DWORD old;
+    for (uintptr_t a = (lo & ~(gr - 1)) - gr; !pg && a > gr && hi - a < 0x70000000; a -= gr) pg = VirtualAlloc((void *)a, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    for (uintptr_t a = (hi + gr) & ~(gr - 1); !pg && a - lo < 0x70000000; a += gr) pg = VirtualAlloc((void *)a, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!pg) { logf_("bomb spawn calls: no memory near the exe"); return 0; }
+    pg[0] = 0xFF; pg[1] = 0x25; *(uint32_t *)(pg + 2) = 0; *(uint64_t *)(pg + 6) = (uint64_t)hook_spawn;
+    if (!VirtualProtect(pg, 0x1000, PAGE_EXECUTE_READ, &old)) { logf_("bomb spawn calls: VirtualProtect failed (%lu)", GetLastError()); return 0; }
+    g_spawnOrig = (SpawnFn)g_spawn;
+    for (int i = 0; i < 2; i++) {
+        uint8_t *s = g_spawnSite[i];
+        if (*s != 0xE8 || s + 5 + *(int32_t *)(s + 1) != g_spawn) { logf_("bomb spawn calls: exe+0x%llX is changed already, not hooking", (unsigned long long)(s - g_base)); return 0; }
+        if (!VirtualProtect(s, 5, PAGE_EXECUTE_READWRITE, &old)) { logf_("bomb spawn calls: VirtualProtect failed (%lu)", GetLastError()); return 0; }
+        *(int32_t *)(s + 1) = (int32_t)(pg - (s + 5));
+        VirtualProtect(s, 5, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), s, 5);
+    }
+    logf_("patched: bomb spawn calls exe+0x%llX, exe+0x%llX -> hook", (unsigned long long)(g_spawnSite[0] - g_base), (unsigned long long)(g_spawnSite[1] - g_base));
+    return 1;
+}
 static int install_bomb_hooks(void)
 {
     if (!patch_vslot("eAirstrike tick", g_vtAS, 3, (void *)hook_as_tick, (void **)&g_asTickOrig) ||
         !patch_vslot("eBombDropOrder::Execute", g_vtBD, 19, (void *)hook_bd_exec, (void **)&g_bdExecOrig)) return 0;
     if (g_bombVelPct > 0 && !install_hook_at("GetVelocity", (void *)g_getVel, (void *)hook_getvel, (void **)&g_getVelOrig))
         logf_("bomb bay: bombs will not carry the plane's velocity");
+    g_throwOk = g_setVel && install_spawn_calls() &&
+                patch_vslot("eOrderBombDropCommand run", g_vtDropCmd, 4, (void *)hook_drop_cmd, (void **)&g_dropCmdOrig);
     if (g_strikeSetupA && !install_hook_at("StrikeSetup A", (void *)g_strikeSetupA, (void *)hook_strike_a, (void **)&g_strikeSetupAOrig)) logf_("bomb bay: altitude stays vanilla on setup A");
     if (g_strikeSetupB && !install_hook_at("StrikeSetup B", (void *)g_strikeSetupB, (void *)hook_strike_b, (void **)&g_strikeSetupBOrig)) logf_("bomb bay: altitude stays vanilla on setup B");
     return 1;
@@ -996,7 +1296,8 @@ static void init(HMODULE self)
     g_bombLead = ini_int("BombLead", 1);
     g_bombAltitude = ini_int("BombAltitude", 40);
     g_bombLeadDelay = ini_int("BombLeadDelay", 1000);
-    g_bombNet = ini_int("BombBayMultiplayer", 0);
+    g_bombNet = ini_int("BombBayMultiplayer", 1);
+    g_bayForward = ini_int("BombBayForward", 80);
     g_bombLog = g_verbose ? ini_int("BombLog", 16) : 0;
 
     /* weapon finders first (the bay code reads their results at run time):
@@ -1011,9 +1312,9 @@ static void init(HMODULE self)
     if (!okMag) { g_weaponItemSlot = 0; g_fillStuffOff = 0; logf_("bomb bay: magazine offsets not found - loaded rounds unknown: NO bombs will be dropped (the hooks still go in so a bay action never spawns its non-entity name)"); }
 
     if (find_bombbay() && install_bomb_hooks())
-        logf_("bomb bay airstrikes           ON (action \"airstrike:%s[_Nms][_Nm]\", place \"%s*\", events \"%s\" / \"%s_dropN\", interval %d ms or tag bomb_interval_N, altitude %d m%s, velocity %d%%%s, lead %d (release %d ms late), multiplayer %s)",
+        logf_("bomb bay airstrikes           ON (action \"airstrike:%s[_Nms][_Nm]\", place \"%s*\", events \"%s\" / \"%s_dropN\", interval %d ms or tag bomb_interval_N, altitude %d m%s, velocity %d%%%s, lead %d (release %d ms late), multiplayer %s, bombs there %s)",
               g_bombAction[0] ? g_bombAction : "<any>", g_bombPlace, g_bombEvent, g_bombEvent, g_bombInterval, g_bombAltitude,
-              (g_strikeSetupAOrig || g_strikeSetupBOrig) ? "" : " (hook off)", g_bombVelPct, g_getVelOrig ? "" : " (hook off)", g_bombLead, g_bombLeadDelay, g_bombNet ? "on" : "off");
+              (g_strikeSetupAOrig || g_strikeSetupBOrig) ? "" : " (hook off)", g_bombVelPct, g_getVelOrig ? "" : " (hook off)", g_bombLead, g_bombLeadDelay, g_bombNet ? "on" : "off", g_throwOk && g_bombVelPct > 0 ? "fly on with the plane's speed" : "fall straight down");
     else logf_("bomb bay airstrikes           OFF (engine code not recognised)");
 }
 
@@ -1055,6 +1356,7 @@ int main(int argc, char **argv)
     int ok = find_launch() && find_stuff_tags() && find_weapon_item_slot() && find_filling_offs() && find_bombbay();
     if (ok) printf("hookable prologues: GetVelocity %zu, StrikeSetup A %zu, StrikeSetup B %zu bytes (0 = not hookable)\n",
                    prolog_len((uint8_t *)g_getVel), g_strikeSetupA ? prolog_len(g_strikeSetupA) : 0, g_strikeSetupB ? prolog_len(g_strikeSetupB) : 0);
+    if (ok && !strstr(argv[1], "_ed.") && (!g_setVel || !g_spawnSite[0] || !g_spawnSite[1])) { printf("the throw of synced bombs was not found\n"); ok = 0; }   /* the editor joins no network game */
     printf(ok ? "ALL FOUND\n" : "FAILED\n");
     return !ok;
 }

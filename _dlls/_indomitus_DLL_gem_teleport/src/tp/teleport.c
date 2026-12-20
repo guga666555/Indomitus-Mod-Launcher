@@ -44,18 +44,19 @@ static volatile int g_instrInstalled;
 /* ------------------------------------------------------------------------------------ */
 /* teleporting set: units between the click and the release (read by the order and damage hooks) */
 /* ------------------------------------------------------------------------------------ */
-#define TP_MAXLOCK 64
+#define TP_MAXLOCK 512                       /* 0.2.21: was 64: the 65th unit in the air at once was neither locked nor invulnerable */
 static void *volatile g_locked[TP_MAXLOCK];
+static volatile LONG g_lockTop;              /* slots [0, g_lockTop) may be used */
 static int tp_is_locked(const void *e)
 {
     if (!e) return 0;
-    for (int i = 0; i < TP_MAXLOCK; i++) if (g_locked[i] == e) return 1;
+    for (int i = 0, n = (int)g_lockTop; i < n; i++) if (g_locked[i] == e) return 1;
     return 0;
 }
 static void tp_lock(void *e)
 {
     if (tp_is_locked(e)) return;
-    for (int i = 0; i < TP_MAXLOCK; i++) if (!g_locked[i]) { g_locked[i] = e; return; }
+    for (int i = 0; i < TP_MAXLOCK; i++) if (!g_locked[i]) { if (i >= g_lockTop) g_lockTop = i + 1; g_locked[i] = e; return; }
     logf_("teleport: more than %d units teleporting at once - %p is not locked nor invulnerable", TP_MAXLOCK, e);
 }
 static void tp_unlock(const void *e) { for (int i = 0; i < TP_MAXLOCK; i++) if (g_locked[i] == e) g_locked[i] = NULL; }
@@ -155,7 +156,7 @@ typedef struct TpOrder {
     int32_t active;                          /* in the teleporting set; cleared by the release */
     int32_t diag;                            /* flight ticks still to log (lift: lines) */
     float rot[9]; int32_t hasRot;            /* facing rows, re-applied after every SetPos */
-    int32_t snapZ;                           /* 0.2.19: clamped landing point - its height comes from SetPos, not from the click */
+    float click[3]; int32_t clamped;         /* 0.2.20: the clicked point, or far_clamp's (tp_land_z) */
     uint32_t magic;
 } TpOrder;
 static void *g_orderVtStorage[21]; static void **const g_orderVt = g_orderVtStorage + 1;   /* [-1] = RTTI locator, 0..19 */
@@ -272,7 +273,12 @@ static int tp_order_update(TpOrder *o, int phase)
     if (o->state == 2) {                                     /* flight over (or instant): land */
         float *p = (float *)(o->entity + ENT_POS);
         if (g_verbose && g_tpLogged < 50) logf_("teleport: unit %p (%.1f %.1f %.1f) -> (%.1f %.1f %.1f)", o->entity, p[0], p[1], p[2], o->pos[0], o->pos[1], o->pos[2]);
-        if (o->snapZ && (o->entity[ENT_FLAGS] & 4)) { g_setPos(o->entity, o->pos, 0); o->pos[2] = p[2]; }   /* 0.2.19: ground height there */
+        /* 0.2.20: every human lands at the height SetPos gives for the point he really lands on (scatter and far_clamp both
+           move it away from the click; 0.2.19 did this for clamped jumps only, so on a slope he stood in or over the ground) */
+        if (o->entity[ENT_FLAGS] & 4) {
+            g_setPos(o->entity, o->click, 0); float cg = p[2];
+            g_setPos(o->entity, o->pos, 0); o->pos[2] = tp_land_z(p[2], cg, o->click[2], o->clamped);
+        }
         tp_place(o->entity, o->pos, o->hasRot ? o->rot : NULL, 0);          /* lands facing the way he flew */
         fire_net(o->entity, "teleport_jump");
         o->state = 3;
@@ -464,11 +470,11 @@ static uint8_t tp_instr_execute(TpInstr *i, uint8_t *action, uint8_t *order, uin
         if (f < 0.0f) f = 0.0f; else if (f > 1.0f) f = 1.0f;
         spreadM = i->spreadNear + (i->spread - i->spreadNear) * f;
     }
-    tp_scatter(entity, tp, spreadM * *g_worldScale, o->pos);      /* z stays the clicked ground height */
+    tp_scatter(entity, tp, spreadM * *g_worldScale, o->pos);      /* z stays the clicked ground height (the landing corrects it) */
     o->preMs = (int32_t)(i->preS * 1000.0f + 0.5f); o->postMs = (int32_t)(i->postS * 1000.0f + 0.5f);
     o->flightMs = (int32_t)(i->flightS * 1000.0f + 0.5f);
     o->faceOffset = i->faceOffset;
-    o->snapZ = clamped;
+    o->click[0] = tp[0]; o->click[1] = tp[1]; o->click[2] = tp[2]; o->clamped = clamped;
     float jumpM = tp_dist2d(entity, o->pos) / *g_worldScale;                 /* the real jump: start -> scattered landing */
     float arcM = jumpM * i->arcRatio; if (arcM > i->arcMax) arcM = i->arcMax;
     o->arcH = arcM * *g_worldScale;
@@ -513,14 +519,12 @@ static TpInstr *tp_find_instr(const uint8_t *action)
    named delay hide it again once the calls stop. Local player only by nature (UI state): the script must touch views
    only, no tags / damage / orders. Fired only on the thread the GiveOrder hook runs on (the engine thread). */
 #define TP_AIM_MS 200
-#define TP_MAXAIM 32
-static int g_aimEvents = 1, g_aimLogged;
+static int g_aimEvents = 1;                                  /* the slots, TP_MAXAIM and tp_aim_scan: aim.c */
 static DWORD g_engineTid;
 /* 0.2.6 (from the 0.2.5 log): the engine asks IsApplicable on TWO threads. The window thread asks every frame for
    every selected unit; the engine thread only about every 0.4 s and not for every unit (events came ~0.8 s apart per
    unit, for 2 of the selected units: the rings flickered). So every call, from either thread, only stamps the unit as
    "aimed at now"; an engine-thread call then fires the event for EVERY unit stamped in the last TP_AIM_FRESH ms. */
-#define TP_AIM_FRESH 400
 /* 0.2.7 (Alex: no event spam): two events per aim, not one every 200 ms. {on "teleport_aim_begin"} once when a unit
    starts being aimed with, {on "teleport_aim_end"} once when it stops (cursor cancelled, unit deselected, jump given).
    Every IsApplicable call, on either thread, only stamps the unit. tp_aim_scan() turns stamps into the two events and
@@ -528,34 +532,7 @@ static DWORD g_engineTid;
    per-quant callback from GEM MeleeStance (export gem_quant_listen, which owns the Scene::eQuantExecutor slot).
    Without that export the scan only runs from this DLL's own engine-thread entries (IsApplicable, GiveOrder), and
    the end event can then lag until the next order given to any unit. */
-static struct { void *volatile entity; volatile ULONGLONG seen; int active; } g_aim[TP_MAXAIM];
 static int g_quantReg; static ULONGLONG g_quantTry;
-static void tp_aim_scan(void)
-{
-    ULONGLONG now = GetTickCount64();
-    for (int k = 0; k < TP_MAXAIM; k++) {
-        uint8_t *e = (uint8_t *)g_aim[k].entity;
-        if (!e) continue;
-        int fresh = now - g_aim[k].seen <= TP_AIM_FRESH;
-        if (fresh && !g_aim[k].active) {
-            g_aim[k].active = 1;
-            if (g_aimLogged < 12) { logf_("aim: teleport_aim_begin -> unit %p", e); g_aimLogged++; }
-            fire_named(e, "teleport_aim_begin");
-        } else if (!fresh && g_aim[k].active) {
-            g_aim[k].active = 0; g_aim[k].entity = NULL;
-            if (g_aimLogged < 12) { logf_("aim: teleport_aim_end -> unit %p", e); g_aimLogged++; }
-            fire_named(e, "teleport_aim_end");
-        } else if (!fresh && !g_aim[k].active) {
-            /* 0.2.13: stamped by the window thread, but no scan ran while the stamp was fresh (simulation paused, a
-               loading stall, no quant tick registered yet). No begin event went out, so there is no end to send; the
-               slot is just given back. Before, nothing freed it: the unit kept its slot until it was aimed with again,
-               and after TP_MAXAIM such slots tp_aim() found no spare one and the aim events (range rings) stopped for
-               every other unit until the game was restarted. A stamp that lands while this runs is not lost for
-               long: the window thread stamps every frame and takes a new slot on the next one. */
-            g_aim[k].entity = NULL;
-        }
-    }
-}
 static volatile ULONGLONG g_quantSeen; static int g_fallbackLogged;
 static void tp_quant(void)                                   /* once per simulation quant, engine thread */
 {
@@ -608,7 +585,8 @@ static void tp_aim(uint8_t *entity)
         if (g_aim[k].entity == entity) { slot = k; break; }
         if (spare < 0 && !g_aim[k].entity) spare = k;
     }
-    if (slot < 0) { if (spare < 0) return; slot = spare; g_aim[slot].active = 0; g_aim[slot].seen = now; g_aim[slot].entity = entity; }
+    if (slot < 0) { if (spare < 0) return; slot = spare; g_aim[slot].active = 0; g_aim[slot].seen = now; g_aim[slot].id = *(uint32_t *)(entity + ENT_ID); g_aim[slot].entity = entity; }
+    g_aim[slot].id = *(uint32_t *)(entity + ENT_ID);         /* 0.2.20: a new unit at an old address brings its own id */
     g_aim[slot].seen = now;                                  /* stamp only; tp_aim_scan (engine thread) fires the events */
     watch_add(entity, "aimed");
 }

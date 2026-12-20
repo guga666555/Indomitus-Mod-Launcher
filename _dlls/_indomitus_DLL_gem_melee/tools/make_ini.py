@@ -46,6 +46,12 @@ FINAL = {
     "Core": [("Log", "1"), ("CrashLog", "1"), ("NewBattleBackMs", "1000"), ("PatchSuspendThreads", "1"), ("LateGuardSeconds", "60")],
     "Link": [("Flip", "1"), ("FlipChanges", "5"), ("FlipWindowMs", "3000"), ("FlipLines", "20"), ("Trace", "0"),
              ("TraceTag", "ai_trace"), ("TraceLines", "2000"), ("CeasefireVeto", "1"), ("CostLine", "0")],
+    "Jump": [("Enabled", "1"), ("UnitTag", "jetpack_unit"), ("CooldownTag", "tp_cooldown"), ("PlayerUnits", "0"), ("Infantry", "1"),
+             ("Vehicles", "1"), ("MinDistance", "440"), ("MaxDistance", "900"), ("StandOffInfantry", "50"), ("StandOffVehicle", "140"),
+             ("LeadSeconds", "2.9"), ("VehicleSkipTags", "air_vehicle,chassis_halt"), ("VehicleSkipProps", "superheavy"),
+             ("IgnoreTargetTags", "no_target,forcefield"), ("MaxPerTarget", "5"), ("TargetWindowMs", "6000"), ("UnitRetryMs", "1000"),
+             ("Follow", "1"), ("FollowDistance", "300"), ("Log", "1")],          # gem_melee 0.1.31
+    "FaunaMelee": [("Enabled", "1"), ("Prop", "fauna_main"), ("DrawExtra", "60")],   # gem_melee 0.1.32
     "MeleeStance": [("Enabled", "1"), ("Log", "1"), ("SkipLinked", "1"), ("DrawFromBelt", "1"), ("SkipDirectControl", "1"),
                     ("SkipTags", "tp_jetpack,hidden,melee_disabled,disable_melee,valkyrie,sensor_off"),
                     ("IgnoreTargetTags", "hidden,melee_disabled,valkyrie,sensor_off,air_vehicle"), ("DiagManual", "0"), ("HookTiming", "1"),
@@ -81,8 +87,24 @@ FINAL = {
                    ("close_range_m", "10"), ("contact_factor", "0.5"), ("hull_goal", "1"), ("hull_goal_reach", "0.9"),
                    ("ring_step_m", "1"), ("ring_max_m", "25"), ("ring_slack_m", "1"), ("ring_still_m", "0.5"), ("ring_fail_ms", "1500"),
                    ("lead_seconds", "0.6"), ("lead_max_m", "6"),
-                   ("pursue_retreating", "1"), ("retreat_speed_mps", "0.3"), ("chase_always", "1"), ("chase_run_mode", "2"),
+                   ("lead_intercept", "1"),
+                   ("lead_intercept_seconds", "3.0"),
+                   ("lead_keep", "0.5"),
+                   ("lead_max_fraction", "0.5"),
+                   ("lead_intercept_max_m", "15"),
+                   ("lead_own_speed_mps", "4.0"),
+                   ("pursue_retreating", "1"), ("retreat_speed_mps", "0.3"),
+                   ("chase_moving", "1"),
+                   ("moving_speed_mps", "1.0"), ("chase_always", "1"), ("chase_run_mode", "2"),
                    ("hold_ranged_in_melee", "1"), ("hold_ranged_reach_factor", "1.0"), ("hull_melee", "1"), ("hull_melee_min_facing", "-2"),
+                   ("aimer_reach", "1"),
+                   ("swing_infantry", "1"),
+                   ("swing_infantry_min_facing", "0.8"),
+                   ("hull_melee_front_deg", "60"),
+                   ("hull_melee_turn_first_deg", "20"),
+                   ("hull_melee_clear_fire_line", "0"),
+                   ("swing_trace", "0"),
+                   ("swing_trace_anim_tag", "melee_sync_anm_is_playing"),
                    ("chassis_halt", "1"), ("chassis_halt_tags", "chassis_halt"),
                    ("smooth_repath", "1"), ("weapon_priority", "1"),
                    ("prop_prioritize_melee", "ai_prioritize_melee"), ("prop_prioritize_ranged", "ai_prioritize_ranged")],
@@ -90,7 +112,10 @@ FINAL = {
                   ("HookRowFilter", "1"), ("HookAimCheck", "1"), ("HookAimPriority", "1"), ("HookExhaust", "1"), ("ExhaustStop", "1"),
                   ("HookApproach", "0"), ("AimPriority", AIM_PRIORITY), ("VerdictHoldMs", "8000"), ("HoldDistanceM", "15"),
                   ("CacheMs", "60000"), ("UnreachableMs", "3000"), ("PierceRule", "1"), ("PlayerUnits", "1"), ("SkipDirectControl", "1"),
-                  ("Facing", "1"), ("MeleeForceAim", "1"), ("ShieldTag", "ion"), ("SkipVolumes", "ram,select")],
+                  ("Facing", "1"), ("MeleeForceAim", "1"), ("ShieldTag", "ion"), ("SkipVolumes", "ram,select"),
+                  ("ShieldUpTags", "halo_up"), ("ShieldArcProps", "ion_ff"), ("ShieldArcUpTags", "ion_ff_up"),
+                  ("ShieldArcs", "ion_front:-45:45, ion_left:45:135, ion_rear:135:225, ion_right:-135:-45"),
+                  ("ShieldArcShape", "-10:164, 91:157, 182:130, 248:81, 274:0"), ("DiagArc", "0")],
 }
 
 # a value of a module ini that 5.1 changes: the reason, written as a note line above the key (an override without a reason
@@ -169,6 +194,54 @@ ADDED = {
         "further off the unit's heading than this (cosine of the angle: 1 = dead ahead, 0 = 90 degrees to the side, -1 = straight",
         "behind). -2 = no test (0.1.20: in the Nov 24 2026 game 6 of 30 logged swings went at a part behind the unit). The log's",
         "`hull melee fire:` line counts the swings answered with the part behind the unit, and the ones this key refused.",
+    ]), ("aimer_reach", [
+        "gem_melee 0.1.34-g1 (Gustavo, Dec 11 2026: melee units \"do not engage a few units due to limited range ... because units using",
+        "melee weapons try to target their target pivot node, so even if volumes they can target are in range they still don't\"; \"the",
+        "volume distance i'm talking is the distance of the aimer range of the weapon towards the nearest volume of its target\"):",
+        "1 = every melee reach test of a walker / fauna unit measures from the weapon's AIMER (the engine's own aimer position, the",
+        "    point its shot range test measures from) to the OUTLINE of the target's nearest volume: box, polyhedron, sphere and",
+        "    cylinder volumes (0.1.10 measured from the unit's origin to the nearest volume CENTRE and knew box / polyhedron only, so",
+        "    a target built from cylinders or spheres - carnifex, hormagaunt - had no hull at all). Parts tagged no_target and the",
+        "    [PenFilter] SkipVolumes parts (ram, select) do not count. A weapon without an aimer bone measures from the unit's origin.",
+        "0 = the unit's origin to the nearest box / polyhedron centre, as 0.1.34.",
+    ]), ("swing_infantry", [
+        "gem_melee 0.1.34-g1 (Gustavo: \"try to melee immediately when in range\"): 1 = against an INFANTRY target the aim status of a",
+        "melee weapon is answered 'settled' too, when the target is inside the weapon's range (aimer to the target's origin), the",
+        "weapon is ready and the target lies in front of the unit: it swings without waiting for the engine's aim to settle. The",
+        "fire line and the shot's range test against infantry stay the engine's. Needs hull_melee=1. 0 = infantry targets as 0.1.34.",
+    ]), ("swing_infantry_min_facing", [
+        "gem_melee 0.1.34-g1: 'in front' for swing_infantry = cosine between the unit's heading and the target at least this",
+        "(1 = dead ahead, 0.8 = within about 37 degrees, 0.5 = within 60, 0 = the front half; -2 = no test).",
+    ]), ("hull_melee_front_deg", [
+        "gem_melee 0.1.34-g2 (Gustavo on g1: units \"do not check if they are facing it or have sight towards targets, resulting in",
+        "units attacking melee with their backs facing the target\"): the aim status of a melee weapon in reach of a vehicle-class",
+        "target (walker, fauna, vehicle) is answered 'settled' only when a part of the target lies in FRONT of the unit: within this",
+        "angle either side of the unit's heading and in reach (the full reach straight ahead, less towards the sides, none behind).",
+        "A target beside or behind the unit is left to the engine, which has to turn the unit first. 10..90 degrees.",
+        "0 = no test, any heading (0.1.34 and g1).",
+    ]), ("hull_melee_turn_first_deg", [
+        "gem_melee 0.1.34-g4 (Gustavo on the g3 trace: \"sometimes fauna melee doesn't directly face their target ... it's facing their",
+        "volumes that happen to be within the aim range\"): while the ENGINE's aim status for the weapon is 7 - the status on which it",
+        "turns the unit to its target - the status is answered only when the unit already faces the TARGET ITSELF: the target's origin",
+        "within this angle either side of the unit's heading. A part of the target inside the front area above is then not enough;",
+        "the engine turns the unit first, then its own aim lets the weapon fire or this answer is given. Other statuses and infantry",
+        "targets are as before. 5..90 degrees; a smaller angle = the unit faces its target more squarely before it swings.",
+        "0 = off: any part of the target in front is enough (g2 / g3). Simulation: every multiplayer peer needs the same value.",
+    ]), ("hull_melee_clear_fire_line", [
+        "gem_melee 0.1.34-g2: 0 = a fire line the engine reports blocked stays blocked (no swing through what stands in the way).",
+        "1 = it is answered clear for such a weapon, as 0.1.17-0.1.34 did.",
+    ]), ("swing_trace", [
+        "gem_melee 0.1.34-g3 (Gustavo on g2: \"that melee bug is still here where fauna tries to melee with their backs facing their",
+        "targets\"): LOG ONLY, nothing is decided differently. 1 = every shot of a melee weapon of a vehicle-brain unit (fauna, walker)",
+        "is written to gem_melee's log as a 'melee swing:' line: how the unit faced its target at the shot, what had answered the",
+        "weapon's aim status (the engine or swing_infantry / the hull rule), and the same unit 0.5 / 1.0 / 1.5 s later - facing the",
+        "place the target stood at, facing the target itself, degrees turned, metres moved. A 'melee wait:' line for a unit that",
+        "stood a second or more with a target in reach but not in front, and a 'melee swings:' line with the counts every 30 s.",
+        "At most 40 + 80 swing lines and 60 wait lines per mission. A shot is read from the weapon's own shot counter: nothing is",
+        "hooked for it. Needs hull_melee=1. 0 = no trace (g2).",
+    ]), ("swing_trace_anim_tag", [
+        "gem_melee 0.1.34-g3: an entity tag the swing lines report as on / off at each of the three samples - the tag the mod's",
+        "fauna scripts set when the melee animation starts. Read for the log only. Empty = not looked at.",
     ]), ("chassis_halt", [
         "gem_melee 0.1.28 (Alex, Dec 1 2026: \"vehicles doing melee actions that disable their chassis still slide forwards with",
         "inertia\"): 1 = a tracked-chassis walker (dreadnought, Knight, stalk tank) whose chassis is switched off ({chassis_work 0})",
@@ -181,6 +254,30 @@ ADDED = {
         "walkers too\"): chassis_halt, which every dreadnought, Knight and stalk tank adds at spawn (mech_main.inc, the stalk tank",
         "blocks), so engine breaks, stuns, leg loss and swings all stop them dead. 0.1.28 listed the swing tags",
         "melee_sync_anm_is_playing,dread_stomp_busy,attacking. Needs weapon_priority=1 (the entity tag list is found with it).",
+    ])],
+    ("meleechase", "lead_max_m"): [("lead_intercept", [
+        "gem_melee 0.1.34-g1 (Gustavo, Dec 11 2026: \"vanilla units will try to aim ahead of moving targets, can this same logic be",
+        "applied ... units when chasing moving targets will try to path forward\"): 1 = the lead is the time the unit needs to MEET the",
+        "target (from the distance, the target's velocity and the unit's own speed), the way [Charge] Lead works for infantry, not a",
+        "fixed lead_seconds. 0 = lead_seconds / lead_max_m above, as 0.1.34.",
+    ]), ("lead_intercept_seconds", [
+        "gem_melee 0.1.34-g1: the meeting time is never longer than this (seconds); also used for a target the unit cannot catch.",
+    ]), ("lead_keep", [
+        "gem_melee 0.1.34-g1: nor longer than this x the time the target has kept its heading (a target that just turned is led",
+        "little), but never under lead_seconds.",
+    ]), ("lead_max_fraction", [
+        "gem_melee 0.1.34-g1: the lead is at most this share of the distance to the target, and at most lead_intercept_max_m metres.",
+    ]), ("lead_intercept_max_m", [
+    ]), ("lead_own_speed_mps", [
+        "gem_melee 0.1.34-g1: the unit's own speed is measured while it chases; until it moves, and never under, this (m/s).",
+    ])],
+    ("meleechase", "retreat_speed_mps"): [("chase_moving", [
+        "gem_melee 0.1.34-g1 (Gustavo: \"try to melee immediately when in range\"): 1 = a target that moves at moving_speed_mps or more",
+        "counts as getting away unless it comes towards the unit, so a unit beside a target that runs past keeps its approach (to the",
+        "led point) and does not brake, lose the target and start again. Only a target that stands, or comes to the unit, stops it.",
+        "0 = only a target backing off faster than retreat_speed_mps, as 0.1.34.",
+    ]), ("moving_speed_mps", [
+        "gem_melee 0.1.34-g1: m/s from which a target counts as moving (chase_moving, and the kept heading of lead_keep).",
     ])],
     ("meleechase", "contact_factor"): [("hull_goal", [
         "gem_melee 0.1.27 (Alex, Dec 1 2026: \"they themselves will walk into the range in which they can hit a vehicle and swing\"):",
@@ -220,7 +317,41 @@ ADDED = {
         ("SkipVolumes", [
         "gem_melee 0.1.24: volume names or tags that are never armour (vehicle.ext makes `ram` and `select` clear boxes with no",
         "thickness). Until 0.1.23 hook A counted the `ram` box as a volume every round pierces, so A allowed every ammo against",
-        "every vehicle and X never ended in REJECT. Empty = count them again (the 0.1.23 behaviour)."])],
+        "every vehicle and X never ended in REJECT. Empty = count them again (the 0.1.23 behaviour)."]),
+        ("ShieldUpTags", [
+        "gem_melee 0.1.35 (Alex, Dec 9 2026: \"units should shoot the shields to drain them for heavier weapons to deal big",
+        "damage\"): target ENTITY tags meaning an all-round carried shield is up (GEM Forcefield: the Terminator Iron Halo sets",
+        "`halo_up`; the aim trial sees through the shield since Forcefield 0.2). While the target carries one, hooks A and B let",
+        "through every ammo that still has penetration at that range (the rounds hit the shield) and X never stops the weapon;",
+        "beyond penetration range A rejects and B blocks as before. Once the shield is down the armour rules apply again at once",
+        "(a held verdict drops). Arc shields: ShieldTag (panels on the target) and ShieldArcProps (an entity of its own). Empty = off."]),
+        ("ShieldArcProps", [
+        "gem_melee 0.1.36 (Alex, Dec 9 2026: \"Yes, build it\"): def props of a target whose ARC shield is an entity of its own (the",
+        "ion_ff Knights (every Knight since Dec 11 2026): their ion arcs live on the placed shield `ff_knight`, which the aim trial sees",
+        "through since Forcefield 0.2). Hook B then reads the shield: the line from the shooter's eye to the trace's hit point",
+        "enters the shell (ShieldArcShape) inside an up arc (ShieldArcs, the target's own arc tags) = the rounds hit the shield:",
+        "PIERCE whatever the hull is (inside penetration range). A shooter inside the shell, a line that enters a down arc or",
+        "passes under the shell (it has no floor), no up ping (ShieldArcUpTags) or a stale frame = the hull is judged as before.",
+        "Targets whose panels are their own",
+        "volumes (the live Knights) never use it: the trace hits their up panels first. Needs the chase module's def prop and",
+        "entity tag tests and the engine's volume refresh (found by pattern). Log `arc [...]` (first 60 per battle). Empty = off."]),
+        ("ShieldArcUpTags", [
+        "gem_melee 0.1.36: target tags meaning that own-entity arc shield's up ping is current (the Knight gets `ion_ff_up` from",
+        "its shield's `aura_ion_ff_up` ping every 1 s; it lapses 2.5 s after the last one, an `aura_ion_ff_down` ping removes it at once;",
+        "40k_vehicle_main.inc). Without one, hook A counts no panel (the armour rules apply) and B reads no arc: if the pings never",
+        "arrive the target is judged as in 0.1.35. Empty = no ping needed."]),
+        ("ShieldArcs", [
+        "gem_melee 0.1.36: arc tag:from:to, bearings in degrees in the panel frame (the first ShieldTag panel's bone; 0 = +X,",
+        "90 = +Y), from -> to counter-clockwise. Default = the Knight ion panels (segment centres s01 -30 ... s12 -60 in the .vol",
+        "files: front s01-s03, left s04-s06, rear s07-s09, right s10-s12)."]),
+        ("ShieldArcShape", [
+        "gem_melee 0.1.36: the shell as height:radius pairs (game units in the panel frame, heights rising): a dome about the",
+        "frame's Z axis, default the outer face of the Knight ion panels. Keep it convex (the radius shrinking faster as it",
+        "rises): the entry point is bisected. Heights that do not rise = off."]),
+        ("DiagArc", [
+        "gem_melee 0.1.37 test switch (Dec 9 2026): 1 = for a target of ShieldArcProps, log each pick P opens (noAimCheck,",
+        "candidates, filter state, arc sig, up ping), how the previous pick ended (solver calls) and every solver answer in such",
+        "a pick (`Pdiag` / `Bdiag` lines, first 160 a battle). Changes nothing else. 0 = off (code default; off again Dec 11 2026 after the ion_ff tests)."])],
 }
 
 # note lines written right above a key of a module ini (its own comments stay as they are)
@@ -268,7 +399,11 @@ SECTION_NOTES = {
 }
 
 HEADER = [
-    "GEM Melee 0.1.29 settings: gem_melee.dll = GEM MeleeStance 0.7.42 (stance) + GEM MeleeChase 0.5.4 (chase) + GEM PenFilter 0.1.1",
+    "GEM Melee 0.1.32 settings: gem_melee.dll = GEM MeleeStance 0.7.42 (stance) + GEM MeleeChase 0.5.4 (chase) + GEM PenFilter 0.1.1",
+    # Keep the release header verbatim for byte parity with 0.1.43.
+    "(0.1.34-g1 .. g4, Dec 11-13 2026: sixteen keys added by hand in [meleechase] - lead_intercept.., chase_moving, moving_speed_mps,",
+    " aimer_reach, swing_infantry.., hull_melee_front_deg, hull_melee_turn_first_deg, hull_melee_clear_fire_line, swing_trace.. - they are",
+    " not in tools\\make_ini.py yet)",
     "(pen) in one dll. Lives next to gem_melee.dll (the Indomitus launcher payload folder; a hosted MP server reads its copy in",
     "<payload>\\server\\). Read by call_to_arms.exe, call_to_arms_ed.exe and call_to_arms_server.exe.",
     "",
@@ -284,7 +419,8 @@ HEADER = [
     "server); append mode, readable while the game runs. Each line: wall time, sim clock ms, [core] / [chase] / [stance] / [pen] /",
     "[link], then the module's own text.",
     "It changes AI decisions (simulation): every player of a multiplayer match and the server need the same build.",
-    "Do not rename gem_melee.dll: GEM Teleport 0.2.14 finds the per-quant tick by this file name.",
+    "Do not rename gem_melee.dll: GEM Teleport finds the per-quant tick by this file name. Do not rename gem_teleport.dll either:",
+    "[Jump] (0.1.31) finds GEM Teleport's AI jump functions by that file name.",
 ]
 
 CORE_BLOCK = [
@@ -343,6 +479,71 @@ LINK_BLOCK = [
     "; reads per hook A call and inflates stance's \"engine MatchAmmo\" share on the hb: line; pen A is printed without the timer's own",
     "; cost (measured once at load, the line says how much), which stays in \"engine alone\". Set 1 only for a cost run (AT-12).",
     "CostLine=0",
+]
+
+# gem_melee 0.1.31: [Jump] (stance module, own section). (key, note lines above it); the value comes from FINAL.
+JUMP_HEAD = [
+    "[Jump]",
+    "; gem_melee 0.1.31 (Alex, Dec 4 2026: bots only; jump at enemy infantry AND vehicles): AI jump pack jumps. An AI-owned",
+    "; soldier that carries UnitTag jumps at an enemy its own target scan looks at, through GEM Teleport 0.2.15's",
+    "; gem_teleport_can_jump / gem_teleport_jump: the engine's own order for the mod's jetpack action, so the take-off, the",
+    "; flight, the landing scatter, the cooldown tag and every script event run exactly as for a player's click. Decided in",
+    "; the weapon-pick hook, ordered inside the engine's quant. With an older gem_teleport.dll (no such exports) or without",
+    "; it the feature is off (one \"jump:\" log line says which) and nothing else changes. Distances are world units (20 = 1 m).",
+    "; Simulation: the host / server decides, so it needs both dlls at these versions.",
+]
+# gem_melee 0.1.32: [FaunaMelee] (stance module, own section)
+FAUNA_HEAD = [
+    "[FaunaMelee]",
+    "; gem_melee 0.1.32 (Alex, Dec 6 2026: infantry did not melee fauna, they threw grenades or shot): an enemy fauna unit (a",
+    "; vehicle-class unit whose def carries Prop: Ogryns, Terminators, daemons, Carnifex) counts as enemy infantry for the",
+    "; stance module: the fight-range auto-draw and its probe ([AutoDraw]), an order's weapon pick and the charge ([Charge]) see",
+    "; it, and hand melee against it no longer needs the melee stance. Who may melee is unchanged ([MeleeStance] AutoMeleeTag /",
+    "; AutoMeleeAI, [AutoDraw] PlayerUnits). The orders stay the vehicle ones (attack order, hull contact, no eFight).",
+    "; Needs the melee rows in the fauna and human target classes of the mod's set/target/ammo.set (they are there).",
+]
+FAUNA_KEYS = [
+    ("Enabled", ["1 = on. 0 = fauna are vehicles again (0.1.31: melee only from units in melee stance)."]),
+    ("Prop", ["def prop that marks a fauna unit (the one gem_fauna.ini fauna_prop names). Needs the chase module's def finder."]),
+    ("DrawExtra", ["the auto-draw sees a fauna this much farther than [AutoDraw] Distance (world units, 20 = 1 m; 60 = 3 m):",
+                   "the distance is measured to the middle of its body, and that body is wider than a man."]),
+]
+JUMP_KEYS = [
+    ("Enabled", ["1 = on. 0 = no AI unit ever jumps on its own (the player's jump button is GEM Teleport's and is not touched)."]),
+    ("UnitTag", ["entity tag of a unit that may jump (the breed tag every jump pack breed carries; BreedTags copies it onto the",
+                 "entity). Empty = the feature is off."]),
+    ("CooldownTag", ["entity tag the mod's script holds on a unit while its jump pack recharges (40k_human.inc teleport_begin, 45 s):",
+                     "a unit carrying it is not asked at all, so no \"ABILITY ON COOLDOWN\" popup is ever fired for an AI unit."]),
+    ("PlayerUnits", ["0 = only units that are not a human player's (bots, mission AI). 1 = every unit that is not directly",
+                     "controlled, a human player's units too: for editor tests only."]),
+    ("Infantry", ["1 = jump at enemy infantry (not at men seated in a vehicle or on a gun). 0 = never."]),
+    ("Vehicles", ["1 = jump at enemy vehicles, guns and fauna (see VehicleSkipTags / VehicleSkipProps). 0 = never."]),
+    ("MinDistance", ["shortest jump, measured on the ground from the unit to its landing point (22 m). The action itself allows 20-50 m",
+                     "(interface\\action\\jetpack.set min_radius / max_radius); GEM Teleport refuses anything outside that."]),
+    ("MaxDistance", ["longest jump (45 m)."]),
+    ("StandOffInfantry", ["the landing point is the enemy's position (led, see LeadSeconds) pulled back this far toward the jumper (2.5 m).",
+                          "The action scatters the real touchdown 4-7 m around the ordered point."]),
+    ("StandOffVehicle", ["... and this far for a vehicle, gun or fauna target (7 m)."]),
+    ("LeadSeconds", ["a moving enemy is led by its velocity x this many seconds (the jump lands 2.9 s after the order: 0.5 s take-off +",
+                     "2.4 s flight), at most half the distance to it. The velocity is the one [Charge] Lead measures (needs [Charge]",
+                     "Lead=1; an enemy with no measured velocity, or a vehicle faster than 20 m/s, is not led). 0 = no lead. 0..10."]),
+    ("VehicleSkipTags", ["a vehicle target carrying one of these entity tags is never jumped at (comma list, at most 8): aircraft, and",
+                         "walkers (chassis_halt = every dreadnought, Knight, stalk tank and Sentinel)."]),
+    ("VehicleSkipProps", ["... nor one whose def carries one of these props (at most 4). Read through the chase module's def finder; when",
+                          "that is off the log's \"jump:\" start line says so and this key does nothing."]),
+    ("IgnoreTargetTags", ["a target carrying one of these entity tags is never jumped at (at most 8), in addition to [MeleeStance]",
+                          "IgnoreTargetTags, which always applies here too."]),
+    ("MaxPerTarget", ["at most this many jumps (ordered or still queued) at one enemy within TargetWindowMs. 0 = no limit."]),
+    ("TargetWindowMs", ["... the window, sim ms."]),
+    ("UnitRetryMs", ["a unit whose jump was refused (GEM Teleport said no, the engine refused the order) is asked again this many ms",
+                     "later at the earliest."]),
+    ("Follow", ["1 = after the landing (2-12 s after the order, once GEM Teleport's order lock is off) the unit gets the dll's normal",
+                "melee order at the infantry enemy it jumped at, if that one is still alive and within FollowDistance: melee weapon in",
+                "hand = the [Charge] order, on the belt = draw it and fight ([AutoDraw]); a unit with no melee weapon gets nothing",
+                "and shoots. Vehicle targets get no order (the engine's own weapon choice at 7 m). 0 = no order after a jump."]),
+    ("FollowDistance", ["... (15 m)."]),
+    ("Log", ["0 = no \"jump:\" lines but the start line. 1 = one line per ordered / refused jump and per follow-up order (at most 300",
+             "a battle). 2 = also why a unit with UnitTag did not jump (once per change of reason per unit, at most 400 a battle)."]),
 ]
 
 WARN_ONLY = {("penfilter", "hookapproach"), ("penfilter", "blockstreak")}   # pen reads them only to print a warning (pf:1894-1895)
@@ -446,7 +647,29 @@ def build():
     lines += CORE_BLOCK
     lines.append("")
     lines += LINK_BLOCK
-    for sec in ("core", "link"):
+    lines.append("")
+    lines += JUMP_HEAD                                            # gem_melee 0.1.31
+    for k, notes in JUMP_KEYS:
+        want = fm["jump"].get(k.lower())
+        if want is None or want[0] != k:
+            errors.append(f"JUMP_KEYS key {k}: not in the 5.1 table [Jump] (or spelt differently)")
+            continue
+        if not port_reads("Jump", k):
+            errors.append(f"[Jump] {k}: no read of it in stance.c")
+        lines += ["; " + n for n in notes] + [f"{k}={want[1]}"]
+    if [k for k, _ in JUMP_KEYS] != [k for k, _ in FINAL["Jump"]]:
+        errors.append("JUMP_KEYS and FINAL[\"Jump\"] do not list the same keys in the same order")
+    lines.append("")
+    lines += FAUNA_HEAD                                           # gem_melee 0.1.32
+    for k, notes in FAUNA_KEYS:
+        want = fm["faunamelee"].get(k.lower())
+        if want is None or want[0] != k:
+            errors.append(f"FAUNA_KEYS key {k}: not in the 5.1 table [FaunaMelee] (or spelt differently)")
+            continue
+        if not port_reads("FaunaMelee", k):
+            errors.append(f"[FaunaMelee] {k}: no read of it in stance.c")
+        lines += ["; " + n for n in notes] + [f"{k}={want[1]}"]
+    for sec in ("core", "link", "jump", "faunamelee"):
         for k in fm[sec]:
             used.add((sec, k))
     lines.append("")

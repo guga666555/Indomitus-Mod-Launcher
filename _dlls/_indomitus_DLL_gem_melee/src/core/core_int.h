@@ -37,4 +37,5 @@ void    core_guard_early(void);                      /* 3.4 early guard: fills c
 int     core_bg_count(void);                         /* registered background steps */
 void    core_bg_run_once(void);                      /* one pass of the core thread: the steps in order, then the late guard */
 int     core_bg_start(void);                         /* 3.1 step 11: 1 = thread started (or already running) */
+void core_log_raw(const char *line);            /* 0.1.42: core.c, for a stack overflow */
 #endif
