@@ -228,7 +228,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define CL_VERSION "0.33"
+#define CL_VERSION "0.34"
 #define CL_VERNUM  310
 #define CL_SECT    "CampaignLink"
 #define CL_LINKS   "Links"
@@ -1412,6 +1412,40 @@ static int gar_save(void)
     return 1;
 }
 
+/* 0.34: seed the map as soon as its campaign key exists. Same rolls as older saves.
+   Research and battle count affect the unit pool only. Never draw from the session RNG. */
+static struct { char name[SC_NAME]; uint64_t roll; } g_rl_world[MAX_PTS];
+static uint64_t g_rl_key;
+static int g_rl_count;
+static uint64_t rl_roll(uint64_t key, const char *nm, size_t n)
+{
+    return mix64(key ^ mix64(0x52454C4943ull ^ h64(FNV0, nm, n)));
+}
+static void rl_seed(const uint8_t *ses, uint64_t key)
+{
+    uint8_t *p, *end;
+    g_rl_key = key;
+    g_rl_count = 0;
+    if (!ses_points(ses, &p, &end)) return;
+    for (; p < end; p += P_SIZE) {
+        const MsString *pn = (const MsString *)(p + P_NAME);
+        if (!ms_ok(pn) || !pn->size || pn->size >= SC_NAME) continue;
+        const char *nm = ms_cstr(pn);
+        if (pn->size >= 3 && !memcmp(nm, "hq_", 3)) continue;
+        int i = g_rl_count++;
+        memcpy(g_rl_world[i].name, nm, pn->size);
+        g_rl_world[i].name[pn->size] = 0;
+        g_rl_world[i].roll = rl_roll(key, nm, pn->size);
+    }
+}
+static uint64_t rl_seeded_roll(const char *nm, size_t n)
+{
+    if (g_rl_key == g_gs.key)
+        for (int i = 0; i < g_rl_count; i++)
+            if (strlen(g_rl_world[i].name) == n && !memcmp(g_rl_world[i].name, nm, n)) return g_rl_world[i].roll;
+    return rl_roll(g_gs.key, nm, n);
+}
+
 /* makes g_gs this session's campaign; 0 = the session does not look like a campaign */
 static int gar_ensure(const uint8_t *ses)
 {
@@ -1424,6 +1458,7 @@ static int gar_ensure(const uint8_t *ses)
         if (ms_ok(ua) && ua->size < sizeof g_gs.uarmy) { memcpy(g_gs.uarmy, ms_cstr(ua), ua->size); g_gs.uarmy[ua->size] = 0; }
     }
     if (g_gs.loaded && g_gs.key == key && g_gs.fid == fid) return 1;
+    rl_seed(ses, key);
     g_gs.loaded = 1; g_gs.key = key; g_gs.fid = fid;
     strcpy(g_gs.army, army); strcpy(g_gs.name, name);
     if (g_garDir[0]) snprintf(g_gs.file, sizeof g_gs.file, "%s\\%s_%08x.txt", g_garDir, name, (unsigned)fid);
@@ -1745,12 +1780,12 @@ static int rl_choose(uint64_t roll, int m)
 static const char *rl_raw(const char *nm, size_t n)
 {
     if (!cfg_relic || cfg_rl_chance <= 0 || !n || (n >= 3 && !memcmp(nm, "hq_", 3)) || !g_gs.uarmy[0]) return NULL;
+    uint64_t r = rl_seeded_roll(nm, n);
+    if ((int)(r % 100) >= cfg_rl_chance) return NULL;
     int pi = -1;
     const char *tag = rl_tag();
     for (int i = 0; i < cfg_nrpool; i++) if (!strcmp(cfg_rpool[i].army, tag)) { pi = i; break; }
     if (pi < 0 || !cfg_rpool[pi].n) return NULL;
-    uint64_t r = mix64(g_gs.key ^ mix64(0x52454C4943ull ^ h64(FNV0, nm, n)));
-    if ((int)(r % 100) >= cfg_rl_chance) return NULL;
     int ok[MAX_RENT], m = 0;                                    /* 0.24b: only entries open by the played games (entry@N) */
     for (int j = 0; j < cfg_rpool[pi].n; j++) if (g_gs_games >= cfg_rpool[pi].g[j]) ok[m++] = j;
     if (!m) return NULL;
@@ -3534,6 +3569,7 @@ typedef void  (*SetTextFn)(void *dlg, const MsString *s);
 typedef void *(*LocEntryFn)(const char *key);
 typedef const MsString *(*LocTextFn)(void *entry);
 
+static void **V_INSPECT;
 static void **V_MAP, **V_PT, **V_PTL, **V_STEXT, **V_MBTN;
 static uint32_t O_MAP_OWNER, O_VIEW_SES, O_MAP_WID, O_MAP_SEL, O_W_POINT, O_W_HOVER, O_DLG_NOTIFY, O_DLG_TEXT;
 static uint8_t *g_w_setup;                                      /* the point widget's set-up function */
@@ -3580,6 +3616,8 @@ static const char *find_ui(void)
     g_findChild = NULL; g_notifyMap = NULL; g_setText = NULL; g_locEntry = NULL; g_locText = NULL; g_w_setup = NULL;
     for (size_t i = 0; i < sizeof classes / sizeof classes[0]; i++)
         if (!(*classes[i].vt = find_vtable_rtti(classes[i].name))) return i ? "a map screen class is missing" : "no campaign map screen in this exe";
+    V_INSPECT = find_vtable_rtti(".?AVeClickablePictureDialog@@");
+    if (V_INSPECT && (!in_text(V_INSPECT[46]) || memcmp(V_INSPECT[46], "\xBA\x07\x00\x00\x00\xE9", 6))) V_INSPECT = NULL;
     uint8_t *show = (uint8_t *)V_MAP[SL_SHOW], *nt = (uint8_t *)V_MAP[SL_NOTIFY];
     if (!fn_is(show, SIG_MAP_SHOW)) return "the map's show function is not recognised (swapped by another dll?)";
     uint8_t *build = rel32(show + 20, 5);
@@ -4556,7 +4594,117 @@ static void brief_set(Brief *b, const uint8_t *p, const char *name, const char *
 }
 
 
+/* 0.34: read-only inspection uses the point name, never a saved widget or a battle selection. */
+#define CL_CODE_RETURN  0x474C0002u
+#define CL_CODE_INSPECT 0x474C0100u
+static char g_inspect[SC_NAME];
+static int inspect_allowed(const uint8_t *p)
+{
+    const MsString *o = (const MsString *)(p + P_OWNER + NAME_STR), *nm = pt_name(p);
+    return !p[P_AVAIL] && ms_ok(o) && o->size == 1 && ms_cstr(o)[0] == 'a'
+           && ms_ok(nm) && nm->size && nm->size < SC_NAME;
+}
+static uint8_t *inspect_at(const uint8_t *ses, unsigned i)
+{
+    uint8_t *b, *end;
+    if (!ses || !ses_points(ses,&b,&end) || i >= (size_t)(end-b)/P_SIZE) return NULL;
+    b += i*P_SIZE;
+    return inspect_allowed(b) ? b : NULL;
+}
+static void inspect_toggle(const uint8_t *p)
+{
+    if (!p || !inspect_allowed(p)) return;
+    const MsString *nm=pt_name(p);
+    if (!strcmp(g_inspect,ms_cstr(nm))) g_inspect[0]=0;
+    else snprintf(g_inspect,sizeof g_inspect,"%.*s",(int)nm->size,ms_cstr(nm));
+}
+static void inspect_brief(Brief *b, const uint8_t *ses, uint8_t *p, char *kind, size_t cap, int storm, int invasion)
+{
+    const MsString *nm=pt_name(p);
+    const char *id=ms_cstr(nm), *world=cfg_names ? wn_show(wn_get(id,nm->size)) : NULL;
+    brief_set(b,p,world && *world ? world : id,"","","","","","");
+    b->risk[0]=0;
+    if (!strcmp(b->planet,"agri")) L("kind_agri","Agri-world",kind,cap);
+    else if (!strcmp(b->planet,"forge")) L("kind_forge","Forge world",kind,cap);
+    else if (!strcmp(b->planet,"hive")) L("kind_hive","Hive world",kind,cap);
+    else if (!land_of(p,kind,cap)) kind[0]=0;
+    int lanes=0, hostile=0;
+    uint8_t *q,*end;
+    if (ses_points(ses,&q,&end)) for (;q<end;q+=P_SIZE) {
+        const MsString *other=pt_name(q);
+        if (q!=p && ms_ok(other) && adj_has(p,ms_cstr(other),other->size)==1) {
+            lanes++; hostile+=pt_enemy(q);
+        }
+    }
+    char label[72],links[56],enemy[56];
+    if (!strcmp(id,"hq_a")) L("home","Headquarters",label,sizeof label);
+    else if (hostile) L("front","Front line",label,sizeof label);
+    else L("rear","Rear area",label,sizeof label);
+    L("lanes","Routes",links,sizeof links);
+    L("adj_enemy","Enemy",enemy,sizeof enemy);
+    snprintf(b->unit,sizeof b->unit,"%s   /   %s %d   /   %s %d",label,links,lanes,enemy,hostile);
+    int k=rl_find(id,nm->size);
+    if (k>=0) {
+        char unit[128];
+        unit_label(g_gs.rl[k].e,unit,sizeof unit);
+        switch(g_gs.rl[k].given) {
+            case 0: L("stc_wait","STC pending",label,sizeof label); break;
+            case 1: L("stc_given","STC awarded",label,sizeof label); break;
+            case 3: L("stc_fail","STC grant failed",label,sizeof label); break;
+            case 4: L("stc_sold","STC sold",label,sizeof label); break;
+            default: L("stc_claim","STC claimed",label,sizeof label); break;
+        }
+        snprintf(b->force,sizeof b->force,"%s: %s",label,unit);
+    } else if (cd_shown(p)==CD_RELIC) {
+        const char *e=rl_raw(id,nm->size);
+        char unit[128];
+        unit_label(e ? e : "",unit,sizeof unit);
+        L("stc_open","Unclaimed STC",label,sizeof label);
+        snprintf(b->force,sizeof b->force,"%s: %s",label,unit);
+    } else {
+        cd_line(p,b->force,sizeof b->force);
+        if (!b->force[0]) L("no_cond","No special conditions",b->force,sizeof b->force);
+    }
+    if (invasion) L("warn_inv_target",WARN_INV_T,b->support,sizeof b->support);
+    if (storm) L("inspect_storm","Warp storm",invasion ? b->support2 : b->support,sizeof b->support);
+}
+
 #ifndef CL_TEST
+/* The native button is disabled and has no hover panel. Keep it that way. */
+static uint8_t *inspect_hit(void *view,int n,const MsString *nm)
+{
+    char id[64];
+    snprintf(id,sizeof id,"ci%d_%.*s",n,(int)nm->size,ms_cstr(nm));
+    uint8_t *hit=ui_child(view,id);
+    return hit && V_INSPECT && VT(hit)==V_INSPECT ? hit : NULL;
+}
+static uint8_t *inspect_bind(void *view,uint8_t *ses,int ready,const char *why)
+{
+    uint8_t *p,*end,*active=NULL,*back=ui_child(view,"btn_cl_return");
+    int count=0,own=0;
+    if (!V_INSPECT || !back || VT(back)!=V_MBTN || !ses || !ses_points(ses,&p,&end)) { g_inspect[0]=0; return NULL; }
+    int n=(int)((end-p)/P_SIZE);
+    for (int i=0;p<end;p+=P_SIZE,i++) {
+        const MsString *nm=pt_name(p);
+        if (!ms_ok(nm) || !nm->size || nm->size>=SC_NAME) continue;
+        int on=ready && inspect_allowed(p);
+        own+=on;
+        uint8_t *hit=inspect_hit(view,n,nm);
+        if (!hit) continue;
+        if (on) {
+            uint32_t code=CL_CODE_INSPECT+(unsigned)i;
+            if (!ui_mapped(hit,view,code)) g_notifyMap(hit,view,NOTIFY_ON_CLICK,(int)code);
+            if (!strcmp(g_inspect,ms_cstr(nm))) active=p;
+            count++;
+        }
+        ui_visible(hit,on);
+    }
+    if (!active) g_inspect[0]=0;
+    if (!ui_mapped(back,view,CL_CODE_RETURN)) g_notifyMap(back,view,NOTIFY_ON_CLICK,CL_CODE_RETURN);
+    ui_visible(back,active!=NULL);
+    if (cfg_log && why) logf_("map inspection: %d/%d friendly worlds clickable",count,own);
+    return active;
+}
 static void tip_reward(const char *sfx, int scouts, char *out, size_t cap)
 {
     static const char *const RW[5][2] = { { "airfield", "Dropfield" }, { "ammodepot", "Forge" }, { "bonus", "Blessing" },
@@ -4716,7 +4864,7 @@ static void sky_fill(uint8_t *view, const uint8_t *ses)
 }
 
 static int g_ui_shows;
-static void brief_show(uint8_t *view, const uint8_t *ses, Brief *b, int selected, const char *why)
+static void brief_show(uint8_t *view, const uint8_t *ses, Brief *b, int selected, const char *order, const char *kind, const char *why)
 {
     char day[96] = "", army[128] = "", word[64], number[32];
     static const char *const res[] = {"cl_mp","cl_sp","cl_ap","cl_rp"};
@@ -4751,7 +4899,16 @@ static void brief_show(uint8_t *view, const uint8_t *ses, Brief *b, int selected
     count += ui_text(view,"cl_cond",b->cond);
     count += ui_text(view,"cl_support",b->support);
     count += ui_text(view,"cl_support2",b->support2);
-    ui_text(view,"cl_order",selected ? b->world : "");
+    int inspecting = g_inspect[0]!=0;
+    char owned[80]="";
+    if (inspecting) L("controlled","Under your control",owned,sizeof owned);
+    ui_text(view,"cl_kind",kind);
+    ui_text(view,"cl_owned",owned);
+    uint8_t *risk=ui_child(view,"cl_risk_label"), *reward=ui_child(view,"cl_rw_label");
+    if (risk && VT(risk)==V_STEXT) ui_visible(risk,!inspecting);
+    if (reward && VT(reward)==V_STEXT) ui_visible(reward,!inspecting);
+    ui_text(view,"cl_order",order);
+    ui_text(view,"cl_order_s",inspecting ? order : "");
     if (g_okPics) {
         sym_set(view,"cl_planet","brief/",b->planet);
         sym_set(view,"cl_skulls","brief/",b->risk);
@@ -5028,13 +5185,23 @@ static void ui_fill(uint8_t *view, const char *why)
                 }
             }
         }
-    brief_show(view, ses, &brief, have_brief, why);
+    char order[WN_SHOW]="",kind[80]="";
+    if (have_brief) snprintf(order,sizeof order,"%s",brief.world);
+    if (!*order && sp && ms_ok(pt_name(sp))) snprintf(order,sizeof order,"%.*s",(int)pt_name(sp)->size,ms_cstr(pt_name(sp)));
+    uint8_t *inspected=inspect_bind(view,ses,key,why);
+    if (inspected) {
+        inspect_brief(&brief,ses,inspected,kind,sizeof kind,stormOn && !strcmp(g_inspect,g_storm.pt),
+                      invShow && !strcmp(g_inspect,g_gs.inv_t));
+        if (cfg_log) logf_("map inspection: %s | battle target %s",g_inspect,order);
+    }
+    brief_show(view,ses,&brief,have_brief || inspected,order,kind,why);
     /* the line beside the buttons: scouts | the selected point's garrison | its support | what an airfield pays */
     char info[640] = "";
     int left = on ? gar_scouts_left(ses) : 0;
     {                                                           /* 0.23: the counter beside the Scout button */
         char sc[96] = "";
-        scouts_text(on && cfg_scouts >= 0, left, sc, sizeof sc);
+        if (inspected) L("target","Battle target",sc,sizeof sc);
+        else scouts_text(on && cfg_scouts >= 0, left, sc, sizeof sc);
         ui_text(view, "cl_scouts", sc);
     }
 #define INFO_ADD(...) do { size_t k_ = strlen(info); snprintf(info + k_, sizeof info - k_, "%s", k_ ? " | " : ""); \
@@ -5099,7 +5266,7 @@ static void ui_fill(uint8_t *view, const char *why)
     if (btn && VT(btn) == V_MBTN) {
         button = 1;
         if (!ui_mapped(btn, view, CL_CODE_SCOUT)) g_notifyMap(btn, view, NOTIFY_ON_CLICK, (int)CL_CODE_SCOUT);
-        ui_visible(btn, on && left > 0);
+        ui_visible(btn, !inspected && on && left > 0);
     }
     if (cfg_log && why && g_ui_shows++ < 40) {
         logf_("map screen (%s): garrisons %s | %d point widgets, %d hover panels, %d garrison texts set, %d support texts set | garrison_info %s, "
@@ -5173,6 +5340,7 @@ static void *hk_view_update(void *view, void *a2, void *a3, void *a4)
 static void *hk_map_show(void *view, void *a2, void *a3, void *a4)
 {
     int mine = cfg_enabled && cfg_mapui && view && VT(view) == V_MAP;
+    if (mine) g_inspect[0]=0;
     if (mine) {                                                 /* the widgets read risk and reward while they are built */
         uint8_t *ses = ui_session(view);
         if (ses && g_gar_on) rw_apply(ses, 1);
@@ -5190,7 +5358,18 @@ static void *hk_map_notify(void *view, void *ev, void *a3, void *a4)
 {
     if (!cfg_enabled || !cfg_mapui || !view || !ev || VT(view) != V_MAP) return o_mapNotify(view, ev, a3, a4);
     uint32_t id = U32(ev, EV_ID);
+    if (id>=CL_CODE_INSPECT && id<CL_CODE_INSPECT+MAX_PTS) {
+        uint8_t *ses=ui_session(view),*p=inspect_at(ses,id-CL_CODE_INSPECT),*b,*end;
+        if (p && ses_points(ses,&b,&end)) {
+            uint8_t *hit=inspect_hit(view,(int)((end-b)/P_SIZE),pt_name(p));
+            if (hit && hit==PTR(ev,0x10)) { inspect_toggle(p); ui_fill(view,NULL); }
+        }
+        return (void *)1;
+    }
+    if (id==CL_CODE_RETURN) { g_inspect[0]=0; ui_fill(view,NULL); return (void *)1; }
+    if (id==EV_POINT_CLICK || id==8) g_inspect[0]=0;
     if (id == CL_CODE_SCOUT) {
+        if (g_inspect[0]) return (void *)1;
         uint8_t *ses = ui_session(view), *p = ses && cfg_gar && g_gar_on && gar_ensure(ses) && ses[S_ATTACK] ? ui_selected(ses, view) : NULL;
         if (p && pt_enemy(p)) {
             const MsString *pn = (const MsString *)(p + P_NAME);
@@ -6064,7 +6243,7 @@ int main(int argc, char **argv)
         int noui = argc > 2 && !strcmp(argv[2], "noui"), ugood;
         if (noui) { ugood = ue != NULL; printf("  map screen: %s  %s\n", ue ? ue : "FOUND, but none was expected", ugood ? "OK" : "FAIL"); }
         else {
-            ugood = !ue && O_MAP_OWNER && O_VIEW_SES && O_MAP_WID && O_MAP_SEL && O_W_POINT && O_W_HOVER && O_W_HOVER != O_W_POINT && O_DLG_NOTIFY && O_DLG_TEXT
+            ugood = !ue && V_INSPECT && O_MAP_OWNER && O_VIEW_SES && O_MAP_WID && O_MAP_SEL && O_W_POINT && O_W_HOVER && O_W_HOVER != O_W_POINT && O_DLG_NOTIFY && O_DLG_TEXT
                     && in_text(V_MAP[SL_SHOW]) && in_text(V_MAP[SL_NOTIFY]) && in_rdata(V_MAP) && V_PT != V_PTL && g_locEntry && g_locText;
             if (!ue)
                 printf("  map screen: eCampaignMap vtable exe+0x%llX show exe+0x%llX Notify exe+0x%llX | point widget vtable exe+0x%llX hover panel exe+0x%llX "
@@ -7760,6 +7939,56 @@ int main(int argc, char **argv)
                     t_gar_fresh(); gar_ensure(t_ses);
                     int st = g_gs.nrl == 3 && g_gs.rl[1].given == 1 && g_gs.rl[1].nw >= 1 && g_gs.rl[1].pid == (unsigned)GetCurrentProcessId() && !strcmp(g_gs.rl[2].e, "nothing_here");
                     ok(st, "relics: the store keeps world, unit, state, process and squads of every relic");
+                    /* Both sides of the first-unlock boundary, then a blind capture in a fresh campaign. */
+                    {
+                        int savedgames = *(int32_t *)(t_ses + S_GAMES), att = t_ses[S_ATTACK];
+                        int savedid = t_sqid;
+                        uint8_t *p = t_find("point_3_1");
+                        char side = T_OWN(p);
+                        void *oldfinish = (void *)orig_finish;
+                        orig_finish = t_finish_take; t_ses[S_ATTACK] = 1;
+                        t_ms((MsString *)(t_ses + S_POINT), wst[3], "point_3_1");
+                        cfg_nrpool = 0; parse_rpool(ua,"relic_a@4");
+                        g_gs.nrl = g_gs.nsc = 0;
+                        *(int32_t *)(t_ses + S_GAMES) = 3; t_own("point_3_1",'b'); gar_ensure(t_ses);
+                        int before = cd_of_pt(p) != CD_RELIC;
+                        hk_finish(t_ses,1); gar_ensure(t_ses);
+                        ok(before && g_gs.nrl==0 && cd_shown(p)==CD_RELIC,
+                           "0.33 reproduction: fourth win opens the first relic AFTER capture without a grant");
+                        cfg_nrpool = 0; parse_rpool(ua,"relic_a@0, relic_b@6");
+                        *(int32_t *)(t_ses + S_GAMES) = 0; t_own("point_3_1",'b'); g_gs.nsc=0;
+                        gar_ensure(t_ses); rl_seed(t_ses,g_gs.key);
+                        uint64_t seed = rl_seeded_roll("point_3_1",9);
+                        int hidden = !gar_scouted("point_3_1",9) && cd_shown(p)==CD_NONE && cd_of_pt(p)==CD_RELIC;
+                        t_nsq=0; t_sq_add(11,t_unitB); t_buys=0;
+                        hk_finish(t_ses,1); gar_ensure(t_ses);
+                        int claim = g_gs.nrl==1 && g_gs.rl[0].games==1 && !strcmp(g_gs.rl[0].e,"relic_a") && cd_shown(p)==CD_NONE;
+                        int first=rl_grant(cv), again=rl_grant(cv);
+                        {
+                            uint8_t old=p[P_AVAIL]; p[P_AVAIL]=0;
+                            unsigned idx=(unsigned)((p-t_map[0])/P_SIZE);
+                            int valid=inspect_at(t_ses,idx)==p && !inspect_at(t_ses,MAX_PTS);
+                            char kind[80]; Brief info;
+                            uint8_t ss[sizeof t_ses], ps[sizeof t_map];
+                            memcpy(ss,t_ses,sizeof ss); memcpy(ps,t_map,sizeof ps);
+                            inspect_toggle(p); inspect_brief(&info,t_ses,p,kind,sizeof kind,1,1);
+                            valid &= !strcmp(g_inspect,"point_3_1") && !strcmp(info.force,"STC awarded: relic_a") &&
+                                     *info.support && *info.support2 && !*info.risk && !*info.badge;
+                            inspect_toggle(p);
+                            valid &= !*g_inspect && !memcmp(ss,t_ses,sizeof ss) && !memcmp(ps,t_map,sizeof ps);
+                            p[P_AVAIL]=1; valid &= !inspect_at(t_ses,idx);
+                            p[P_AVAIL]=0; t_own("point_3_1",'b'); valid &= !inspect_at(t_ses,idx);
+                            t_own("point_3_1",'a'); p[P_AVAIL]=old;
+                            ok(valid,"0.34: inspection leaves point and session bytes intact, rejects enemies and active defence");
+                        }
+                        ok(hidden && claim && first==1 && !again && t_buys==1 && rl_sq_unit(t_unitA)==1,
+                           "0.34: unscouted first win on a seeded world awards the starting unit exactly once");
+                        t_gar_fresh(); gar_ensure(t_ses);
+                        ok(g_rl_count>0 && seed==rl_seeded_roll("point_3_1",9) && rl_find("point_3_1",9)>=0 &&
+                           !rl_grant(cv) && cd_shown(p)==CD_NONE, "0.34: reload preserves seed and claim without a duplicate squad");
+                        t_sqid=savedid; orig_finish=(void *)oldfinish; t_own("point_3_1",side);
+                        t_ses[S_ATTACK]=(uint8_t)att; *(int32_t *)(t_ses + S_GAMES)=savedgames;
+                    }
                     #undef T_RL
                     f_buy = NULL; f_cost = NULL; f_lookup = NULL; f_squads = NULL; g_buy_ses = g_buy_res = 0;
                     f_nameCtor = (NameCtorFn)nc0; f_nameDtor = (NameDtorFn)nd0;
