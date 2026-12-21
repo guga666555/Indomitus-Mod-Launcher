@@ -67,7 +67,7 @@ typedef long LONG; typedef const wchar_t *LPCWSTR; typedef uintptr_t ULONG_PTR;
 typedef struct { DWORD ExceptionCode, ExceptionFlags; void *ExceptionRecord; void *ExceptionAddress; DWORD NumberParameters; ULONG_PTR ExceptionInformation[15]; } EXCEPTION_RECORD;
 typedef struct { EXCEPTION_RECORD *ExceptionRecord; CONTEXT *ContextRecord; } EXCEPTION_POINTERS;
 void *AddVectoredExceptionHandler(unsigned long, LONG (*)(EXCEPTION_POINTERS *));
-BOOL GetModuleHandleExW(DWORD, LPCWSTR, HMODULE *); LONG InterlockedIncrement(volatile LONG *);
+BOOL GetModuleHandleExW(DWORD, LPCWSTR, HMODULE *); LONG InterlockedIncrement(volatile LONG *); LONG InterlockedExchange(volatile LONG *, LONG);
 #define DLL_PROCESS_DETACH 0
 #define IMAGE_DIRECTORY_ENTRY_IMPORT 1
 typedef struct { DWORD OriginalFirstThunk, TimeDateStamp, ForwarderChain, Name, FirstThunk; } IMAGE_IMPORT_DESCRIPTOR;

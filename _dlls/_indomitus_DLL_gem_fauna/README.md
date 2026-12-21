@@ -1,4 +1,9 @@
-# GEM Fauna 0.15.3
+# GEM Fauna 0.16.0
+
+0.16.0 (Dec 20 2026, small fauna vault; offline finder check on game / editor / server 1.069 and host tests OK, NOT built with zig, NOT run in game):
+- a fauna with `{props "fauna_can_vault"}` and `fauna_size1` / `fauna_size2` vaults fences and low walls like a soldier
+  (obstacle types with `{flag_vaultable}`), through the engine's own vault: path links, move order, the chassis' vault
+  animation (`getover_middle` on a foot chassis). See "Small fauna vault (0.16.0)" below.
 
 0.15.3 (Dec 20 2026, merge of Guga's 0.15.2 and Alex's 0.14.9 / 0.14.10, which were both made from 0.14.8; offline tests OK, NOT run in game):
 - the two per-def caches (`is_fauna`, dodge size) keep 0.15.1's one atomic word per slot {def, answer} AND 0.14.9's props
@@ -54,6 +59,7 @@ fails only turns its feature off (see `gem_fauna.log`).
 | AI fauna get out of the way of bigger moving units (`{props "fauna_size<N>"}`), like soldiers dodge vehicles | `fauna_dodge*`, `fauna_size_prop` | **simulation** |
 | soldiers do not get out of the way of small fauna: `fauna_size1` and `fauna_size2` no longer make a soldier run aside like a vehicle does (0.14.0) | `fauna_soldier_flee_min_size=3` | **simulation** |
 | killing a small fauna counts as an **infantry kill**, not a vehicle kill: the killer's man kill counter and the experience of a man kill (1 instead of 5), and the infantry block of the multiplayer statistics tabs (0.15.0) | `fauna_kill_as_man`, `fauna_kill_as_man_max_size=3`, `fauna_size_prop` | **simulation** + statistics |
+| small fauna **vault fences and low walls** like soldiers: a fauna with `{props "fauna_can_vault"}` and `fauna_size1` / `fauna_size2` crosses the objects whose obstacle type has `{flag_vaultable}` with the soldier's vault rule and cost, through the engine's own move order and the unit's vault animation (`getover_middle`) (0.16.0) | `fauna_vault`, `fauna_vault_prop`, `fauna_vault_max_size=2`, `fauna_vault_profile=human`, `fauna_vault_log` | **simulation** |
 | foot fauna: the **weapons no longer drive the unit's engine FSM** - aim / fire / recoil / reload requests are answered as for a unit without an FSM, so a multi-weapon fauna (carnifex) keeps its aim, turns its body and fires like a track fauna; legs, idle, death and script requests still use the FSM (0.15.2) | `fauna_fsm_weapons`, `fauna_fsm_weapons_debug` | **simulation** |
 | `{extender "vitality"}` (Health) on a wheel/track/human_carrier chassis no longer kills the game (any unit, not only fauna) | `vitality_any_chassis` | **simulation** |
 | diagnostics | `crash_log`, `ui_debug`, `fauna_sprint_debug`, `fauna_dc_trace` (off) | - |
@@ -105,9 +111,12 @@ src/fx/dodge.c      find_dodge / install_dodge: the vehicle brain's crush condit
 src/fx/kills.c      find_kill_credit / install_kill_credit: Actor's kill credit (kill counters + experience);
                     find_kill_stats / install_kill_stats: Scene::Stats::eCasualtyProcessor (multiplayer tabs). A small
                     fauna is handed to both as a stand-in unit with human class bits (0.15.0)
+src/fx/vault.c      find_vault / install_vault: the pather query constructor's builder call (vault bit for a vault fauna),
+                    both calls of the obstacle cost (vaultable types judged with the borrowed profile, on a copy of
+                    the query), the move order's vault step call (log only) (0.16.0)
 src/fx/fsmweapons.c find_fsm_weapons / install_fsm_weapons: eAimer::AimingState and eFsm::Request entry hooks - a fauna with an
                     active FSM gets the no-FSM weapon behaviour (0.15.2); FSM -> owner offset calibrated at run time
-src/fx/main.c       init order: tag ctor + prop cond -> squads (sim: elect, formation) -> pace + sprint -> kills -> fsm weapons -> vitality -> bandages -> UI
+src/fx/main.c       init order: tag ctor + prop cond -> squads (sim: elect, formation) -> pace + sprint -> kills -> vault -> fsm weapons -> vitality -> bandages -> UI
                     (+ stamina fields, head icon) -> box select (+ box create) -> icon height
 src/fx/test_main.c  FX_TEST main
 ```
@@ -813,7 +822,81 @@ The decision comes from the def's props only, so with the same payload every pee
 `fauna_kill_as_man=0` turns both hooks off. The log says `kill as man: ...` the first 8 times each rule decides.
 `tests/kill_as_man_test.c` checks both rules on fake units with the real `kills.c`.
 
+## Small fauna vault (0.16.0)
+
+What it does: a fauna whose def has `{props "fauna_can_vault"}` (`fauna_vault_prop`) and a size prop `fauna_size1` or
+`fauna_size2` (up to `fauna_vault_max_size`) vaults what a soldier vaults - the map objects whose obstacle type has
+`{flag_vaultable}` in `obstacles.reg` (in the mod: `unbreakable_vaultable`, `building_vaultable`,
+`small_building_vaultable`, `construction_vaultable`) - with the soldier's vault cost (5) and the soldier's rule that a
+vault crosses within 45 degrees of straight on. Every other obstacle type keeps the fauna's own cost. In
+`40k_fauna.inc` `fauna_size00` and `fauna_size01` give `fauna_size1`, `fauna_size02` gives `fauna_size2`.
+
+How the engine vaults (1.069; editor offsets, game / server have the same code and are found by bytes):
+
+- Every pather query has a context (ctx). Its constructor (editor `exe+0x75CD50`) calls SetProfile(ctx, unit's pather
+  byte `+0xDB4`) `exe+0x75CE70` - ctx `+0xC8` = profile index, `+0xD0` = profile, ctx flags `+0xE8` bit `0x40` = the
+  profile's `{CanVault}` (profile flags `+0xF0` bit 8) - and then the builder `exe+0x75CF90(ctx, unit)`, which keeps
+  bit `0x40` only if the chassis has a vault animation (chassis vtable `+0xF8` returns a Tag: `getover_middle` for
+  the foot chassis, `vault_frontflip` for the horse, an empty name for every other chassis). Nothing tests "is a
+  soldier".
+- The obstacle cost `exe+0x7401C0(ctx, dir, obstacle)`, 2 callers: type = types[obstacle `+0x3F`]. If the profile has
+  CanVault and the type `{flag_vaultable}` (type `+0x20` bit `0x10`): blocked unless ctx bit `0x40`, a direction, a box
+  shape, a cost for the profile, and a crossing within 45 degrees; else that cost. Otherwise the ordinary (crush) cost.
+- Both callers (`exe+0x73EE70`, `exe+0x740510`) record a crossing as a vault link (kind 2) when ctx bit `0x40` is set
+  and the type is vaultable - they do not look at the profile again. At such a link the move order (`Order::eMove`)
+  calls the vault step `exe+0x78B8C0`: the chassis Tag; the animation's movement from the unit's animation holder
+  (`[[unit+0xB0]+0x150]`, test `exe+0x44BA30`, at least 1e-5 horizontally); when close enough an
+  `Order::ePlayAnimation` of the Tag's name - the animation's own movement carries the unit over. For a non-human unit
+  ePlayAnimation plays it on the animation holder directly (the horse's path), not through the FSM. A failed step
+  ends the move (`UNIT_MOVE.end.blocked_obstacle`).
+- The direct-control collision step builds its own ctx (`human_tpc` for soldiers, no CanVault) and calls the builder
+  itself, not through the constructor.
+
+What 0.16.0 changes (3 call redirections + 1 for the log):
+
+1. The constructor's call of the builder: after the engine's builder, a vault fauna gets ctx bit `0x40`. Checked: the
+   fauna prop, the vault prop, a size prop 1..max (the bigger one counts), the borrowed profile exists and has
+   CanVault, and the chassis' vault animation moves the unit forward - the vault step's own test, with the same
+   function and threshold. A yes is kept per def (with its props signature, as `is_fauna`); a no is asked again next
+   time, so a model that was not loaded yet does not switch vaulting off for good. A ctx with bit `0x40` whose
+   profile has no CanVault can only come from here: that is the mark. The direct-control step's own builder call is
+   not redirected, so a driven fauna is not let through fences by that step.
+2. Both calls of the obstacle cost: for a marked ctx on a vaultable type, the engine's cost runs on a stack copy of the
+   ctx that carries the borrowed profile (`fauna_vault_profile`, default `human`) and its index - the soldier's vault
+   rule and cost. The real ctx is never written. On any other type the real ctx goes through: the fauna's own cost
+   (bit `0x40` changes nothing outside the vault branch). The cost function reads only the ctx's collider bits,
+   position, player, profile, index and flags, and never writes it.
+3. The move order's vault step call: a failed vault of a fauna is logged (read-only).
+
+The pather profile is looked up by name when it is first needed (the profiles are not loaded when the DLL starts) and
+again if the profiles vector moves. No change to `PATHER.SET` or `obstacles.reg` is needed.
+
+Mod side: put `{props "fauna_can_vault"}` on the unit, and give its animations a sequence named `getover_middle` whose
+root movement carries the unit forward over the obstacle (for the soldier skeleton the mod has
+`animation/human/[LV]/getover_middle.anm`; a fauna skeleton needs its own, e.g.
+`{sequence "getover_middle" {File "vault"} {speed 1}}` in the unit's `Animations.inc`). Without it the log says
+`... it does NOT vault (add a sequence named "getover_middle" ...)` and the unit paths around fences as before.
+
+Simulation: decided from def props, the pather data and the animation data, the same on every peer. Log lines
+(`fauna_vault_log=1`): which units may vault (first 8), each def's animation answer (24 defs), the first 12 vaulted or
+refused crossings, failed vaults (16). `tests/vault_test.c` runs the real `vault.c` on a fake engine (40 checks; 16 of
+16 mutations of the rules caught).
+
+Not known yet (needs the game): whether the foot chassis carries a vehicle-class unit over the obstacle with the
+animation's movement as it does a soldier; what the fauna's physics collider does with the fence while it passes;
+whether the direct-control vault key reaches a fauna's control class (its executor uses the same marked ctx).
+
 ## History
+- 0.16.0 - Dec 20 2026: **small fauna vault fences and low walls.** A fauna with `{props "fauna_can_vault"}` and
+  `fauna_size1` / `fauna_size2` (`fauna_vault_max_size`) gets the vault bit on its path queries (the constructor's
+  builder call) when its chassis has a forward-moving vault animation; both calls of the obstacle cost judge
+  vaultable types for it on a copy of the query with the `human` profile (`fauna_vault_profile`). The engine's own
+  vault links, move order and animation do the rest. New `src/fx/vault.c`, `tests/vault_test.c`, ini keys
+  `fauna_vault`, `fauna_vault_prop`, `fauna_vault_max_size`, `fauna_vault_profile`, `fauna_vault_log`.
+  `tests/stub/windows.h`: `InterlockedExchange` declared (the Windows-target syntax check stopped at crashlog.c
+  since 0.14.9). `src/fx/contact.c`: the three `CrushInfo ci` locals start zeroed (zig 0.17's clang turns
+  `-Wuninitialized-const-pointer` into an error under `-Werror`; no change in behaviour). Built with zig 0.17.1
+  (`-Werror` clean); not yet run in the game.
 - 0.15.2 - Dec 19 2026: **foot fauna weapons off the engine FSM.** A fauna with a foot chassis and an active FSM
   gets the weapon side of a unit without one: `eAimer::AimingState` answers 3 (after the engine's own shooter /
   weaponry refusals) and the FSM requests of `eAimer` / `eBulletShooter` / `eThrowingShooter` / `eAmmo` / `eWeaponry`

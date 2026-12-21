@@ -112,6 +112,7 @@ summary=Creature units (vehicle-class units with the def prop `fauna_main`) beha
 - In direct control a creature has the same contacts as under AI: it runs into soldiers and into the objects its pather class can crush (the costs in `obstacles.reg`), and `on contact` scripts fire on both sides. Objects it cannot crush stop it.
 - Soldiers do not run aside from small creatures (def props `fauna_size1` and `fauna_size2`) as they do from vehicles, so they stand and fight them. Bigger creatures still make them step out of the way.
 - Killing a small creature (def props `fauna_size1` to `fauna_size3`) counts as an infantry kill, not a vehicle kill: it goes on the killer's man kill counter, gives the experience of a man kill, and counts in the infantry column of the multiplayer statistics. Bigger creatures stay vehicle kills.
+- Small creatures with the def prop `fauna_can_vault` (and `fauna_size1` or `fauna_size2`) vault fences and low walls like soldiers: the objects whose obstacle type has `flag_vaultable`. The creature needs a vault animation named `getover_middle`; without one it walks around as before.
 - `{extender "vitality"}` works on any chassis without crashing the game.
 
 ; ---------------------------------------------------------------- vehicles and weapons

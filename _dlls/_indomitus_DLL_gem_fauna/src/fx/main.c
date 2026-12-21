@@ -84,6 +84,12 @@ static void init(HMODULE self)
     g_killManMaxSize = ini_int("fauna_kill_as_man_max_size", 3);
     if (g_killManMaxSize < 0) g_killManMaxSize = 0; if (g_killManMaxSize > DODGE_SIZES) g_killManMaxSize = DODGE_SIZES;
     ini_str("fauna_size_prop", g_sizePropPrefix, g_sizePropPrefix, sizeof g_sizePropPrefix);
+    g_wantVault = ini_int("fauna_vault", 1);
+    ini_str("fauna_vault_prop", g_vaultProp, g_vaultProp, sizeof g_vaultProp);
+    ini_str("fauna_vault_profile", g_vaultProfile, g_vaultProfile, sizeof g_vaultProfile);
+    g_vaultMaxSize = ini_int("fauna_vault_max_size", 2);
+    if (g_vaultMaxSize < 0) g_vaultMaxSize = 0; if (g_vaultMaxSize > DODGE_SIZES) g_vaultMaxSize = DODGE_SIZES;
+    g_vaultLog = ini_int("fauna_vault_log", 1);
     ini_str("dc_health_icon", g_dcHpIcon, g_dcHpIcon, sizeof g_dcHpIcon);
     ini_str("dc_stamina_icon", g_dcStIcon, g_dcStIcon, sizeof g_dcStIcon);
     ini_str("dc_vehicle_icon_1", g_dcFuelIcon, g_dcFuelIcon, sizeof g_dcFuelIcon);
@@ -221,6 +227,20 @@ static void init(HMODULE self)
               : g_okCreditFind ? "OFF (the kill credit hook did not install)" : "OFF (engine code not recognised)");
         logf_("  multiplayer statistics               %s", g_okKillStats ? "ON (infantry block: kills, ally kills and losses)"
               : g_okCasFind ? "OFF (the casualty statistics hook did not install)" : "OFF (engine code not recognised - the server/game counts them as vehicles)");
+    }
+
+    /* simulation: small fauna with the vault prop vault fences and low walls (obstacle types with {flag_vaultable}) as
+       soldiers do - the path query is marked, vaultable types are judged with a soldier pather profile, the engine's own
+       move order plays the chassis' vault animation */
+    if (!g_wantVault || g_vaultMaxSize < 1 || !g_vaultProp[0])
+        logf_("small fauna vault              off (ini)");
+    else {
+        int found = find_vault();
+        g_okVault = found && install_vault();
+        if (g_okVault)
+            logf_("small fauna vault              ON (fauna with props \"%s\" and \"%s1\"..\"%s%d\" vault what pather profile \"%s\" vaults: obstacle types with {flag_vaultable}; needs a forward-moving vault animation (foot chassis: \"getover_middle\")%s)",
+                  g_vaultProp, g_sizePropPrefix, g_sizePropPrefix, g_vaultMaxSize, g_vaultProfile, g_okVaultStep ? "; failed vaults are logged" : "");
+        else logf_("small fauna vault              OFF (%s)", found ? "the hooks did not install" : "engine code not recognised, see the vault lines above");
     }
 
     /* simulation: foot fauna - the weapons no longer drive the unit's engine FSM (aim / fire / recoil / reload requests

@@ -21,6 +21,8 @@
      two threads on two defs that share a slot (the real fauna.c and dodge.c)
  11. tests\\fsm_weapons_test.c (0.15.2): the two FSM hooks on a fake unit - owner calibration, fauna / human / inactive
      FSM, which engine callers are answered without the FSM (the real fsmweapons.c)
+ 12. tests\\vault_test.c (0.16.0): which fauna get the vault bit on their path query, what the engine's obstacle cost is
+     handed (a copy with the borrowed profile, the real query untouched), the per-def animation cache (the real vault.c)
 usage: python -B tests\\run_offline_check_win.py <zig.exe> <old source dir or -> <exe> [<exe> ...]
 Output goes to stdout; the caller keeps it (out\\test_output.txt).
 """
@@ -161,6 +163,15 @@ def main():
     print("fsm_weapons_test build: exit", rc, t.strip() or "")
     ok &= rc == 0
     rc, t = run([fwt])
+    print(t.rstrip())
+    ok &= rc == 0
+    print("=== 12. vault test")
+    vlt = os.path.join(HERE, "out", "vault_test.exe")
+    rc, t = run([zig, "cc", "-target", "x86_64-windows-gnu", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter",
+                 "-Wno-unused-function", "-Wno-unused-variable", "-I", "src", "-o", vlt, r"tests\vault_test.c"])
+    print("vault_test build: exit", rc, t.strip() or "")
+    ok &= rc == 0
+    rc, t = run([vlt])
     print(t.rstrip())
     ok &= rc == 0
     for f in os.listdir(os.path.join(HERE, "out")):

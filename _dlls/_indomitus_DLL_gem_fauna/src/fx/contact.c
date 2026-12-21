@@ -520,7 +520,7 @@ static void crush_note(const uint8_t *fauna, const uint8_t *obj, const void *pai
     for (int i = 0; i < n; i++) if (seen[i].o == obj && seen[i].cls == cls && seen[i].key == key) return;
     int slot = ns++ % 48; if (slot < 0) slot = 0;
     seen[slot].o = obj; seen[slot].cls = cls; seen[slot].key = key; (*lines)++;
-    char v[300], props[160] = ""; const uint8_t *b, *en; CrushInfo ci;
+    char v[300], props[160] = ""; const uint8_t *b, *en; CrushInfo ci = { 0 };
     if (def_props(obj, &b, &en))
         for (; b + TAG_SIZE <= en; b += TAG_SIZE) {
             const MsString *nm = (const MsString *)(b + TAG_NAME);
@@ -630,7 +630,7 @@ static void trace_cand(uint8_t *a, void *cand, uint8_t *b, int dc, int fromOther
     char props[200], what[320], res[420], where[96], cf[48], co[48];
     void *pf = g_entColliderOff ? *(void **)(f + g_entColliderOff) : NULL, *po = g_entColliderOff ? *(void **)(o + g_entColliderOff) : NULL;   /* the two collider profiles */
     trace_props(o, props, sizeof props);
-    if (object && g_okCrushInfo && g_entPatherOff) { CrushInfo ci; crush_text(&ci, crush_answer(f, o, &ci), what, sizeof what); } else snprintf(what, sizeof what, "%s", ent_kind(o));
+    if (object && g_okCrushInfo && g_entPatherOff) { CrushInfo ci = { 0 }; crush_text(&ci, crush_answer(f, o, &ci), what, sizeof what); } else snprintf(what, sizeof what, "%s", ent_kind(o));
     if (code == 0) snprintf(res, sizeof res, fromOther ? "left to the fauna's own contact step" : "left to the other entity's own contact step");
     else if (code == 1) snprintf(res, sizeof res, "NO contact pair built (%s)", tfo == 0 && tof == 0 ? "the collider filter says no both ways"
                                  : tfo == 1 || tof == 1 ? "the filter passes one way: stopped by the resting rule or the link test" : "filter not asked");
@@ -714,7 +714,7 @@ static uint8_t fx_vol_hit(void *ctx, void *shape, void *probe, void *xform, void
                                                                      fence, crate, tree... (as the engine's contact code tells them) */
             if (human || (object && g_contactObjects)) {
                 /* an object: only one the fauna's pather class can crush; every object while that rule is not readable */
-                CrushInfo ci; int let = 1;
+                CrushInfo ci = { 0 }; int let = 1;
                 if (object && g_okCrushInfo && g_entPatherOff) let = crush_answer(fauna, owner, &ci);
                 if (let) {
                     static int logged; static const uint8_t *last;                  /* a unit / object once in a row, 8 lines */

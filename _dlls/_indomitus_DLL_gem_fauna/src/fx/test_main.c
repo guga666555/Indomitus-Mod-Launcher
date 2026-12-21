@@ -67,6 +67,7 @@ int main(int argc, char **argv)
     ok &= find_soldier_flee();
     ok &= find_kill_credit();
     ok &= find_kill_stats();
+    ok &= find_vault();
     ok &= find_fsm_weapons();
     {   /* 0.15.2: the two hooked entries must be relocatable (install_jmp5 refuses otherwise) */
         int a = prologue_len(g_fwAiming), r = prologue_len(g_fwRequest);
