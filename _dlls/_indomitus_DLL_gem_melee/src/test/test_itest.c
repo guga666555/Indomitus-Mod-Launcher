@@ -29,9 +29,13 @@ extern void pf_stub_a2(void);
 extern void pf_stub_w(void);
 extern void pf_stub_p(void);
 extern void pf_stub_x(void);
+extern void ms_ray_ok(void);
+extern void pk_pick(void), pk_s1(void), pk_s2(void), pk_s3(void), pk_geom(void);   /* 0.1.47 blow probe */                                  /* gem_melee 0.1.45: H5 stub target */
 int pf_solve(uint8_t *firer, uint8_t *aim, void *a3, void *a4, uint8_t *outrec, void *a6);
 
 static char g_gm[MAX_PATH], g_tmp[MAX_PATH + 8], g_ini[MAX_PATH + 32];
+static int ray_on(void) { return GetPrivateProfileIntA("ShieldMelee", "Enabled", 0, g_ini) != 0; }
+static int pk_on(void) { return ray_on() && GetPrivateProfileIntA("ShieldMelee", "BlowProbe", 0, g_ini) ? 5 : 0; }   /* 0.1.47: blow probe, 5 code patches */   /* 0.1.45: H5 on in the shipped ini */
 static int  g_fail;
 
 static void fail(const char *fmt, ...)
@@ -420,6 +424,12 @@ static int target_check(void)
         { CORE_MOD_PEN,    "B solver call",           2, (const void *)pf_solve },
         { CORE_MOD_PEN,    "P try-loop head",         2, (const void *)pf_stub_p },
         { CORE_MOD_PEN,    "X exhausted clear call",  2, (const void *)pf_stub_x },
+        { CORE_MOD_STANCE, "H5 blow ray test",        4, (const void *)ms_ray_ok },
+        { CORE_MOD_STANCE, "P1 blow picker entry",    1, (const void *)pk_pick },
+        { CORE_MOD_STANCE, "P2 blow melee-tag call",  2, (const void *)pk_s1 },
+        { CORE_MOD_STANCE, "P3 blow hand-exclude call", 2, (const void *)pk_s2 },
+        { CORE_MOD_STANCE, "P4 blow hand-tag call",   2, (const void *)pk_s3 },
+        { CORE_MOD_STANCE, "P5 blow reach call",      2, (const void *)pk_geom },   /* FF 25 to a stub that does mov rax,imm64 = fn */
     };
     int good = 0, bad = 0, data = 0, unknown = 0;
     for (int i = 0; i < core_patch_count(); i++) {
@@ -430,6 +440,12 @@ static int target_check(void)
         if (w < 0) { unknown++; printf("  TARGET FAIL: %s %s: no expected target known\n", k_mname[e.mod], e.name ? e.name : "?"); continue; }
         const void *got = NULL; const char *why = NULL;
         if (k[w].how == 1) { if (e.kind != CORE_PATCH_CODE || !(got = abs_at(e.now))) why = "not an FF 25 absolute jump"; }
+        else if (k[w].how == 4) {
+            const uint8_t *s4 = e.kind == CORE_PATCH_CODE ? (const uint8_t *)abs_at(e.now) : NULL;
+            if (!s4) why = "not an FF 25 absolute jump";
+            else if (s4[7] != 0x48 || s4[8] != 0xB8) why = "stub has no mov rax,imm64";
+            else got = *(const void *const *)(s4 + 9);
+        }
         else if (k[w].how == 2) {
             if (e.kind != CORE_PATCH_CODE || (e.now[0] != 0xE8 && e.now[0] != 0xE9)) why = "not a call / jmp rel32";
             else {
@@ -444,7 +460,7 @@ static int target_check(void)
         else good++;
     }
     printf("targets: %d entries lead to their gem_melee function, %d data, %d wrong, %d unknown\n", good, data, bad, unknown);
-    EXPECT(good == 25 + hull_patches() && data == 1 && !bad && !unknown, "target check: want 25 (+2 hull melee) entries on their function + 1 data entry (H4)");
+    EXPECT(good == 25 + hull_patches() + ray_on() + pk_on() && data == 1 && !bad && !unknown, "target check: want 25 (+2 hull melee, +1 H5) entries on their function + 1 data entry (H4)");
     return !bad && !unknown;
 }
 
@@ -475,7 +491,7 @@ static int run_install(const char *exe)
     EXPECT(stance_order_poll_state() == 1 && find_line(log, "[link] R4 flip detector: ", l, sizeof l) && strstr(l, "inputs: stance order poll on, "),
            "R4 attach line (stance_order_poll_state %d): %s", stance_order_poll_state(), l);
     /* the dry run has no loader lock, so no attach batch: one thread walk per code write (STARTUP_batch) */
-    char cw[160]; snprintf(cw, sizeof cw, "[core] code writes: %d with the other threads suspended, %d thread walks (one per write, no attach batch, ", 13 + hull_patches() - hull_ptr_patches(), 13 + hull_patches() - hull_ptr_patches());
+    char cw[160]; snprintf(cw, sizeof cw, "[core] code writes: %d with the other threads suspended, %d thread walks (one per write, no attach batch, ", 13 + hull_patches() - hull_ptr_patches() + ray_on() + pk_on(), 13 + hull_patches() - hull_ptr_patches() + ray_on() + pk_on());
     if (!find_line(log, cw, l, sizeof l)) {
         find_line(log, "[core] code writes:", l, sizeof l);
         fail("the code writes line: want 13 code writes with 13 thread walks (no attach batch in the dry run): %s", l[0] ? l : "(missing)");
@@ -506,10 +522,10 @@ static int run_install(const char *exe)
            nk[CORE_MOD_PEN][CORE_PATCH_CODE], other);
     int hx = hull_patches();                                     /* gem_melee 0.1.14: 0, or 2 on an exe whose selection code is recognised */
     int hp = hull_ptr_patches();                                 /* gem_melee 0.1.17: 10 aimer vtable slots; 0.1.18: + 3 shooter slots; 0.1.28: + the chassis halt slot */
-    EXPECT(total == 26 + hx && other == 0 && hp == 14 && (hx == 20 || hx == 22), "want 26 + 6 range call sites + 10 aimer slots + 3 shooter slots + 1 chassis halt slot (+2 hull melee selection hooks) written, 0 refused / failed");
+    EXPECT(total == 26 + hx + ray_on() + pk_on() && other == 0 && hp == 14 && (hx == 20 || hx == 22), "want 26 + 6 range call sites + 10 aimer slots + 3 shooter slots + 1 chassis halt slot (+2 hull melee selection hooks) written, 0 refused / failed");
     EXPECT(nk[CORE_MOD_CHASE][CORE_PATCH_PTR] == 3 + hp && nk[CORE_MOD_CHASE][CORE_PATCH_CODE] == 6 + hx - hp && nw[CORE_MOD_CHASE] == 9 + hx, "chase: want 3 (+10 aimer slots, +3 shooter slots, +1 chassis halt slot) PTR + 6 (+ hull melee) CODE");
-    EXPECT(nk[CORE_MOD_STANCE][CORE_PATCH_CODE] == 1 && nk[CORE_MOD_STANCE][CORE_PATCH_PTR] == 9 && nk[CORE_MOD_STANCE][CORE_PATCH_DATA] == 1,
-           "stance: want H1 (CODE) + 9 x H3 (PTR) + H4 (DATA)");
+    EXPECT(nk[CORE_MOD_STANCE][CORE_PATCH_CODE] == 1 + ray_on() + pk_on() && nk[CORE_MOD_STANCE][CORE_PATCH_PTR] == 9 && nk[CORE_MOD_STANCE][CORE_PATCH_DATA] == 1,
+           "stance: want H1 (+H5) (CODE) + 9 x H3 (PTR) + H4 (DATA)");
     EXPECT(nk[CORE_MOD_PEN][CORE_PATCH_CODE] == 6 && nw[CORE_MOD_PEN] == 6, "pen: want 6 CODE");
     const void *cc = (const void *)core_clock_ptr();
     EXPECT(cc && cc == stance_clock_ptr() && cc == chase_clock_ptr() && cc == pen_clock_ptr(), "the four clocks are not one pointer");
