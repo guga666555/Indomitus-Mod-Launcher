@@ -2488,13 +2488,13 @@ static void misc_test(void)
     /* a failed finder switches off only the features that need it */
     for (int f = 0; f < FE_N; f++) { g_feat[f].want = 1; g_feat[f].why = NULL; }
     g_ok[FD_HOVER] = 0; on = features_resolve();
-    CHECK(on == (BIT(FE_GUARD) | BIT(FE_PREVIEW) | BIT(FE_ZOOM) | BIT(FE_TOOLTIP) | NEWF));
+    CHECK(on == (BIT(FE_GUARD) | BIT(FE_PREVIEW) | BIT(FE_ZOOM) | BIT(FE_TOOLTIP) | NEWF | BIT(FE_COST)));
     g_ok[FD_HOVER] = 1; g_ok[FD_MOUSE] = 0; on = features_resolve();
     CHECK(on == (((1u << FE_N) - 1) & ~BIT(FE_ZOOM)));
     g_ok[FD_MOUSE] = 1; g_ok[FD_LINETEX] = 0; on = features_resolve();
     CHECK(on == (((1u << FE_N) - 1) & ~BIT(FE_LINETEX)));
     g_ok[FD_LINETEX] = 1; g_ok[FD_LIB] = 0; on = features_resolve();
-    CHECK(on == (((1u << FE_N) - 1) & ~BIT(FE_PREVIEW)));                             /* the guard does not need it */
+    CHECK(on == (((1u << FE_N) - 1) & ~(BIT(FE_PREVIEW) | BIT(FE_COST))));            /* the guard does not need it; 0.8: the cost line rides on the preview */
     g_ok[FD_LIB] = 1;
     /* 0.2: each new feature hangs on its own finder units only */
     g_ok[FD_ANYOF] = 0; CHECK(features_resolve() == (ALLF & ~(BIT(FE_ANYOF) | BIT(FE_MARKS)))); g_ok[FD_ANYOF] = 1;   /* the marks feed the any-of rule */
@@ -2504,7 +2504,11 @@ static void misc_test(void)
     /* 0.3: the new finder units */
     g_ok[FD_ROWPARSE] = 0; CHECK(features_resolve() == (ALLF & ~BIT(FE_MARKS))); g_ok[FD_ROWPARSE] = 1;               /* the ini [anyof] list keeps working */
     g_ok[FD_SECTION] = 0; CHECK(features_resolve() == (ALLF & ~(BIT(FE_SECTIONS) | BIT(FE_SECLABELS)))); g_ok[FD_SECTION] = 1;
-    g_ok[FD_SECLABEL] = 0; CHECK(features_resolve() == (ALLF & ~BIT(FE_SECLABELS))); g_ok[FD_SECLABEL] = 1;           /* bands without labels */
+    g_ok[FD_SECLABEL] = 0; CHECK(features_resolve() == (ALLF & ~(BIT(FE_SECLABELS) | BIT(FE_COST)))); g_ok[FD_SECLABEL] = 1;   /* bands without labels; 0.8: the cost line sets its texts the same way */
+    /* 0.8 */
+    g_ok[FD_COST] = 0; CHECK(features_resolve() == (ALLF & ~BIT(FE_COST))); g_ok[FD_COST] = 1;                         /* the preview keeps working */
+    g_feat[FE_COST].want = 0; CHECK(features_resolve() == (ALLF & ~BIT(FE_COST))); g_feat[FE_COST].want = 1;
+    g_feat[FE_PREVIEW].want = 0; CHECK(features_resolve() == (ALLF & ~(BIT(FE_PREVIEW) | BIT(FE_COST)))); g_feat[FE_PREVIEW].want = 1;
     g_feat[FE_TABS].want = 0; CHECK(features_resolve() == (ALLF & ~(BIT(FE_TABS) | BIT(FE_TABMARK) | BIT(FE_DOCS)))); g_feat[FE_TABS].want = 1;   /* tabs=0: the bands stay; mark + doctrines go */
     g_feat[FE_DOCS].want = 0; CHECK(features_resolve() == (ALLF & ~BIT(FE_DOCS))); g_feat[FE_DOCS].want = 1;                    /* 0.4: doctrines=0 takes nothing else along */
     g_feat[FE_SECTIONS].want = g_feat[FE_SECLABELS].want = 0; CHECK((features_resolve() & (BIT(FE_TABS) | BIT(FE_TABMARK) | BIT(FE_DOCS))) == (BIT(FE_TABS) | BIT(FE_TABMARK) | BIT(FE_DOCS)));
@@ -2524,7 +2528,7 @@ static void misc_test(void)
     g_ok[FD_LIBDRAW] = 0; CHECK(features_resolve() == (ALLF & ~BIT(FE_TOGGLE))); g_ok[FD_LIBDRAW] = 1;
     g_ok[FD_HINT] = 0; CHECK((features_resolve() & NEWF) == NEWF); g_ok[FD_HINT] = 1;   /* a stage-1 finder does not take them down */
     g_feat[FE_HIGHLIGHT].want = 0; on = features_resolve();
-    CHECK(on == (BIT(FE_GUARD) | BIT(FE_PREVIEW) | BIT(FE_ZOOM) | BIT(FE_TOOLTIP) | NEWF));  /* ini highlight=0 takes glow / lines along */
+    CHECK(on == (BIT(FE_GUARD) | BIT(FE_PREVIEW) | BIT(FE_ZOOM) | BIT(FE_TOOLTIP) | NEWF | BIT(FE_COST)));  /* ini highlight=0 takes glow / lines along */
     /* every slot's features are known features and every feature with hooks has a lifetime hook */
     for (int i = 0; i < N_HOOKS; i++) CHECK(g_hooks[i].feats && !(g_hooks[i].feats >> FE_N));
     printf("  ok: a failed finder disables only the features that need it (stage 1, the six 0.2 finder units, the three 0.3 units); any-of with no name and no marks = off\n");
@@ -2602,6 +2606,8 @@ static const Ref g_ref1069[] = {   /* call_to_arms.exe 1.069, PE timestamp 6AFC6
     { "dlg.hitFlags", 0x4C }, { "panel.layout(ePanel)", 0x110 },
     { "vtable eStaticText", 0x105E568 }, { "eStaticText::SetText", 0xD4240 }, { "eDialog::GetPreferredSize", 0xABD600 }, { "staticText.text", 0x78 },
     { "eDialog::LayoutInit", 0xABC660 }, { "dlg.textStyle", 0x100 },          /* fix round of Dec 12 2026: own disassembly (eDialog vtable slot 19) */
+    /* 0.8 (own disassembly of 1.069: GetCost, the cost / cp keyword parser exe+0xD4F450, the unit totals exe+0xD4FC40, the buy card ctor exe+0xEED10) */
+    { "eUnit::GetCost", 0xD50820 }, { "unit.cost", 0x910 }, { "unit CP read (buy card ctor)", 0xEEE43 }, { "unit.cpTotal", 0x3C0 },
 };
 #define N_REF ((int)(sizeof g_ref1069 / sizeof g_ref1069[0]))
 
@@ -2957,8 +2963,8 @@ static int finder_test(const char *path, int expectNone)
         mOk &= only_fails(FD_SECTION, BIT(FE_SECTIONS) | BIT(FE_SECLABELS), "ePanel[30] hooked by another dll:"); poke(V_PANEL, SL_DRAW, sv);
         if (hit) { was = mut(hit + 8, 0x02); mOk &= only_fails(FD_SECTION, BIT(FE_SECTIONS) | BIT(FE_SECLABELS), "eDialog::DialogAt mouse-target test, one byte changed:"); mut(hit + 8, was); } else mOk = 0;
         sv = V_STEXT[SL_SETTEXT]; poke(V_STEXT, SL_SETTEXT, (void *)E_TREE_CLOSE);
-        mOk &= only_fails(FD_SECLABEL, BIT(FE_SECLABELS), "eStaticText[25] holding other engine code:"); poke(V_STEXT, SL_SETTEXT, sv);
-        if (mOk) { was = mut(gp + 15, 0x28); mOk &= only_fails(FD_SECLABEL, BIT(FE_SECLABELS), "eDialog::GetPreferredSize reading another field:"); mut(gp + 15, was); }
+        mOk &= only_fails(FD_SECLABEL, BIT(FE_SECLABELS) | BIT(FE_COST), "eStaticText[25] holding other engine code:"); poke(V_STEXT, SL_SETTEXT, sv);
+        if (mOk) { was = mut(gp + 15, 0x28); mOk &= only_fails(FD_SECLABEL, BIT(FE_SECLABELS) | BIT(FE_COST), "eDialog::GetPreferredSize reading another field:"); mut(gp + 15, was); }
         /* the soft finder of the text style field: wrong = the check is off (0), no finder unit and no feature goes */
         {
             uint8_t *li = g_base + found_v("eDialog::LayoutInit");
@@ -3018,6 +3024,7 @@ static int ini_test(const char *file)
     read_ini();
     for (int f2 = 0; f2 < FE_N; f2++) printf("  %-24s %-18s want=%d\n", g_feat[f2].name, g_feat[f2].key, g_feat[f2].want);
     printf("  inspector=\"%s\"\n", g_inspectorName);
+    printf("  unit_cost=%d cost_panel=\"%s\" cost_mp=\"%s\" cost_cp=\"%s\"\n", ini_int("unit_cost", -1), g_costPanel, g_costMp, g_costCp);   /* 0.8 */
     printf("  zoom: modifier %s, min %d%% max %d%% step %d%% delay %u ms remember %d\n", g_zoomKeyLabel, (int)(g_zoomMin * 100 + 0.5), (int)(g_zoomMax * 100 + 0.5),
            (int)((g_zoomStep - 1) * 100 + 0.5), g_zoomDelayMs, g_zoomRemember);
     printf("  highlight_frame=%d glow_widget=\"%s\" line_texture=\"%s\" line_texture_check=%d line_color=%08X line_to_researched=%d\n",
@@ -3052,6 +3059,7 @@ static int ini_test(const char *file)
              g_zoomDelayMs == 150 && g_zoomRemember == 1 && g_hlFrame == 1 && !strcmp(g_glowName, "rp_glow") && !strcmp(g_lineTexName, "progress_line_selected") &&
              g_lineColor == 0xFFFFFFFF && g_maxNames == 4 && !strcmp(g_reqPrefix, "\nRequires: ") && !strcmp(g_reqSep, ", ") && !strcmp(g_reqMore, ", +%d more") &&
              !strcmp(g_inspectorName, "inspector") &&
+             ini_int("unit_cost", 0) == 1 && !strcmp(g_costPanel, "unit_cost") && !strcmp(g_costMp, "unit_cost_mp") && !strcmp(g_costCp, "unit_cost_cp") &&   /* 0.8 */
              g_nNoLines == 2 && no_lines_key("sm_squad_tac_pod(sm)") && no_lines_key("sm_predator_thunderhawk") && !no_lines_key("sm_deepstrike_term_tac_sb") &&
              !no_lines_key("sm_landspeeder_hb_rocketpods") && !no_lines_key("sm_squad_tac(sm)");   /* 0.5 */
     for (int f2 = 0; f2 < FE_N; f2++) ok = ok && (g_feat[f2].want || f2 == FE_SECTIONS || f2 == FE_SECLABELS);
@@ -3093,6 +3101,89 @@ static int ini_test(const char *file)
     return !ok;
 }
 
+/* ==================================================================================== */
+/* 0.8: unit cost line                                                                  */
+/* ==================================================================================== */
+static int c_vis;
+static void cf_vis(void *d) { (void)d; c_vis++; }
+static void cf_settext(void *d, const MsString *s) { snprintf((char *)d + F_TEXT, 0x80, "%.*s", (int)s->size, ms_data(s)); }
+static float cf_getcost(void *unit, void *squad)
+{
+    if (squad) return -1.0f;                                   /* the line asks for the card price: squad NULL */
+    const char *n = unit;
+    return !strcmp(n, "u_tank") ? 850.0f : !strcmp(n, "u_done") ? 212.5f : 0.0f;
+}
+static const char *c_txt(const uint8_t *t) { return (const char *)t + F_TEXT; }
+
+static void cost_test(void)
+{
+    printf("== 0.8: unit cost line ==\n");
+    set_fake_layout(); g_on[FE_PREVIEW] = g_on[FE_COST] = 1; g_verbose = 0;
+    static const uint32_t ev1069[4] = { 0x46A, 0xFB8, 0xFD4, 0x101F };
+    memcpy(g_libEngineEvents, ev1069, sizeof ev1069); EV_SCENE_UNLOAD = 0xFB8; EV_SCENE_READY = 0x101F;
+    g_libStart = pf_start; g_libClear = pf_clear; g_libCtx = pf_ctx; g_showTemplate = pf_show; g_setChecked = pf_setchecked;
+    g_findChild = uf_find_child; g_tagFromStr = fk_tag; g_tagDtor = fk_tagdtor; g_configLookup = pf_lookup; g_dialogOnEvent = pf_dialog_event;
+    o_treeBind = fk_any; o_treeNotify = pf_notify; o_libEvent = pf_event; o_iconDisabled = pf_disabled; o_iconStateMap = fk_frames;
+    o_treeClose = fk_any; o_treeDtor = fk_any;
+    g_stSetText = cf_settext; g_getCost = cf_getcost; O_UNIT_CP = 48;
+    fake_vt_other[SL_VISCHANGED] = (void *)cf_vis; fake_vt_stext[SL_VISCHANGED] = (void *)cf_vis;
+    strcpy(g_inspectorName, "inspector"); strcpy(g_costPanel, "unit_cost"); strcpy(g_costMp, "unit_cost_mp"); strcpy(g_costCp, "unit_cost_cp");
+    char k[64];
+    strcpy(k, "u_tank"); *(float *)((uint8_t *)pf_lookup(k) + 48) = 12.0f;     /* the templates' total CP */
+    strcpy(k, "u_done"); *(float *)((uint8_t *)pf_lookup(k) + 48) = -5.0f;     /* an officer giving CP */
+
+    uint8_t *tree = calloc(1, 0x400), *units = calloc(1, 0x400), *view = calloc(1, 0x400), *prep = calloc(1, 0x400), *insp = calloc(1, 0x400);
+    uint8_t *pn = calloc(1, 0x400), *mp = calloc(1, 0x400), *cp = calloc(1, 0x400);
+    VT(tree) = fake_vt_tree; VT(units) = fake_vt_other; VT(view) = fake_vt_view; VT(prep) = fake_vt_lib; VT(insp) = fake_vt_lib;
+    VT(pn) = fake_vt_other; VT(mp) = fake_vt_stext; VT(cp) = fake_vt_stext;
+    PTR(tree, F_UNITS) = units; PTR(tree, F_OWNER) = view; PTR(view, F_VIEW_PREP) = prep; U8(insp, F_LIB_READY) = 1;
+    u_nKids = 0; u_add("inspector", insp); u_add("unit_cost", pn); u_add("unit_cost_mp", mp); u_add("unit_cost_cp", cp);
+    U32(pn, F_FLAGS) = 2;                                                    /* shown, as a layout without <Visible false> has it */
+    static FakeIcon fi[3]; const char *none[] = { 0 };
+    uint8_t *iu = mk_icon(&fi[0], units, "u_tank", ST_LOCKED, 1, none, 0);
+    uint8_t *ir = mk_icon(&fi[1], units, "u_done", ST_RESEARCHED, 1, none, 0);
+    uint8_t *it = mk_icon(&fi[2], units, "tech_x", ST_LOCKED, 0, none, 0);
+
+    hk_tree_bind(tree, 0, 0, 0);
+    CHECK(g_pv.bound && g_cost.panel == pn && g_cost.mp == mp && g_cost.cp == cp && !dlg_visible(pn));
+    uint8_t click[0x40]; memset(click, 0, sizeof click); U32(click, EV_ID) = TREE_ICON_TOGGLE;
+    PTR(click, EV_SENDER) = iu; hk_tree_notify(tree, click, 0, 0);
+    CHECK(dlg_visible(pn) && !strcmp(c_txt(mp), "850") && !strcmp(c_txt(cp), "12"));
+    PTR(click, EV_SENDER) = ir; hk_tree_notify(tree, click, 0, 0);
+    CHECK(dlg_visible(pn) && !strcmp(c_txt(mp), "212.5") && !strcmp(c_txt(cp), "-5"));
+    int v0 = c_vis; PTR(click, EV_SENDER) = iu; hk_tree_notify(tree, click, 0, 0);
+    CHECK(dlg_visible(pn) && c_vis == v0 + 2);                               /* hidden + shown again: the strip is laid out for the new texts */
+    PTR(click, EV_SENDER) = it; hk_tree_notify(tree, click, 0, 0);
+    CHECK(!dlg_visible(pn));                                                 /* a tech node: no line */
+    printf("  ok: locked unit -> \"850\" MP / \"12\" CP; researched -> \"212.5\" / \"-5\"; tech node hides the line; the strip is hidden + shown on each change\n");
+
+    /* a text whose LayoutInit has not run: no SetText, the line stays hidden */
+    O_DLG_STYLE = F_STYLE; PTR(mp, F_STYLE) = NULL; PTR(cp, F_STYLE) = (uint8_t *)cp; g_quiet = 1;
+    PTR(click, EV_SENDER) = iu; hk_tree_notify(tree, click, 0, 0);
+    CHECK(!dlg_visible(pn)); g_quiet = 0; O_DLG_STYLE = 0;
+    /* the switch off: nothing touched */
+    g_on[FE_COST] = 0; U32(pn, F_FLAGS) = 0; v0 = c_vis;
+    PTR(click, EV_SENDER) = ir; hk_tree_notify(tree, click, 0, 0);
+    CHECK(!dlg_visible(pn) && c_vis == v0);
+    g_on[FE_COST] = 1;
+    /* a layout without the strip (or with a picture where a text should be): one log line, the preview unaffected */
+    hk_tree_close(tree, 0, 0, 0); CHECK(!g_cost.panel);
+    VT(cp) = fake_vt_pic; g_quiet = 1; hk_tree_bind(tree, 0, 0, 0); g_quiet = 0;
+    CHECK(g_pv.bound && !g_cost.panel);
+    int sh = p_shows; PTR(click, EV_SENDER) = iu; hk_tree_notify(tree, click, 0, 0);
+    CHECK(p_shows == sh + 1 && !dlg_visible(pn));
+    hk_tree_close(tree, 0, 0, 0); VT(cp) = fake_vt_stext;
+    u_del("unit_cost"); g_quiet = 1; hk_tree_bind(tree, 0, 0, 0); g_quiet = 0; CHECK(g_pv.bound && !g_cost.panel);
+    hk_tree_close(tree, 0, 0, 0);
+    /* number format */
+    char b[24];
+    cost_fmt(0.0f, b, sizeof b); CHECK(!strcmp(b, "0")); cost_fmt(1249.96f, b, sizeof b); CHECK(!strcmp(b, "1250"));
+    cost_fmt(-0.5f, b, sizeof b); CHECK(!strcmp(b, "-0.5")); cost_fmt(2.26f, b, sizeof b); CHECK(!strcmp(b, "2.3"));
+    volatile float zero = 0.0f; float nan = zero / zero; cost_fmt(nan, b, sizeof b); CHECK(!strcmp(b, "?")); cost_fmt(3.0e9f, b, sizeof b); CHECK(!strcmp(b, "?"));
+    printf("  ok: texts not initialised = line hidden; unit_cost=0 touches nothing; a layout without the strip keeps the preview; number format\n");
+    g_on[FE_PREVIEW] = g_on[FE_COST] = 0;
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -3116,6 +3207,7 @@ int main(int argc, char **argv)
     doc_test();
     misc_test();
     ini03_test();
+    cost_test();
     printf(g_fail ? "LOGIC FAILED: %d check(s)\n" : "LOGIC OK\n", g_fail);
     return g_fail != 0;
 }

@@ -49,6 +49,8 @@ static Feature g_feat[FE_N] = {
     [FE_TABMARK]   = { "active tab mark",       "tab_active",       0, FE_TABS, 1, 0, NULL },
     /* 0.4: nothing new from the engine (buttons, scroll and sizes are the tabs' finder units) */
     [FE_DOCS]      = { "doctrine buttons",      "doctrines",        0, FE_TABS, 1, 0, NULL },
+    /* 0.8: rides on the preview's click; texts set with the section labels' eStaticText::SetText */
+    [FE_COST]      = { "unit cost line",        "unit_cost",        BIT(FD_DIALOG) | BIT(FD_SECLABEL) | BIT(FD_COST), FE_PREVIEW, 1, 0, NULL },
 };
 
 /* ------------------------------------------------------------------------------------ */
@@ -356,6 +358,10 @@ static void read_ini(void)
     g_feat[FE_SECLABELS].want = ini_int("section_labels", 0) != 0;
     g_feat[FE_TABMARK].want   = ini_int("tab_active", 1) != 0;
     g_feat[FE_DOCS].want      = ini_int("doctrines", 1) != 0;
+    g_feat[FE_COST].want      = ini_int("unit_cost", 1) != 0;
+    ini_str("cost_panel", "unit_cost", g_costPanel, sizeof g_costPanel); if (!g_costPanel[0]) strcpy(g_costPanel, "unit_cost");
+    ini_str("cost_mp", "unit_cost_mp", g_costMp, sizeof g_costMp); if (!g_costMp[0]) strcpy(g_costMp, "unit_cost_mp");
+    ini_str("cost_cp", "unit_cost_cp", g_costCp, sizeof g_costCp); if (!g_costCp[0]) strcpy(g_costCp, "unit_cost_cp");
     ini_str("inspector", "inspector", g_inspectorName, sizeof g_inspectorName);
     if (!g_inspectorName[0]) strcpy(g_inspectorName, "inspector");
     zm_read_ini();
@@ -534,6 +540,7 @@ static void install(const wchar_t *exeName, const wchar_t *exePath)
         else if (f == FE_TABS) snprintf(st, sizeof st, "ON (%d army line(s); buttons rt_tab_1..rt_tab_%d; row pitch %s)", g_nTabLists, MAX_TABS, g_tabPitchIni ? "from the ini" : "icon height + IconGap");
         else if (f == FE_TOGGLE) snprintf(st, sizeof st, "ON (button rt_preview_toggle; starts %s)", g_pvHidden ? "hidden" : "shown");
         else if (f == FE_BG) snprintf(st, sizeof st, "ON (widget %s<army>)", g_bgPrefix);
+        else if (f == FE_COST) snprintf(st, sizeof st, "ON (strip \"%s\", texts \"%s\" / \"%s\"; unit CP field +0x%X)", g_costPanel, g_costMp, g_costCp, O_UNIT_CP);
         else snprintf(st, sizeof st, "ON");
         logf_("%-28s %s", g_feat[f].name, st);
         if (!g_on[f] && g_feat[f].want && !g_feat[f].found) log_failed_finders(f);

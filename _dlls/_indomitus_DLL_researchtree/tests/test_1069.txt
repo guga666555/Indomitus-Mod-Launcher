@@ -1,4 +1,4 @@
-GEM ResearchTree 0.4 offline logic test (fake objects, no engine code)
+GEM ResearchTree 0.8 offline logic test (fake objects, no engine code)
 == zoom ==
   ok: zoom level maths (step, 100% stop, limits, rounding)
   ok: tree opens at 100%: captured, nothing changed (zoom 100%, scroll 0,0)
@@ -15,6 +15,7 @@ GEM ResearchTree 0.4 offline logic test (fake objects, no engine code)
   ok: a notch 60 ms later was dropped, one 160 ms later applied (zoom 132%, scroll 217,224)
   ok: feature off = the hook passes the wheel through
 == path highlight / glow / lines / tooltip ==
+limit frames: GEM UnitHistory 0.31+ (GemUH_LimitKind) not loaded - research icons show no limit
   path walk of u_d: u_a, u_b, u_x, u_c, u_d (deepest first; researched root ends it; icon-less prerequisite skipped)
   highlight, glow and line switching checked (path of u_d: 5 icons, 6 lines; rebuilt line re-switched; texture and colour restored)
   tooltip u_d: [Research previous unit to unlock\nRequires: Unit u_a with a long display name, Unit u_b with a long display name, Unit u_x with a long display name, Unit u_c with a long display name]
@@ -22,12 +23,20 @@ GEM ResearchTree 0.4 offline logic test (fake objects, no engine code)
   tooltip u_d, duplicate name: [Research previous unit to unlock\nRequires: Unit u_a with a long display name, Unit u_b with a long display name, Unit u_c with a long display name]
   tooltip upgrade: [Research previous unit to unlock\nRequires: Unit u_a with a long display name]
   tooltip text checked (max names, duplicate names, non-unit node, icon-less prerequisite, engine strings freed)
+tooltip: language texts: requires yes, any-of yes, more yes
+tooltip: gem_rt_more must hold exactly one %d - the ini's text is used
+tooltip: language texts: requires yes, any-of yes, more no (ini)
+tooltip: language texts: requires no (ini), any-of no (ini), more no (ini)
+  tooltip words from the language files (0.7): checked
+== limit frames (0.6) ==
+  knight (rare) purple, land raider (limited) gold, tactical none: OK
 == preview + library guard ==
-library guard: library 0000026D40A93470 was never started - event 0xFB8 not passed to it (would have crashed)
+library guard: library 000001EA20E05AE0 was never started - event 0xFB8 not passed to it (would have crashed)
   ok: guard keeps the 4 engine events (0x46A 0xFB8 0xFD4 0x101F) away from an unstarted library only
   ok: click before the scene is ready is shown when it becomes ready
   ok: researched icon = preview only; non-unit node clears; foreign senders untouched
   ok: IsDisabled / StateMap hooks; feature off = pass-through
+limit frames: GEM UnitHistory 0.31+ (GemUH_LimitKind) not loaded - research icons show no limit
   ok: merged StateMap hook: original, researched look, highlight
 research preview: the tree layout has no "inspector" multiplayer library (DynamicCampaignResearchTree.xml)
 == 0.2: [tabs] / [anyof] lines, tab row -> scroll ==
@@ -61,8 +70,10 @@ research preview: the tree layout has no "inspector" multiplayer library (Dynami
   ok: predicates: ticked counts for PrereqsMet only, not affordable = false, feature off / other army / not listed / bad data -> the engine's answer
   ok: first paint: only the listed, locked icon with a researched prerequisite goes 3 -> 2 (state 4, researched and all-of icons untouched)
 any-of: ig names with no icon in the tree (ignored): u_not_in_tree
+limit frames: GEM UnitHistory 0.31+ (GemUH_LimitKind) not loaded - research icons show no limit
   path of u_x (any of u_p1 [100 + u_a 5 = 105], u_p2 [50 + u_q 30 + u_a 5 = 85]): u_a, u_q, u_p2, u_x - only the cheaper parent
   ok: any-of walk: cheapest missing parent, a tie = the first listed, a researched parent ends it; all-of units unchanged
+tooltip: language texts: requires no (ini), any-of no (ini), more no (ini)
   tooltip u_x: [Research previous unit to unlock\nRequires any of: Unit u_p1 with a long display name, Unit u_p2 with a long display name]
   tooltip u_one: [Research previous unit to unlock\nRequires: Unit u_a with a long display name, Unit u_b with a long display name]
 == 0.3: ";any" marks - the mark reader (marks_read) ==
@@ -145,6 +156,9 @@ any-of: ig names with no icon in the tree (ignored): u_not_in_tree
       doctrines=0 / no usable [doctrines] line = doctrine buttons off, the tabs stay; a new ini read forgets the selections
   ok: sections 0..2, tab_active_line 0..90, margin -1..4096, label offsets +-4096; a bad number / widget id / format = the default (logged);
       any_of_marks=0 with an empty [anyof] = any-of off; sections=2 = no labels; sections without a [tabs] line = off
+== 0.8: unit cost line ==
+  ok: locked unit -> "850" MP / "12" CP; researched -> "212.5" / "-5"; tech node hides the line; the strip is hidden + shown on each change
+  ok: texts not initialised = line hidden; unit_cost=0 touches nothing; a layout without the strip keeps the preview; number format
 LOGIC OK
 == call_to_arms.exe (timestamp 6AFC6D57, mapped at 0000000140000000) ==
   finder units:
@@ -178,7 +192,8 @@ LOGIC OK
     research file row parser       ok
     section band widgets           ok
     section label widgets          ok
-  found (182 values), checked against the 1.069 reference:
+    unit price                     ok
+  found (186 values), checked against the 1.069 reference:
     vtable ResearchTree                exe+0x1029E10  = spec
     vtable ResearchIcon                exe+0x1029828  = spec
     vtable ResearchLine                exe+0x1029B50  = spec
@@ -359,18 +374,22 @@ LOGIC OK
     eStaticText::SetText               exe+0xD4240    = spec
     eDialog::GetPreferredSize          exe+0xABD600   = spec
     staticText.text                    0x78           = spec
+    eUnit::GetCost                     exe+0xD50820   = spec
+    unit.cost                          0x910          = spec
+    unit CP read (buy card ctor)       exe+0xEEE43    = spec
+    unit.cpTotal                       0x3C0          = spec
     eDialog::LayoutInit                exe+0xABC660   = spec
     dlg.textStyle                      0x100          = spec
   texts: loc prefix "main_menu2/dynamic_campaign/", vanilla line texture "/interface/pages/main/dynamic_campaign/progress_line"
   locked hint key: "main_menu2/dynamic_campaign/noAdjacent"
   vtable slots compared with the signature matches: 61, all holding the engine function: yes
-  features that would be ON: 0x1FFFF of 0x1FFFF
-  pre-hooked pass (14 slots swapped by a foreign pointer before the finders ran): every unit ok: yes, same 182 values: yes, slots seen as foreign: 14
+  features that would be ON: 0x3FFFF of 0x3FFFF
+  pre-hooked pass (14 slots swapped by a foreign pointer before the finders ran): every unit ok: yes, same 186 values: yes, slots seen as foreign: 14
 hooks (slot <- what it held, chained): tree[0] dtor <- engine, tree[62] Close <- engine, icon[73] IsDisabled <- engine, icon[86] StateMap <- engine, icon[74] LockedHint <- engine, library[1] OnEvent <- rt_test.exe, panelayout[4] Arrange <- engine, library[30] Draw <- rt_test.exe, tree[34] Notify <- engine, tree[30] Draw <- engine, tree[69] Bind <- engine, pane[51] OnMouseWheel <- engine, tree[19] LayoutInit <- engine
   hook install on the mapped vtables: 13 slots swapped, originals = the engine functions (library[1] and library[30] = the foreign hook): yes
   a slot holding other engine code is refused, only the zoom goes off: yes
   finders with that slot wrong: only "tree scroll pane" fails: yes
-  research load call exe+0x431FFE repointed outside the exe before the finders ran (as gem_campaignlink does): every unit ok: yes, same 182 values: yes, features 0x1FFFF
+  research load call exe+0x431FFE repointed outside the exe before the finders ran (as gem_campaignlink does): every unit ok: yes, same 186 values: yes, features 0x3FFFF
   that call pointing at other engine code: only "army played" fails: yes
   Research::Afford(resources, cost) called on 10 cases + NaN: resources >= cost for all four values: yes
   any-of entry hooks on the mapped image: PrereqsMet exe+0xE2480 and CanResearchNow exe+0xE2210 start with jmp -> thunk page 000000013FFF0000; trampolines = mov [rsp+8],rbx + jmp entry+5: yes
@@ -398,17 +417,17 @@ hooks (slot <- what it held, chained): tree[0] dtor <- engine, tree[62] Close <-
     ePictureDialog[16] holding other engine code:              only "section band widgets" fails, features off 0x6000: yes
     ePanel[30] hooked by another dll:                          only "section band widgets" fails, features off 0x6000: yes
     eDialog::DialogAt mouse-target test, one byte changed:     only "section band widgets" fails, features off 0x6000: yes
-    eStaticText[25] holding other engine code:                 only "section label widgets" fails, features off 0x4000: yes
-    eDialog::GetPreferredSize reading another field:           only "section label widgets" fails, features off 0x4000: yes
+    eStaticText[25] holding other engine code:                 only "section label widgets" fails, features off 0x24000: yes
+    eDialog::GetPreferredSize reading another field:           only "section label widgets" fails, features off 0x24000: yes
     eDialog::LayoutInit storing the style in another field:    the "LayoutInit has run" check is off (0), nothing else changes: yes
     eDialog::LayoutInit testing another field:                 the "LayoutInit has run" check is off (0), nothing else changes: yes
     the text refresh reading another field:                    the "LayoutInit has run" check is off (0), nothing else changes: yes
     the text refresh calling another slot:                     the "LayoutInit has run" check is off (0), nothing else changes: yes
     eDialog::LayoutInit not starting where eDialog[19] points: the "LayoutInit has run" check is off (0), nothing else changes: yes
   every case switched off only its own feature: yes; image restored, every finder unit ok again: yes
-selected-line texture /interface/pages/main/dynamic_campaign/progress_line_selected = mods\Invictus_DEV\resource\interface\pages\main\dynamic_campaign\progress_line_selected.tga
+selected-line texture /interface/pages/main/dynamic_campaign/progress_line_selected = mods\Invictus\resource\interface\pages\main\dynamic_campaign\progress_line_selected.tga
   line texture "/interface/pages/main/dynamic_campaign/progress_line_selected": ON
-    file: mods\Invictus_DEV\resource\interface\pages\main\dynamic_campaign\progress_line_selected.tga
+    file: mods\Invictus\resource\interface\pages\main\dynamic_campaign\progress_line_selected.tga
 ALL FOUND, all values as in the spec
 == call_to_arms_server.exe (timestamp 6AFC6DAF, mapped at 0000000140000000) ==
   exe name gate: server -> one log line, nothing patched
@@ -487,7 +506,7 @@ any-of: unit_research_ig.set line 519: entry "hellhound" has the mark word insid
 OK: every research file reads as today (no marks = 0.2's result); the marked copy gives its marks; the four copies the game would not read
     to the end are reported with the line, the reason and the number of entries lost
 == ini as the dll reads it: src\gem_researchtree.ini ==
-  first line names "; GEM ResearchTree 0.4": yes
+  first line names "; GEM ResearchTree 0.8": yes
   enabled=1 log=1 console=0 verbose=1
   library guard            library_guard      want=1
   research tree preview    research_preview   want=1
@@ -506,7 +525,9 @@ OK: every research file reads as today (no marks = 0.2's result); the marked cop
   section labels           section_labels     want=0
   active tab mark          tab_active         want=1
   doctrine buttons         doctrines          want=1
+  unit cost line           unit_cost          want=1
   inspector="inspector"
+  unit_cost=1 cost_panel="unit_cost" cost_mp="unit_cost_mp" cost_cp="unit_cost_cp"
   zoom: modifier ctrl+wheel, min 40% max 150% step 20% delay 150 ms remember 1
   highlight_frame=1 glow_widget="rp_glow" line_texture="progress_line_selected" line_texture_check=1 line_color=FFFFFFFF line_to_researched=1
   tooltip_prefix="\nRequires: " tooltip_separator=", " tooltip_max_names=4 tooltip_more=", +%d more"
@@ -514,18 +535,19 @@ OK: every research file reads as today (no marks = 0.2's result); the marked cop
   any_of=1 any_of_marks=1: [anyof] 2 army line(s), 0 unit name(s) in all -> at start only the row parser is hooked; the predicates when the first ";any" mark is read
     [anyof] ig: 0 name(s), 0 skipped
     [anyof] tg: 0 name(s), 0 skipped
-  tabs=1 tab_row_pitch=0: [tabs] 2 army line(s)
-    [tabs] ig: Command=0 Support=10 Specialists=15 Squads=37 Emplacements=60 Vehicles=86 (0 skipped)
-    [tabs] tg: Command=0 Support=6 Specialists=11 Squads=24 Emplacements=33.5 Vehicles=47 (0 skipped)
+  tabs=1 tab_row_pitch=0: [tabs] 3 army line(s)
+    [tabs] ig: main_menu2/dynamic_campaign/gem_rt_tab_command=0 main_menu2/dynamic_campaign/gem_rt_tab_support=10 main_menu2/dynamic_campaign/gem_rt_tab_specialists=15 main_menu2/dynamic_campaign/gem_rt_tab_squads=37 main_menu2/dynamic_campaign/gem_rt_tab_emplacements=60 main_menu2/dynamic_campaign/gem_rt_tab_vehicles=86 (0 skipped)
+    [tabs] tg: main_menu2/dynamic_campaign/gem_rt_tab_command=0 main_menu2/dynamic_campaign/gem_rt_tab_support=6 main_menu2/dynamic_campaign/gem_rt_tab_specialists=11 main_menu2/dynamic_campaign/gem_rt_tab_squads=24 main_menu2/dynamic_campaign/gem_rt_tab_emplacements=33.5 main_menu2/dynamic_campaign/gem_rt_tab_vehicles=47 (0 skipped)
+    [tabs] sm: main_menu2/dynamic_campaign/gem_rt_tab_command=0 main_menu2/dynamic_campaign/gem_rt_tab_support=6 main_menu2/dynamic_campaign/gem_rt_tab_marines=11 main_menu2/dynamic_campaign/gem_rt_tab_terminators=30 main_menu2/dynamic_campaign/gem_rt_tab_dreadnoughts=34 main_menu2/dynamic_campaign/gem_rt_tab_vehicles=37 main_menu2/dynamic_campaign/gem_rt_tab_tanks=42 main_menu2/dynamic_campaign/gem_rt_tab_drop_pods=48 (0 skipped)
   preview_toggle=1 preview_start_hidden=0 hide label "main_menu2/dynamic_campaign/gem_rt_preview_hide" / "Hide preview", show label "main_menu2/dynamic_campaign/gem_rt_preview_show" / "Show preview"
   background=1 background_prefix="rt_bg_"
   sections=0 (mode 0) canvas "rt_sec_canvas" bands "rt_sec_<n>" backdrops "rt_secbg_<n>" top margin -1; section_labels=0 "rt_sec_label_<n>" at +12,+4
-  tab_active=1 tab_active_format="<c(ffd24a)>%s" tab_active_line=25
+  tab_active=1 tab_active_format="<c(80fc90)>%s" tab_active_line=25
   doctrines=1 zoom_hint_fit=1: [doctrines] 2 army/armies, 6 doctrine(s)
-    [doctrines] ig "Cadian": Specialists=17 Squads=39 Emplacements=60 Vehicles=86
-    [doctrines] ig "Krieg": Specialists=22 Squads=45 Emplacements=68 Vehicles=95
-    [doctrines] ig "Elysian": Specialists=27 Squads=51 Emplacements=74 Vehicles=103
-    [doctrines] ig "Steel Legion": Specialists=32 Squads=55 Emplacements=80 Vehicles=113
-    [doctrines] tg "Blood Pact": Specialists=13 Squads=24 Emplacements=33.5 Vehicles=47
-    [doctrines] tg "Death Guard": Specialists=18 Squads=28 Emplacements=40 Vehicles=58
+    [doctrines] ig "main_menu2/dynamic_campaign/gem_rt_doc_cadian": main_menu2/dynamic_campaign/gem_rt_tab_specialists=17 main_menu2/dynamic_campaign/gem_rt_tab_squads=39 main_menu2/dynamic_campaign/gem_rt_tab_emplacements=60 main_menu2/dynamic_campaign/gem_rt_tab_vehicles=86
+    [doctrines] ig "main_menu2/dynamic_campaign/gem_rt_doc_krieg": main_menu2/dynamic_campaign/gem_rt_tab_specialists=22 main_menu2/dynamic_campaign/gem_rt_tab_squads=45 main_menu2/dynamic_campaign/gem_rt_tab_emplacements=68 main_menu2/dynamic_campaign/gem_rt_tab_vehicles=95
+    [doctrines] ig "main_menu2/dynamic_campaign/gem_rt_doc_elysian": main_menu2/dynamic_campaign/gem_rt_tab_specialists=27 main_menu2/dynamic_campaign/gem_rt_tab_squads=51 main_menu2/dynamic_campaign/gem_rt_tab_emplacements=74 main_menu2/dynamic_campaign/gem_rt_tab_vehicles=103
+    [doctrines] ig "main_menu2/dynamic_campaign/gem_rt_doc_steel_legion": main_menu2/dynamic_campaign/gem_rt_tab_specialists=32 main_menu2/dynamic_campaign/gem_rt_tab_squads=55 main_menu2/dynamic_campaign/gem_rt_tab_emplacements=80 main_menu2/dynamic_campaign/gem_rt_tab_vehicles=113
+    [doctrines] tg "main_menu2/dynamic_campaign/gem_rt_doc_blood_pact": main_menu2/dynamic_campaign/gem_rt_tab_specialists=13 main_menu2/dynamic_campaign/gem_rt_tab_squads=24 main_menu2/dynamic_campaign/gem_rt_tab_emplacements=33.5 main_menu2/dynamic_campaign/gem_rt_tab_vehicles=47
+    [doctrines] tg "main_menu2/dynamic_campaign/gem_rt_doc_death_guard": main_menu2/dynamic_campaign/gem_rt_tab_specialists=18 main_menu2/dynamic_campaign/gem_rt_tab_squads=28 main_menu2/dynamic_campaign/gem_rt_tab_emplacements=40 main_menu2/dynamic_campaign/gem_rt_tab_vehicles=58
 OK: the shipped ini gives Guga's defaults for the stage 1 features, every switch on except the section bands + labels (0.4), [anyof] empty (any-of armed: the ";any" marks of the research file), the ig / tg sections with Support at the firesupport row, 4 ig + 2 tg doctrines with every row inside its own section

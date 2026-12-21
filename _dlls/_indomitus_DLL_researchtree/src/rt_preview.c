@@ -9,6 +9,8 @@
  * Library guard: a multiplayer library nobody started crashes the game on its first scene event (OnEvent uses the
  * render engine created by Start without a null check). The guard passes the 4 engine-using events of an engine-less
  * library to eDialog::OnEvent only.
+ * 0.8 unit cost line: a unit click also fills the layout's "unit_cost" strip (MP + CP, as the army page's buy card shows
+ * them; the card hides both while the unit is not researched). A node with no unit hides it.
  */
 static char g_inspectorName[64] = "inspector";
 
@@ -20,11 +22,63 @@ static struct {
 
 static void vcall(void *o, int slot) { ((ThisFn)VT(o)[slot])(o); }
 static int tg_hides(const uint8_t *lib);               /* rt_ui.c: the preview toggle has this library hidden */
+static void dlg_set_visible(uint8_t *d, int v);        /* rt_ui.c */
+static int dlg_text_ready(const uint8_t *d);           /* rt_ui.c */
+
+/* ---- 0.8 unit cost line ---- */
+static char g_costPanel[64] = "unit_cost", g_costMp[64] = "unit_cost_mp", g_costCp[64] = "unit_cost_cp";
+static struct { uint8_t *panel, *mp, *cp; } g_cost;
+
+/* a price as the cards print it: whole number, one decimal only when there is one */
+static void cost_fmt(float v, char *out, size_t n)
+{
+    if (!(v > -1.0e7f && v < 1.0e7f)) { snprintf(out, n, "?"); return; }   /* NaN / absurd */
+    int t = (int)(v * 10.0f + (v < 0 ? -0.5f : 0.5f));
+    if (t % 10 == 0) snprintf(out, n, "%d", t / 10);
+    else snprintf(out, n, "%s%d.%d", t < 0 ? "-" : "", (t < 0 ? -t : t) / 10, (t < 0 ? -t : t) % 10);
+}
 
 static uint8_t *find_child(void *dlg, const char *name)
 {
     MsString s; ms_view(&s, name, strlen(name));
     return g_findChild(dlg, &s);
+}
+
+/* the strip and its two texts (eStaticText) in the tree layout; none = no cost line (one log line) */
+static void cost_bind(uint8_t *tree)
+{
+    memset(&g_cost, 0, sizeof g_cost);
+    if (!g_on[FE_COST]) return;
+    uint8_t *pn = find_child(tree, g_costPanel), *mp = find_child(tree, g_costMp), *cp = find_child(tree, g_costCp);
+    if (!pn || pn == tree || !mp || !cp || VT(mp) != V_STEXT || VT(cp) != V_STEXT) {
+        LOG_CAPPED(2, "unit cost: the tree layout has no \"%s\" strip with the texts \"%s\" / \"%s\" - no cost line", g_costPanel, g_costMp, g_costCp);
+        return;
+    }
+    g_cost.panel = pn; g_cost.mp = mp; g_cost.cp = cp;
+    dlg_set_visible(pn, 0);                            /* nothing clicked yet */
+    VLOG(4, "unit cost: line bound (%s)", g_costPanel);
+}
+
+static int cost_text(uint8_t *t, const char *s)
+{
+    if (!dlg_text_ready(t)) return 0;
+    MsString m; ms_view(&m, s, strlen(s));
+    g_stSetText(t, &m);                                /* copies the text */
+    return 1;
+}
+
+/* a unit clicked: its MP and CP on the strip; no unit (a tech node, a key with no roster entry): strip hidden */
+static void cost_show(void *tpl)
+{
+    if (!g_on[FE_COST] || !g_cost.panel) return;
+    dlg_set_visible(g_cost.panel, 0);                  /* hidden while the texts change: showing it again relays the strip out */
+    if (!tpl) return;
+    char mp[24], cp[24];
+    float m = g_getCost(tpl, NULL), c = *(const float *)((const uint8_t *)tpl + O_UNIT_CP);
+    cost_fmt(m, mp, sizeof mp); cost_fmt(c, cp, sizeof cp);
+    if (!cost_text(g_cost.mp, mp) || !cost_text(g_cost.cp, cp)) { LOG_CAPPED(2, "unit cost: texts not initialised yet - line left hidden"); return; }
+    dlg_set_visible(g_cost.panel, 1);
+    VLOG(40, "unit cost: %s MP, %s CP", mp, cp);
 }
 
 static void pv_apply(void)
@@ -49,6 +103,7 @@ static void pv_unbind(const char *why)
 {
     if (!g_pv.tree) return;
     memset(&g_pv, 0, sizeof g_pv);
+    memset(&g_cost, 0, sizeof g_cost);
     VLOG(40, "research preview: inspector detached (%s)", why);
 }
 
@@ -65,6 +120,7 @@ static void pv_click(uint8_t *icon)
         g_tagDtor(tag);
     }
     g_pv.tpl = tpl; g_pv.clicked = 1; g_pv.pending = 1;
+    cost_show(tpl);                                    /* 0.8: shown at once, also while the preview is hidden or loading */
     pv_apply();
 }
 
@@ -89,6 +145,7 @@ static void pv_bind(uint8_t *tree)
     g_libCtx(insp, prep + O_LIB_CTX);                  /* same faction/army context as the campaign page inspector */
     g_pv.bound = 1;
     VLOG(40, "research preview: inspector bound (tree %p, library %p, scene ready %u)", (void *)tree, (void *)insp, U8(insp, O_LIB_READY));
+    cost_bind(tree);
     pv_apply();
 }
 

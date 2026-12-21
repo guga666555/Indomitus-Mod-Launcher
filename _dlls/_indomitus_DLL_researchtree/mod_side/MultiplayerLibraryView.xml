@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<Layout xmlns="http://www.digitalmindsoft.eu/xmllayout"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.digitalmindsoft.eu/xmllayout ../LayoutSchema.xsd"
+        version="1" skin="main_menu_skin">
+	<Content>
+		<PercentPanel direction="horizontal" placement="center" gap="8">
+			<Children>
+				<FrameView resource="/interface/skin/game/frame/window2" header="true">
+				<MinSize x="480"/>
+				<MaxSize x="540"/>
+					<HeaderContent>
+						<FlowPanel valign="center" halign="center">
+							<Children>
+								<StaticText id="unit_title">
+									<TextStyle value="x.e(shadow)f(serif)c(EAC981)s(25)b"/>
+								</StaticText>
+							</Children>
+						</FlowPanel>
+					</HeaderContent>
+					<Content>
+						<StackPanel>
+							<Insets top="0" bottom="16" left="16" right="16"/>
+							<Children>
+								<ListBox id="lb_entries"/>
+							</Children>
+						</StackPanel>
+					</Content>
+				</FrameView>
+				<FrameView percent="1.0" resource="/interface/skin/game/frame/window2" header="false">
+					<Content>
+						<StackPanel>
+							<Insets all="16"/>
+							<Children>
+								<StackPanel id="display">
+									<Children>
+										<StackPanel placement="center">
+											<!--<Children>
+												<PictureDialog  id="background_flag" zoomMode="fit" centerX="true" centerY="true" placement="center"/>
+											</Children>-->
+										</StackPanel>
+									</Children>
+								</StackPanel>
+								<!-- name over the 3D view: the engine adds the preview (library video background) to "display" after its XML children, so a title inside "display" was drawn under the video -->
+								<FlowPanel valign="top" halign="left">
+									<Insets all="16"/>
+									<Children>
+										<StaticText id="entry_title"  >
+											<Text textTransform="toUpper"/>
+											<TextStyle value="s(25)x.e(shadow)f(serif)b+c(EAC981)"/>
+										</StaticText>
+									</Children>
+								</FlowPanel>
+								<!-- GEM ResearchTree 0.8 / UnitHistory 0.48: price of the unit in the preview (MP, CP), top right; shown by the dlls -->
+								<FlowPanel valign="top" halign="right">
+									<Insets all="16"/>
+									<Children>
+										<FlowPanel id="unit_cost" direction="horizontal" valign="center" gap="4">
+											<Visible value="false"/>
+											<Children>
+												<StaticText id="unit_cost_mp">
+													<Text value="0"/>
+													<TextStyle value="x.e(shadow)s(20)f(techno)"/>
+												</StaticText>
+												<PictureDialog resource="/interface/pages/main/resource_mp" zoomMode="fit" centerY="true"/>
+												<PictureDialog resource="/interface/skin/game/frame/window/stripline" zoomMode="fit" centerY="true"/>
+												<StaticText id="unit_cost_cp">
+													<Text value="0"/>
+													<TextStyle value="x.e(shadow)s(20)f(techno)"/>
+												</StaticText>
+												<PictureDialog resource="/interface/pages/main/resource_cp" zoomMode="fit" centerY="true"/>
+											</Children>
+										</FlowPanel>
+									</Children>
+								</FlowPanel>
+							</Children>
+						</StackPanel>
+					</Content>
+				</FrameView>
+				<FrameView id="info" resource="/interface/skin/game/frame/window2" header="true">
+				<MinSize x="540"/>
+				<MaxSize x="540"/>
+					<HeaderContent>
+						<FlowPanel valign="center" halign="center">
+							<Children>
+								<StaticText>
+									<Text key="mp/unit_info/btn_tech"/>
+									<TextStyle value="x.e(shadow)f(serif)c(EAC981)s(25)b"/>
+								</StaticText>
+							</Children>
+						</FlowPanel>
+					</HeaderContent>
+					<Content>
+						<StackPanel id="pnl_info">
+							<Insets top="0" bottom="16" left="16" right="16"/>
+						</StackPanel>
+					</Content>
+				</FrameView>
+			</Children>
+		</PercentPanel>
+	</Content>
+</Layout>
