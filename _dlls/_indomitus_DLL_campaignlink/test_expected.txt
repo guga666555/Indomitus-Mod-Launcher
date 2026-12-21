@@ -315,6 +315,10 @@ the last battle's campaign session is gone: no campaign values outside a campaig
   relics: after a later battle never again; another game process: given again only when the army has no squad of that unit OK
   relics: a refused buy: resources as before, given up                           OK
   relics: the store keeps world, unit, state, process and squads of every relic  OK
+  0.33 reproduction: fourth win opens the first relic AFTER capture without a grant OK
+  0.34: inspection leaves point and session bytes intact, rejects enemies and active defence OK
+  0.34: unscouted first win on a seeded world awards the starting unit exactly once OK
+  0.34: reload preserves seed and claim without a duplicate squad                OK
   Chance=0: never a storm                                                        OK
   Chance=100, 2 battles, Gap=1, FirstBattle=3: storms over battles 3-4, 6-7, 9-10 ... OK
   the ini's default: a few storms a campaign, 2-3 battles each, none in the first two battles, a pause between two OK
@@ -328,5 +332,5 @@ the last battle's campaign session is gone: no campaign values outside a campaig
   defence, nothing else the enemy could attack: the storm is not applied         OK
   Storms=0: no storm                                                             OK
 ALL OK
-C:\Users\alex_\OneDrive\Desktop\Claude_Indomitus_Project\_tools\relic_56\CL\src\gem_campaignlink.ini: Lanes=1 | short 16 lanes / 10 points normal 21 lanes / 14 points long 24 lanes / 18 points verylong 33 lanes / 22 points unlimited 18 lanes / 12 points  OK
+src\gem_campaignlink.ini: Lanes=1 | short 16 lanes / 10 points normal 21 lanes / 14 points long 24 lanes / 18 points verylong 33 lanes / 22 points unlimited 18 lanes / 12 points  OK
   Worlds: Shuffle=1 Planets=1 Names=1 | types: agri 15 maps / 48 names forge 10 maps / 48 names hive 10 maps / 48 names | short 10 points in 7 systems normal 14 points in 9 systems long 18 points in 9 systems verylong 22 points in 9 systems unlimited 12 points in 4 systems | Storms=1 Chance=12 2-3 battles FirstBattle=2 Gap=2 | Conditions=1 Chance=20 Fortified=1 SupplyCache=1 CacheMP=300  OK

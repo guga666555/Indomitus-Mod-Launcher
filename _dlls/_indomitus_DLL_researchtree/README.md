@@ -1,5 +1,13 @@
 # GEM ResearchTree 0.4 (Dec 13 2026)
 
+## 0.8 (Dec 21 2026): unit price in the preview
+Alex: "Can we add the unit cost to the preview window for locked units".
+- A click on a unit node writes `<MP> [mp icon] | <CP> [cp icon]` into the strip `unit_cost` (texts `unit_cost_mp`,
+  `unit_cost_cp`) at the top right of the preview's 3D view (MultiplayerLibraryView.xml, copy in `mod_side`). Tech nodes
+  and an empty selection hide it. MP = eUnit::GetCost (the card's full price), CP = the unit's float at +0x3C0, both
+  found by signature. Ini `unit_cost`, `cost_panel`, `cost_mp`, `cost_cp`. UnitHistory 0.48 fills the same strip on the
+  army page. Offline ALL TESTS PASSED on 1.069.
+
 ## 0.7 (Dec 16 2026): every word from the language files
 Alex: "All of it" (move every conquest dll text into `dlg_conquest_dlls`).
 - "Requires:" tooltip: `req_loc()` in rt_path.c looks up `gem_rt_requires`, `gem_rt_requires_any` and `gem_rt_more`

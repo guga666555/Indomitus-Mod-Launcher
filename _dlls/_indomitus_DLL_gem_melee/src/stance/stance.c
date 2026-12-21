@@ -84,6 +84,13 @@ static uint32_t cfg_linkoff = 0x1C0, cfg_linkbit = 28;
 static char  g_logpath[MAX_PATH];
 static FILE *g_log;
 static int   g_lines, g_clines, g_hlines;
+static int   g_rlines;                                          /* 0.1.46: melee ray lines, own budget (g_lines is spent by "refused" lines) */
+static uint32_t st_ray_pass, st_ray_skip, st_ray_block;          /* 0.1.46: declared here for the hb: line */
+/* 0.1.47 blow probe ([ShieldMelee] BlowProbe): which filter of the blow picker drops a blow after the ray passed */
+static int cfg_probe, g_plines, g_pk_in, g_pk_ray, g_pk_attff, g_pk_tgtff, g_pk_n[6], g_pk_cat[2][2];
+static const uint8_t *g_pk_att, *g_pk_tgt, *g_pk_hand;
+static char g_pk_mtag[240], g_pk_htag[240];
+static uint32_t st_pk[2][8];   /* [attacker shielded][reached, blows seen, melee tag ok, not excluded, hand tag ok, angle ok, reach ok, chosen] */
 static void log_epoch(uint32_t now);     /* 0.7.13: the line caps are per mission (sim clock went backwards = new mission) */
 static void logf_(const char *fmt, ...)
 {
@@ -3087,12 +3094,18 @@ static void stance_bg_step(void)
     LONG hmx = InterlockedExchange(&st_hook_qpc_max, 0), hn = st_hook_timed;
     long long hq = st_hook_qpc, oq = st_orig_qpc, pq = st_hpoll_qpc, f = qf.QuadPart ? qf.QuadPart : 1;
     logf_("hb: [%u ms] hook calls %ld (scan %ld, humans %ld, human vs enemy human %ld, fast pass %ld, no-melee refused %ld, may-melee cache hits %ld) | frame hook %s, ticks %ld (gated %ld, wrong thread %ld; sim %lu ui %lu) polls %ld, order events %ld, units on the poll list %d | tick cost: %lld us total, %ld us average, %ld us worst since the last line"
-          " | hook cost: %lld us total over %ld timed calls (%lld us of it the order poll), %lld ns average, %lld us worst since the last line; engine MatchAmmo %lld us total",
+          " | hook cost: %lld us total over %ld timed calls (%lld us of it the order poll), %lld ns average, %lld us worst since the last line; engine MatchAmmo %lld us total"
+          " | blow ray: passed %u, through shield %u, blocked %u",
           g_clock ? *g_clock : 0, all, (LONG)st_hk_scan, (LONG)st_hk_human, (LONG)st_hk_enemy, (LONG)st_fast, (LONG)st_nomm, (LONG)st_mmc_hit,
           g_frame_state == 1 ? "ON" : g_frame_state == 2 ? "FAILED" : "not tried yet", tk, (LONG)st_tick_gated, (LONG)st_tick_wrongthread,
           (DWORD)g_sim_tid, (DWORD)g_ui_tid, (LONG)st_hk_polls, (LONG)st_order_events, known,
           (long long)st_tick_us, tk ? (LONG)(st_tick_us / tk) : 0, mx,
-          hq * 1000000 / f, hn, pq * 1000000 / f, hn ? hq * 1000000000 / f / hn : 0, (long long)hmx * 1000000 / f, oq * 1000000 / f);
+          hq * 1000000 / f, hn, pq * 1000000 / f, hn ? hq * 1000000000 / f / hn : 0, (long long)hmx * 1000000 / f, oq * 1000000 / f,
+          st_ray_pass, st_ray_skip, st_ray_block);
+    if (cfg_probe)
+        for (int i = 1; i >= 0; i--)
+            logf_("hb probe: %s attackers: picks past the ray %u, blows looked at %u, melee tag ok %u, not excluded %u, hand tag ok %u, angle ok %u, reach ok %u, blow chosen %u",
+                  i ? "shielded" : "other", st_pk[i][0], st_pk[i][1], st_pk[i][2], st_pk[i][3], st_pk[i][4], st_pk[i][5], st_pk[i][6], st_pk[i][7]);
     sw_hb();                                                    /* 0.1.5: the re-aim counters, when they moved */
 }
 static void hook_leave(int *x) { (void)x; g_in_hook--; }
@@ -3642,7 +3655,6 @@ __attribute__((used, ms_abi)) void ms_exinst(uint8_t *action, void *list)
 static int cfg_ray = 0;          /* off by default since 0.6.1 (Alex: 0.6 behaviour); [ShieldMelee] Enabled=1 turns the 0.7 ray patch back on */
 static char cfg_seetag[1][TLEN] = { "forcefield" };
 static uint8_t *g_ray_hits;
-static uint32_t st_ray_pass, st_ray_skip, st_ray_block;
 
 static const uint8_t *link_holder(const uint8_t *e)
 {
@@ -3655,25 +3667,108 @@ __attribute__((used, ms_abi, force_align_arg_pointer)) int ms_ray_ok(const uint8
 {
     const uint8_t *b = *(const uint8_t *const *)g_ray_hits, *e = *(const uint8_t *const *)(g_ray_hits + 8);
     if (!b || e <= b || (uintptr_t)(e - b) % 0x48 || (uintptr_t)(e - b) > 0x48 * 256) return 0;
-    if (*(const uint8_t *const *)(b + 0x18) == target) { st_ray_pass++; return 1; }   /* vanilla pass */
+    if (*(const uint8_t *const *)(b + 0x18) == target) { st_ray_pass++; if (g_pk_in) g_pk_ray = 1; return 1; }   /* vanilla pass */
     if (!cfg_ray || !target) return 0;
     int skipped = 0;
     for (const uint8_t *r = b; r < e; r += 0x48) {
         const uint8_t *ent = *(const uint8_t *const *)(r + 0x18);
         if (ent == target) {
-            st_ray_skip++;
-            if (cfg_log && g_lines < 40) { g_lines++; logf_("melee ray: target %p reached through %d attached hit(s) (passed %u, through shield %u, blocked %u)", (void *)target, skipped, st_ray_pass, st_ray_skip, st_ray_block); }
+            st_ray_skip++; if (g_pk_in) g_pk_ray = 1;
+            if (cfg_log && g_rlines < 200) { g_rlines++; logf_("melee ray: target %p reached through %d attached hit(s) (passed %u, through shield %u, blocked %u)", (void *)target, skipped, st_ray_pass, st_ray_skip, st_ray_block); }
             return 1;
         }
         if (!ent) break;
         const uint8_t *h = link_holder(ent);
         int tagged = vec_has(ent + cfg_enttags, cfg_seetag, 1) == 1;
-        if (h == target || tagged) { skipped++; continue; }
-        if (cfg_log && g_lines < 40) { g_lines++; logf_("melee ray: target %p blocked by %p (linked to %p, tag %d)", (void *)target, (void *)ent, (void *)h, tagged); }
-        break;
+        if (g_pk_in && h && h == g_pk_att) g_pk_attff = 1;                      /* 0.1.47 probe: the attacker's own kit is on the ray */
+        if (h == target || tagged) { skipped++; if (g_pk_in && h == target) g_pk_tgtff = 1; continue; }
+        st_ray_block++;
+        if (cfg_log && g_rlines < 200) { g_rlines++; logf_("melee ray: target %p blocked by %p (linked to %p, tag %d) after %d attached hit(s) (passed %u, through shield %u, blocked %u)", (void *)target, (void *)ent, (void *)h, tagged, skipped, st_ray_pass, st_ray_skip, st_ray_block); }
+        return 0;
     }
     st_ray_block++;
+    if (cfg_log && g_rlines < 200) { g_rlines++; logf_("melee ray: target %p not on the ray after %d attached hit(s) (passed %u, through shield %u, blocked %u)", (void *)target, skipped, st_ray_pass, st_ray_skip, st_ray_block); }
     return 0;
+}
+
+/* 0.1.47 blow probe. The picker (editor exe+0x7F8130) after the ray: for every blow def, (1) the blow's tags +0x60 vs the
+ * attacker's "Melee" set, (2) none of its +0x728 tags and (3) one of its +0x3F8 tags in the tags (+0xEC8) of the item in the
+ * attacker's "hand_right" slot, (4) angle, (5) reach (exe+0x7F7900); one of the survivors at random. TagContainer vector +0x318. */
+typedef uint8_t (*pk_tchk_t)(const uint8_t *, const uint8_t *);
+typedef void *(*pk_geom_t)(void *, void *, void *);
+typedef void *(*pk_pick_t)(const uint8_t *, const uint8_t *, uint64_t);
+static pk_tchk_t g_pk_tchk; static pk_geom_t g_pk_geomf; static pk_pick_t g_pk_pickf;
+static void pk_tags(const uint8_t *tc, char *out, size_t cap)
+{
+    out[0] = 0;
+    if (!tc) { snprintf(out, cap, "(none)"); return; }
+    const uint8_t *b = *(const uint8_t *const *)(tc + 0x318), *e = *(const uint8_t *const *)(tc + 0x320);
+    if (!b || e <= b) { snprintf(out, cap, "(empty)"); return; }
+    if ((uintptr_t)(e - b) % 0x60 || (uintptr_t)(e - b) > 0x60 * 256) { snprintf(out, cap, "(bad)"); return; }
+    size_t o = 0;
+    for (const uint8_t *t = b; t < e && o + 2 < cap; t += 0x60) {
+        size_t k; const char *s = str_get(t + 0x40, &k);
+        if (!s) continue;
+        int w = snprintf(out + o, cap - o, "%s%.*s", o ? " " : "", (int)(k > 40 ? 40 : k), s);
+        if (w < 0) break; o += (size_t)w; if (o >= cap) { o = cap - 1; break; }
+    }
+}
+__attribute__((used, ms_abi)) uint8_t pk_s1(const uint8_t *blow, const uint8_t *att)
+{
+    uint8_t r = g_pk_tchk(blow, att);
+    if (g_pk_in) { g_pk_n[5]++; if (r) g_pk_n[0]++; if (!g_pk_mtag[0]) pk_tags(att, g_pk_mtag, sizeof g_pk_mtag); }
+    return r;
+}
+__attribute__((used, ms_abi)) uint8_t pk_s2(const uint8_t *hand, const uint8_t *blow)
+{
+    uint8_t r = g_pk_tchk(hand, blow);
+    if (g_pk_in) { if (r) g_pk_n[1]++; if (!g_pk_htag[0]) { g_pk_hand = hand - 0xEC8; pk_tags(hand, g_pk_htag, sizeof g_pk_htag); } }
+    return r;
+}
+__attribute__((used, ms_abi)) uint8_t pk_s3(const uint8_t *hand, const uint8_t *blow)
+{
+    uint8_t r = g_pk_tchk(hand, blow);
+    if (g_pk_in && r) g_pk_n[2]++;
+    return r;
+}
+__attribute__((used, ms_abi)) void *pk_geom(void *blow, void *att, void *tgt)
+{
+    void *r = g_pk_geomf(blow, att, tgt);
+    if (g_pk_in) { g_pk_n[3]++; if (r) g_pk_n[4]++; }
+    return r;
+}
+__attribute__((used, ms_abi)) void *pk_pick(const uint8_t *att, const uint8_t *tgt, uint64_t flag)
+{
+    if (g_pk_in) return g_pk_pickf(att, tgt, flag);
+    g_pk_in = 1; g_pk_att = att; g_pk_tgt = tgt; g_pk_ray = 0; g_pk_attff = g_pk_tgtff = 0; g_pk_hand = NULL;
+    memset(g_pk_n, 0, sizeof g_pk_n); g_pk_mtag[0] = g_pk_htag[0] = 0;
+    void *r = g_pk_pickf(att, tgt, flag);
+    g_pk_in = 0;
+    if (g_pk_ray != 1) return r;                               /* stopped before the ray, or the ray blocked (melee ray: lines) */
+    static const char ffl[][TLEN] = { "forcefield", "iron_halo", "psyker", "iron_halo_ff", "psyker_ff" };
+    int ff = g_pk_attff || vec_has(att + cfg_enttags, (char (*)[TLEN])ffl, 5) == 1;
+    uint32_t *c = st_pk[ff ? 1 : 0];
+    c[0]++; c[1] += g_pk_n[5]; c[2] += g_pk_n[0]; c[3] += g_pk_n[0] - g_pk_n[1]; c[4] += g_pk_n[2]; c[5] += g_pk_n[3]; c[6] += g_pk_n[4]; if (r) c[7]++;
+    int *cat = &g_pk_cat[ff ? 1 : 0][r ? 1 : 0];
+    if (cfg_log && g_plines < 300 && *cat < 30) {
+        g_plines++; (*cat)++;
+        char at[240]; at[0] = 0;
+        const uint8_t *eb = *(const uint8_t *const *)(att + cfg_enttags), *ee = *(const uint8_t *const *)(att + cfg_enttags + 8);
+        if (eb && ee > eb && !((uintptr_t)(ee - eb) % 0x60) && (uintptr_t)(ee - eb) <= 0x60 * 256) {
+            size_t o = 0;
+            for (const uint8_t *t = eb; t < ee && o + 2 < sizeof at; t += 0x60) {
+                size_t k; const char *s = str_get(t + 0x40, &k); if (!s) continue;
+                int w = snprintf(at + o, sizeof at - o, "%s%.*s", o ? " " : "", (int)(k > 40 ? 40 : k), s);
+                if (w < 0) break; o += (size_t)w; if (o >= sizeof at) { o = sizeof at - 1; break; }
+            }
+        }
+        logf_("blow pick: attacker %p (shield %s) -> target %p (shield %s): blows %d, melee tag ok %d, not excluded %d, hand tag ok %d, "
+              "angle ok %d, reach ok %d -> %s %p | Melee tags [%s] | hand_right item %p tags [%s] | attacker tags [%s]",
+              (void *)att, g_pk_attff ? "on the ray" : ff ? "by tag" : "no", (void *)tgt, g_pk_tgtff ? "on the ray" : "no",
+              g_pk_n[5], g_pk_n[0], g_pk_n[0] - g_pk_n[1], g_pk_n[2], g_pk_n[3], g_pk_n[4], r ? "blow" : "NO BLOW", r,
+              g_pk_mtag[0] ? g_pk_mtag : "(not read)", (void *)g_pk_hand, g_pk_htag[0] ? g_pk_htag : "(not read)", at);
+    }
+    return r;
 }
 
 /* ---------------------------------------------------------------- finders */
@@ -3757,6 +3852,7 @@ typedef struct {
     uint8_t *invbusy, *invcancel, *curweap; const char *rc_err;   /* 0.7.1 reload cancel */
     uint8_t *ismanual; const char *manual_err;                     /* 0.7.11 direct control */
     uint8_t **mgr; const char *mgr_err;                            /* 0.7.12 manual-control manager global */
+    uint8_t *pk_fn, *pk_s[3], *pk_geom; const char *pk_err;          /* 0.1.47 blow probe: picker entry, tag-check calls, reach call */
 } sites_t;
 
 typedef struct { uint8_t *base, *lo, *hi; RUNTIME_FUNCTION *rf; size_t nrf; } img_t;
@@ -4169,6 +4265,40 @@ static const char *find_all(uint8_t *base, sites_t *s)
         }
         s->ray_err = n == 1 ? NULL : (n ? "melee ray check not unique" : "melee ray check not found");
     }
+    /* 0.1.47 blow probe: the picker holding the ray test (15 movable entry bytes), its 3 calls of the tag test (call; test al,al)
+     * after the ray, and the reach test (first call; test rax,rax after them) */
+    s->pk_err = "no ray site";
+    if (!s->ray_err) {
+        RUNTIME_FUNCTION *f = func_of(&im, s->ray_site);
+        static const uint8_t PK_A[15] = { 0x44,0x88,0x44,0x24,0x18, 0x48,0x89,0x54,0x24,0x10, 0x48,0x89,0x4C,0x24,0x08 };
+        static const uint8_t PK_B[15] = { 0x48,0x8B,0xC4, 0x44,0x88,0x40,0x18, 0x48,0x89,0x50,0x10, 0x48,0x89,0x48,0x08 };
+        s->pk_err = "picker function not found";
+        if (f) {
+            uint8_t *fn = im.base + f->BeginAddress, *end = im.base + f->EndAddress;
+            for (int ch = 0; ch < 4; ch++) {   /* game / server: the loop is in chained chunks right after the entry chunk */
+                RUNTIME_FUNCTION *nx = func_of(&im, end);
+                if (!nx || im.base + nx->BeginAddress != end || !((im.base[nx->UnwindData] >> 3) & 4)) break;
+                end = im.base + nx->EndAddress;
+            }
+            s->pk_err = "picker entry bytes unknown";
+            if (!memcmp(fn, PK_A, 15) || !memcmp(fn, PK_B, 15)) {
+                uint8_t *cs[16], *ct[16]; int nc = 0;
+                for (uint8_t *p = s->ray_site + 30; p + 7 < end && nc < 16; p++)
+                    if (p[0] == 0xE8 && p[5] == 0x84 && p[6] == 0xC0) { cs[nc] = p; ct[nc] = rel32(p + 1); nc++; }
+                uint8_t *tt = NULL; int k = 0;
+                for (int i = 0; i < nc && !tt; i++) { int m = 0; for (int j = 0; j < nc; j++) if (ct[j] == ct[i]) m++; if (m == 3) tt = ct[i]; }
+                s->pk_err = "tag test calls not found";
+                if (tt) {
+                    for (int i = 0; i < nc; i++) if (ct[i] == tt) s->pk_s[k++] = cs[i];
+                    s->pk_geom = NULL;
+                    for (uint8_t *p = s->pk_s[2] + 5; p + 8 < end; p++)
+                        if (p[0] == 0xE8 && p[5] == 0x48 && p[6] == 0x85 && p[7] == 0xC0) { s->pk_geom = p; break; }
+                    s->pk_err = s->pk_geom && in_text(&im, rel32(s->pk_geom + 1)) ? NULL : "reach call not found";
+                    if (!s->pk_err) s->pk_fn = fn;
+                }
+            }
+        }
+    }
     /* blow reach: GetBlowDistance = movsxd rax,ecx; lea r,[rip+table]; movss xmm0,[r+rax*4]; ret,
      * table holds the vanilla 17 / 29 / 35 (near / medium / far, world units) */
     for (uint8_t *p = im.lo; p + 17 <= im.hi; p++) {
@@ -4296,6 +4426,7 @@ static void load_ini(const char *ini)
     cfg_draw_cd = (uint32_t)GetPrivateProfileIntA("MeleeStance", "DrawCooldownMs", 3000, ini);
     GetPrivateProfileStringA("MeleeStance", "DrawButton", "melee_toggle", cfg_drawbtn, sizeof cfg_drawbtn, ini);
     cfg_ray = GetPrivateProfileIntA("ShieldMelee", "Enabled", 0, ini);
+    cfg_probe = GetPrivateProfileIntA("ShieldMelee", "BlowProbe", 0, ini);
     GetPrivateProfileStringA("ShieldMelee", "SeeThroughTag", "forcefield", buf, sizeof buf, ini);
     split_list(buf, cfg_seetag, 1);
     cfg_down_on = GetPrivateProfileIntA("Downed", "Enabled", 1, ini);
@@ -4506,6 +4637,46 @@ static void install(void)
             } else logf_("  melee through shields OFF: patch refused or failed (see the core patch table)");
         }
     }
+    /* 0.1.47 blow probe: needs the ray patch (it tells the probe the ray passed) */
+    if (cfg_probe && cfg_ray && !s.ray_err) {
+        if (s.pk_err) logf_("  blow probe OFF: %s", s.pk_err);
+        else {
+            uint8_t *pt = tr + 1024, *pad = NULL;
+            emit_absjmp(emit(pt, s.pk_fn, 15), s.pk_fn + 15);
+            FlushInstructionCache(GetCurrentProcess(), pt, 32);
+            g_pk_pickf = (pk_pick_t)pt; g_pk_tchk = (pk_tchk_t)rel32(s.pk_s[0] + 1); g_pk_geomf = (pk_geom_t)rel32(s.pk_geom + 1);
+            {
+                SYSTEM_INFO si; GetSystemInfo(&si);
+                uintptr_t gran = si.dwAllocationGranularity, start = (uintptr_t)s.pk_fn;
+                for (uintptr_t d = gran; d < 0x70000000 && !pad; d += gran)
+                    for (int sg = -1; sg <= 1 && !pad; sg += 2) {
+                        uintptr_t a = sg < 0 ? (start > d ? (start - d) & ~(gran - 1) : 0) : (start + d) & ~(gran - 1);
+                        MEMORY_BASIC_INFORMATION mb;
+                        if (!a || !VirtualQuery((void *)a, &mb, sizeof mb) || mb.State != MEM_FREE) continue;
+                        pad = (uint8_t *)VirtualAlloc((void *)a, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+                    }
+            }
+            if (!pad) logf_("  blow probe OFF: no memory within 2 GB of the exe");
+            else {
+                static const char *nm[4] = { "P2 blow melee-tag call", "P3 blow hand-exclude call", "P4 blow hand-tag call", "P5 blow reach call" };
+                void *to[4] = { (void *)pk_s1, (void *)pk_s2, (void *)pk_s3, (void *)pk_geom };
+                uint8_t *site[4] = { s.pk_s[0], s.pk_s[1], s.pk_s[2], s.pk_geom };
+                int ok = 0;
+                for (int i = 0; i < 4; i++) {
+                    uint8_t *pp = pad + 16 * i; emit_absjmp(pp, to[i]);
+                    uint8_t cp[5]; cp[0] = 0xE8; int32_t d = (int32_t)(pp - (site[i] + 5)); memcpy(cp + 1, &d, 4);
+                    if (core_patch_code(CORE_MOD_STANCE, nm[i], site[i], 5, site[i], cp)) ok++;
+                }
+                FlushInstructionCache(GetCurrentProcess(), pad, 64);
+                uint8_t ep[15]; memset(ep, 0x90, sizeof ep); emit_absjmp(ep, (void *)pk_pick);
+                if (core_patch_code(CORE_MOD_STANCE, "P1 blow picker entry", s.pk_fn, 15, s.pk_fn, ep)) ok++;
+                logf_("  blow probe ON (%d/5 patches): picker exe+0x%llX, tag test calls exe+0x%llX / +0x%llX / +0x%llX, reach call exe+0x%llX; "
+                      "\"blow pick:\" lines (30 per shielded / other x blow / no blow) and an \"hb probe:\" line",
+                      ok, (unsigned long long)(s.pk_fn - base), (unsigned long long)(s.pk_s[0] - base), (unsigned long long)(s.pk_s[1] - base),
+                      (unsigned long long)(s.pk_s[2] - base), (unsigned long long)(s.pk_geom - base));
+            }
+        }
+    }
     /* instant buttons on several units: point every vtable slot of ExecuteInstant at ms_exinst */
     if (cfg_multi) {
         if (s.inst_err) logf_("  multi-unit instant buttons OFF: %s", s.inst_err);
@@ -4671,6 +4842,11 @@ int main(int argc, char **argv)
         else printf("  shield melee: ray test exe+0x%llX hits exe+0x%llX ok exe+0x%llX fail exe+0x%llX target r%d\n",
                     (unsigned long long)(s.ray_site - base), (unsigned long long)(s.ray_hits - base),
                     (unsigned long long)(s.ray_ok - base), (unsigned long long)(s.ray_fail - base), s.ray_reg);
+        if (s.pk_err) { printf("  FAIL blow probe: %s\n", s.pk_err); bad = 1; }
+        else printf("  blow probe: picker exe+0x%llX tag calls exe+0x%llX +0x%llX +0x%llX (-> exe+0x%llX) reach call exe+0x%llX (-> exe+0x%llX)\n",
+                    (unsigned long long)(s.pk_fn - base), (unsigned long long)(s.pk_s[0] - base), (unsigned long long)(s.pk_s[1] - base),
+                    (unsigned long long)(s.pk_s[2] - base), (unsigned long long)(rel32(s.pk_s[0] + 1) - base),
+                    (unsigned long long)(s.pk_geom - base), (unsigned long long)(rel32(s.pk_geom + 1) - base));
         if (!s.takeitem) { printf("  FAIL take-item order factory not found\n"); bad = 1; }
         else printf("  draw: TakeItem order exe+0x%llX, action {item} +0x%X\n", (unsigned long long)(s.takeitem - base), s.off_item);
         if (s.tc_err) { printf("  FAIL auto-draw tags: %s\n", s.tc_err); bad = 1; }

@@ -117,6 +117,11 @@ static uint32_t O_RD_STACK, O_RD_STACKEND;             /* eSDLReader: lexer stac
 static uint32_t O_LX_CURSOR, O_LX_TEXT, O_LX_NAME;     /* lexer: read cursor, whole file text, file name (std::strings) */
 static uint32_t O_DLG_STYLE;                           /* dialog's text style object; 0 = not found (soft: no feature needs it) */
 
+/* ---- 0.8 ---- */
+typedef float (*GetCostFn)(void *unit, void *squad);   /* float in xmm0 */
+static GetCostFn g_getCost;                            /* eUnit::GetCost: what a buy card shows in MP */
+static uint32_t O_UNIT_CP;                             /* eUnit: total CP (own cp, or the squad content's), what a buy card shows */
+
 /* finder units */
 enum {
     FD_DIALOG, FD_MARK, FD_TREE, FD_ICONSTATE, FD_NODE, FD_LIBSTART, FD_LIB, FD_EVENTS, FD_GUARD, FD_TEMPLATE,
@@ -124,6 +129,7 @@ enum {
     FD_LINETEX,
     FD_ANYOF, FD_ARMY, FD_BUTTON, FD_RESEARCH, FD_PERCENT, FD_LIBDRAW,       /* 0.2 */
     FD_ROWPARSE, FD_SECTION, FD_SECLABEL,                                    /* 0.3 */
+    FD_COST,                                                                 /* 0.8 */
     FD_N
 };
 static int g_ok[FD_N];
@@ -978,6 +984,33 @@ static void find_textstyle(void)
     REP_FN("eDialog::LayoutInit", li - 0x2A); REP_OFF("dlg.textStyle", o);
 }
 
+/* ---- 0.8 unit price, as a buy card on the army page shows it.
+   MP = eUnit::GetCost(unit, NULL) = [unit+C+4] + [unit+C] + [unit+C-4] (own `cost` + the squad content's totals);
+   CP = the unit's total CP float, read from the buy card's constructor (eGUI_ReinforcementsPortrait):
+     movss xmm1,[rsi+CP] ; mov rcx,rbx ; call SetCP      SetCP: mov rax,[rcx] ; movss [rcx+CARD],xmm1 ; jmp [rax+..]
+   The site must be unique; the card's own field (CARD) is not needed here. ---- */
+static int fd_cost(void)
+{
+    uint8_t *gc = sig_unique("48 89 5C 24 08 57 48 83 EC 20 48 8B FA 48 8B D9 48 85 D2 74 ?? 48 83 C2 08 48 83 C1 08 E8 ?? ?? ?? ?? F3 0F 10 83 ?? ?? ?? ?? 84 C0 74 ?? F3 0F 58 83 ?? ?? ?? ?? 48 8B 5C 24 30 48 83 C4 20 5F C3 F3 0F 59 87", "eUnit::GetCost");
+    if (!gc) return 0;
+    uint32_t c = rd32(gc + 38);
+    uint8_t *tail = scan(gc + 60, 0x40, "F3 0F 10 81 ?? ?? ?? ?? F3 0F 58 81 ?? ?? ?? ??", NULL);
+    if (!tail || rd32(tail + 4) != c + 4 || rd32(tail + 12) != c || c < 0x100 || c > 0x2000) { logf_("  eUnit::GetCost not recognised"); return 0; }
+    Sig s; uint8_t *p = g_text.p, *end = g_text.p + g_text.n, *site = NULL; int n = 0;
+    if (!sig_parse("F3 0F 10 8E ?? ?? ?? ?? 48 8B CB E8", &s)) return 0;
+    while ((p = sig_next(p, end, &s))) {
+        uint8_t *f = call_at(p, 11);
+        if (f && in_text(f) && scan(f, 16, "48 8B 01 F3 0F 11 89 ?? ?? ?? ?? 48 FF A0", NULL) == f) { if (!n) site = p; n++; }
+        p++;
+    }
+    if (n != 1) { logf_("  unit CP read (buy card constructor): %d sites (need exactly 1)", n); return 0; }
+    uint32_t cp = rd32(site + 4);
+    if (cp < 0x100 || cp > 0x2000 || (cp & 3)) { logf_("  unit CP field +0x%X not plausible", cp); return 0; }
+    g_getCost = (GetCostFn)(void *)gc; O_UNIT_CP = cp;
+    REP_FN("eUnit::GetCost", gc); REP_OFF("unit.cost", c); REP_FN("unit CP read (buy card ctor)", site); REP_OFF("unit.cpTotal", cp);
+    return 1;
+}
+
 static const struct { const char *name; int (*fn)(void); } g_finders[FD_N] = {
     [FD_DIALOG]     = { "dialog basics", fd_dialog },
     [FD_MARK]       = { "dialog update / tree draw", fd_mark },
@@ -1009,6 +1042,7 @@ static const struct { const char *name; int (*fn)(void); } g_finders[FD_N] = {
     [FD_ROWPARSE]   = { "research file row parser", fd_rowparse },
     [FD_SECTION]    = { "section band widgets", fd_section },
     [FD_SECLABEL]   = { "section label widgets", fd_seclabel },
+    [FD_COST]       = { "unit price", fd_cost },
 };
 
 /* 0 = this exe has no research tree (editor, dedicated server); else every unit was run and g_ok[] says which passed.

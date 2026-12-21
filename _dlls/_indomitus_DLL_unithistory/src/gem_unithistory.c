@@ -57,7 +57,7 @@
 #include <time.h>
 #include <ctype.h>
 
-#define UH_VERSION "0.46"
+#define UH_VERSION "0.48"
 #define UH_NAME    "GEM UnitHistory"
 #define UH_SECT    "UnitHistory"
 
@@ -68,6 +68,8 @@ static int  cfg_guide = 1;                       /* 0.36 */
 static int  cfg_enabled = 1, cfg_page = 1, cfg_battles = 1, cfg_bestkill = 1, cfg_open = 0, cfg_log = 1, cfg_record = 1, cfg_colour = 1, cfg_hidemain = 1,
             cfg_portraits = 1, cfg_select = 1, cfg_layout = 0, cfg_flyin = 0, cfg_names = 1;   /* 0.6: pictures, squad pick on the page, 0 auto / 1 wide / 2 compact */
 static char cfg_usertag[32] = "_user", cfg_marker[32] = "uh_dep";
+static int  cfg_cost = 1;                        /* 0.48: price line of the selected buy card */
+static char cfg_costPanel[48] = "unit_cost", cfg_costMp[48] = "unit_cost_mp", cfg_costCp[48] = "unit_cost_cp";
 #define SPAWNERS_DEF "*_barrage*,*_spawner*,spawner_*,*_reinforcements,transport_chaos_*,transport_ig_ogryn,conq_summon_*,bot_spawn_*,sm_deepstrike_*,kinetic_projectile_*,build_ig*,conquest_blank,*ammo_crate*,*ammo_trailer*,inf_crate_*,*supply_crate*,*infernus_trailer*"
 static char cfg_emptag[32] = "cannon";          /* 0.16: entity tag of an emplacement (the mod's "cannon" props set it on spawn) */
 #define NOTEMP_DEF "*ammo_crate*,*ammo_trailer*,inf_crate_*,*supply_crate*,*infernus_trailer*"
@@ -202,6 +204,15 @@ static int fn_is(const void *f, const char *pat, const char *what)
 }
 
 static uint32_t rd32(const void *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+
+/* 0.48: a price as the card writes it: whole number, one decimal when it has one; "?" for nonsense */
+static void cost_fmt(float v, char *b, size_t n)
+{
+    if (v != v || v >= 1e7f || v <= -1e7f) { snprintf(b, n, "?"); return; }
+    float r = (float)(int)(v < 0 ? v - 0.5f : v + 0.5f);
+    float d = v - r; if (d < 0) d = -d;
+    if (d < 0.05f) snprintf(b, n, "%d", (int)r); else snprintf(b, n, "%.1f", v);
+}
 static uint8_t *rel32_target(const uint8_t *ins, int disp_at, int ins_len) { return (uint8_t *)ins + ins_len + (int32_t)rd32(ins + disp_at); }
 
 /* next E8 call within window whose target is in .text */
@@ -355,6 +366,7 @@ static void **V_VIEW, **V_FBTN, **V_STEXT, **V_VETP, **V_STAGEP, **V_PUP, **V_PA
 static void **V_SQUADS, **V_ACTOR, **V_HUMAN, **V_ITEMID, **V_INSP;
 static void **V_PIC, **V_BREED;
 static void **V_REINP;                                  /* 0.11: eGUI_ReinforcementsPortrait (buy list cards) */
+static uint32_t O_RP_UNIT, O_UNIT_CPT; static int g_okRpCost;   /* 0.48: buy card -> its unit set entry; the entry's CP total */
 static int g_flySlot = -1, O_PORT_ANIM, g_okFly, g_flyClasses;
 static uint8_t *g_portInit;
 static uint32_t O_SES_RES; static int g_okRes;         /* 0.13: the campaign's resources level (0 low, 1 standard, 2 high, 3 very high) */
@@ -511,13 +523,21 @@ static const char *find_tags(void)
 /* kill credit = the eActor virtual that bumps the two kill counters:
    movzx eax,[rdx+FLAGS] ; ... test al,8 ; je ; mov rax,[rcx+STATS] ; inc [rax+8] ; jmp ; test al,4 ; je ; mov rax,[rcx+STATS] ; inc [rax+4] */
 #define KILL_SIG "48 89 74 24 20 57 48 83 EC 20 0F B6 42 ?? 48 8B F2 48 8B F9 A8 08 74 ?? 48 8B 81 ?? ?? ?? ?? FF 40 08 EB ?? A8 04 74 ?? 48 8B 81 ?? ?? ?? ?? FF 40 04"
+/* 0.47: GEM Fauna 0.15+ (kill as man) hooks the entry with a 5-byte jmp; the rest of the function stays */
+#define KILL_SIG_JMP "E9 ?? ?? ?? ?? 57 48 83 EC 20 0F B6 42 ?? 48 8B F2 48 8B F9 A8 08 74 ?? 48 8B 81 ?? ?? ?? ?? FF 40 08 EB ?? A8 04 74 ?? 48 8B 81 ?? ?? ?? ?? FF 40 04"
 /* the function itself, found by its code (not through a vtable slot: another dll may have hooked the slot): gives the
    entity flag byte and the kill counters, which the page needs too */
 static const char *find_stats(void)
 {
     g_killFn = NULL;
-    uint8_t *kf = sig_unique(KILL_SIG, "kill credit");
-    if (!kf) return "kill credit function not found";
+    int c = 0;
+    uint8_t *kf = scan(g_text.p, g_text.n, KILL_SIG, &c);
+    if (c != 1) {
+        int cj = 0;
+        uint8_t *kj = scan(g_text.p, g_text.n, KILL_SIG_JMP, &cj);
+        if (c == 0 && cj == 1) { kf = kj; logf_("  kill credit: entry hooked by another dll (5-byte jmp, GEM Fauna kill as man), found by its body"); }
+        else { logf_("  kill credit: pattern matched %d times, hooked form %d (need exactly 1)", c, cj); return "kill credit function not found"; }
+    }
     O_ENT_FLAGS = kf[13];
     O_STATS = rd32(kf + 27);
     if (rd32(kf + 43) != O_STATS || O_STATS < 0x400 || O_STATS > 0x4000 || O_ENT_FLAGS < 0x10) return "kill counters not recognised";
@@ -965,6 +985,42 @@ static const char *find_flyin(void)
     return NULL;
 }
 
+/* 0.48: the buy card's unit set entry and the entry's CP total, both from the card's constructor:
+     mov [rbx+UNIT],rsi ; call ... ; movss xmm1,[rsi+CPT] ; mov rcx,rbx ; call SetCP   (SetCP: mov rax,[rcx] ; movss [rcx+X],xmm1 ; jmp [rax+Y])
+   SelectPortrait reads the same card field for the preview: mov rdx,[rax+UNIT] ; mov rcx,[rbx+...] ; call */
+static const char *find_rpcost(void)
+{
+    O_RP_UNIT = O_UNIT_CPT = 0;
+    if (!V_REINP) return "buy list card class not found";
+    if (!g_getCost) return "eUnit::GetCost not found";
+    if (!g_selectPortrait) return "SelectPortrait not found";
+    uint8_t *site = NULL; int n = 0;
+    for (uint8_t *p = g_text.p; (p = scan(p, g_text.p + g_text.n - p, "F3 0F 10 8E ?? ?? ?? ?? 48 8B CB E8", NULL)); p++) {
+        uint8_t *f = rel32_target(p + 11, 1, 5);
+        Sig sg;
+        if (!in_text(f) || !sig_parse("48 8B 01 F3 0F 11 89 ?? ?? ?? ?? 48 FF A0", &sg) || !sig_match(f, &sg)) continue;
+        site = p; n++;
+    }
+    if (n != 1) { logf_("  card CP read: pattern matched %d times (need exactly 1)", n); return "card CP read not found"; }
+    uint32_t cpt = rd32(site + 4);
+    if (cpt < 0x100 || cpt > 0x2000 || (cpt & 3)) return "card CP read: odd offset";
+    uint8_t *st = NULL;
+    for (uint8_t *q = site - 0x90; q < site; q++)
+        if (q[0] == 0x48 && q[1] == 0x89 && q[2] == 0xB3 && q[7] == 0xE8) st = q;
+    if (!st) return "card unit store not found";
+    uint32_t uo = rd32(st + 3);
+    if (uo < 0x200 || uo > 0x1000 || (uo & 7)) return "card unit store: odd offset";
+    uint8_t *sp = g_selectPortrait, *rd = NULL;
+    for (uint8_t *q = sp; q < sp + 0x150 && !rd; q++) {
+        q = scan(q, sp + 0x150 - q, "48 8B 90 ?? ?? ?? ?? 48 8B 8B ?? ?? ?? ?? E8", NULL);
+        if (!q) break;
+        if (rd32(q + 3) == uo) rd = q;
+    }
+    if (!rd) return "SelectPortrait does not read the card's unit at that offset";
+    O_RP_UNIT = uo; O_UNIT_CPT = cpt;
+    return NULL;
+}
+
 static int find_all(uint8_t *base)
 {
     const char *e;
@@ -990,6 +1046,8 @@ static int find_all(uint8_t *base)
     g_okRes = 0;
     if ((e = find_res())) logf_("resources level: %s (the page then shows no tithe grade)", e); else g_okRes = 1;
     if ((e = find_flyin())) logf_("card fly-in: %s (the cards are then dealt in one at a time, as the game does)", e); else g_okFly = 1;
+    g_okRpCost = 0;                                     /* 0.48 */
+    if (g_okCost) { if ((e = find_rpcost())) logf_("unit price line: %s (the army page then shows no price for the selected card)", e); else g_okRpCost = 1; }
     if ((e = find_pname())) logf_("soldier names: %s (the fallen are then shown without their own name)", e);
     return 1;
 }
@@ -3221,6 +3279,37 @@ static void *hk_create_notify(void *view, void *ev, void *a3, void *a4)
     return o_createNotify(view, ev, a3, a4);
 }
 
+/* 0.48: price line in the preview (top right of the 3D view): MP + CP of the selected buy card (locked or not); hidden for any other selection */
+static void stext_set(uint8_t *d, const char *text)
+{
+    if (!d || VT(d) != V_STEXT) return;
+    const MsString *cur = (const MsString *)(d + O_DLG_TEXT);
+    const char *ct = ms_text(cur, 4096);
+    if (ct && cur->size == strlen(text) && !memcmp(ct, text, cur->size)) return;
+    MsString s; ms_view(&s, text);
+    g_setText(d, &s);
+}
+static void cost_line(void *view)
+{
+    if (!cfg_cost || !g_okRpCost || !view || VT(view) != V_VIEW) return;
+    uint8_t *insp = PTR(view, O_VIEW_INSP);           /* the strip sits in the preview (MultiplayerLibraryView.xml), outside the view */
+    uint8_t *strip = insp ? find_child(insp, cfg_costPanel) : NULL;
+    if (!strip) strip = find_child(view, cfg_costPanel);
+    if (!strip) { LOG_CAPPED(2, "price line: no \"%s\" in the army page preview - the mod's MultiplayerLibraryView.xml is not the one with the price line", cfg_costPanel); return; }
+    uint8_t *sel = PTR(view, O_VIEW_SEL);
+    uint8_t *unit = sel && VT(sel) == V_REINP ? PTR(sel, O_RP_UNIT) : NULL;
+    if (!unit) { dlg_set_visible(strip, 0); return; }
+    uint8_t *mp = find_child(strip, cfg_costMp), *cp = find_child(strip, cfg_costCp);
+    if (!mp || !cp) { LOG_CAPPED(2, "price line: \"%s\" / \"%s\" missing in \"%s\"", cfg_costMp, cfg_costCp, cfg_costPanel); dlg_set_visible(strip, 0); return; }
+    char a[24], b[24];
+    cost_fmt(g_getCost(unit, NULL), a, sizeof a);
+    cost_fmt(*(const float *)(unit + O_UNIT_CPT), b, sizeof b);
+    stext_set(mp, a); stext_set(cp, b);
+    dlg_set_visible(strip, 1);
+    static uint8_t *lastUnit;
+    if (unit != lastUnit) { lastUnit = unit; VLOG(30, "price line: %s MP, %s CP", a, b); }
+}
+
 static void *hk_view_update(void *view, void *a2, void *a3, void *a4)
 {
     void *r = o_viewUpdate(view, a2, a3, a4);
@@ -3229,6 +3318,7 @@ static void *hk_view_update(void *view, void *a2, void *a3, void *a4)
     if (now - g_convertAt >= 1000) { g_convertAt = now; convert_battles(); }
     uc_observe(view, 0);
     refresh(view, 0);
+    cost_line(view);
     return r;
 }
 
@@ -3240,7 +3330,7 @@ static void *panel_notify(int i, void *panel, void *ev, void *a3, void *a4)
         void **vt = VT(panel);
         if (vt == V_PANELVET || vt == V_PANELSTAGE || vt == V_PANELR[0] || vt == V_PANELR[1] || vt == V_PANELR[2]) {
             uint8_t *view = PTR(panel, O_PANEL_OWNER);
-            if (view && VT(view) == V_VIEW) { uc_observe(view, 1); refresh(view, 0); }   /* 0.24: a double click buys */
+            if (view && VT(view) == V_VIEW) { uc_observe(view, 1); refresh(view, 0); cost_line(view); }   /* 0.24: a double click buys */
         }
     }
     return r;
@@ -3309,6 +3399,10 @@ static void load_ini(const char *ini)
     cfg_layout   = GetPrivateProfileIntA(UH_SECT, "Layout", 0, ini);
     cfg_flyin    = GetPrivateProfileIntA(UH_SECT, "CardFlyIn", 0, ini);
     cfg_log      = GetPrivateProfileIntA(UH_SECT, "Log", 1, ini);
+    cfg_cost     = GetPrivateProfileIntA(UH_SECT, "PriceLine", 1, ini);   /* 0.48 */
+    GetPrivateProfileStringA(UH_SECT, "PricePanel", "unit_cost", cfg_costPanel, sizeof cfg_costPanel, ini);
+    GetPrivateProfileStringA(UH_SECT, "PriceMp", "unit_cost_mp", cfg_costMp, sizeof cfg_costMp, ini);
+    GetPrivateProfileStringA(UH_SECT, "PriceCp", "unit_cost_cp", cfg_costCp, sizeof cfg_costCp, ini);
     GetPrivateProfileStringA(UH_SECT, "Spawners", SPAWNERS_DEF, cfg_spawners, sizeof cfg_spawners, ini);
     GetPrivateProfileStringA(UH_SECT, "NotEmplacements", NOTEMP_DEF, cfg_notemp, sizeof cfg_notemp, ini);
     GetPrivateProfileStringA(UH_SECT, "AsMen", ASMEN_DEF, cfg_asmen, sizeof cfg_asmen, ini);
@@ -3448,6 +3542,8 @@ static void install(const char *exe)
     logf_("%-28s %s", "  name of a lost man", state(cfg_record && cfg_names, killFound && g_okPName, kill));
     if (g_okPName) logf_("engine: soldier name exe+0x%llX name id +0x%X string free exe+0x%llX", EXE_OFF(g_humanName), O_HUMAN_NAMEID, EXE_OFF(g_opDelete));
     logf_("%-28s %s", "cards appear at once", state(!cfg_flyin, g_okFly, fly));
+    logf_("%-28s %s", "price line (buy cards)", state(cfg_cost && cfg_page, pageFound && g_okRpCost, page));   /* 0.48 */
+    if (g_okRpCost) logf_("engine: buy card unit +0x%X unit CP total +0x%X | price line \"%s\" texts \"%s\" \"%s\"", O_RP_UNIT, O_UNIT_CPT, cfg_costPanel, cfg_costMp, cfg_costCp);
     {   /* 0.24 */
         const char *us = uc_install(page, panels);
         logf_("%-28s %s", "unit caps (buy cards)", us);
@@ -3530,6 +3626,14 @@ static void fake_set(int n, const char **names)
 int main(int argc, char **argv)
 {
     int bad = 0;
+    if (argc <= 1) {   /* 0.48: price format */
+        static const struct { float v; const char *want; } fc[] = { { 850.f, "850" }, { 212.5f, "212.5" }, { 0.f, "0" }, { 12.f, "12" }, { 99.96f, "100" }, { -5.f, "-5" }, { 3e7f, "?" } };
+        char b[24]; int ok = 1;
+        for (size_t i = 0; i < sizeof fc / sizeof fc[0]; i++) { cost_fmt(fc[i].v, b, sizeof b); if (strcmp(b, fc[i].want)) { printf("  FAIL: price %g -> \"%s\", want \"%s\"\n", fc[i].v, b, fc[i].want); ok = 0; } }
+        { float nan = 0.f; nan = nan / nan; cost_fmt(nan, b, sizeof b); if (strcmp(b, "?")) { printf("  FAIL: price NaN -> \"%s\"\n", b); ok = 0; } }
+        printf("price line format (0.48): %s\n", ok ? "ok" : "FAIL");
+        if (!ok) bad = 1;
+    }
     if (argc > 1) {
         HMODULE m = LoadLibraryExA(argv[1], NULL, DONT_RESOLVE_DLL_REFERENCES);
         if (!m) { printf("%s: load failed %lu\n", argv[1], GetLastError()); return 1; }
@@ -3579,7 +3683,23 @@ int main(int argc, char **argv)
         printf("  dialog children %s %X | soldier portrait %s: human breed object %X portrait name %X\n", g_okKids ? "found" : "NOT FOUND", O_DLG_KIDS,
                g_okBreedPic ? "found" : "NOT FOUND", O_HUMAN_BREEDOBJ, O_BREED_PIC);
         if (g_okKill) printf("  kill: eActor vt[%d] %llX stats %X flags %X name %X\n", g_killSlot, EXE_OFF(g_killFn), O_STATS, O_ENT_FLAGS, O_ENT_NAME);
+        if (g_okKill) {   /* 0.47: entry hooked with a 5-byte jmp (GEM Fauna 0.15 kill as man) */
+            uint8_t *fn = g_killFn, keep[5]; int slot = g_killSlot, st = O_STATS, fl = O_ENT_FLAGS; DWORD op;
+            memcpy(keep, fn, 5);
+            if (VirtualProtect(fn, 5, PAGE_EXECUTE_READWRITE, &op)) {
+                fn[0] = 0xE9; fn[1] = 0x11; fn[2] = 0x22; fn[3] = 0x33; fn[4] = 0x04;
+                const char *e1 = find_stats(), *e2 = e1 ? e1 : find_kill();
+                int ok = !e1 && !e2 && g_killFn == fn && g_killSlot == slot && (int)O_STATS == st && (int)O_ENT_FLAGS == fl;
+                memcpy(fn, keep, 5); VirtualProtect(fn, 5, op, &op);
+                printf("  kill credit with a jmp at its entry (0.47): %s\n", ok ? "found, same function / slot / offsets" : (e2 ? e2 : "DIFFERENT"));
+                if (!ok) bad = 1;
+                find_stats(); find_kill();
+            } else { printf("  FAIL: 0.47 jmp test: VirtualProtect\n"); bad = 1; }
+        }
         if (g_okCost) printf("  cost: Tag %llX ConfigLookup %llX ~Tag %llX GetCost %llX\n", EXE_OFF(g_tagFromStr), EXE_OFF(g_configLookup), EXE_OFF(g_tagDtor), EXE_OFF(g_getCost));
+        printf("  price line (0.48) %s: buy card unit +%X unit CP total +%X\n", g_okRpCost ? "found" : "NOT FOUND", O_RP_UNIT, O_UNIT_CPT);
+        if (!g_okRpCost) { printf("  FAIL: 0.48 price line not found\n"); bad = 1; }
+        if (g_timestamp == 0x6AFC6D57 && g_okRpCost && !(O_RP_UNIT == 0x2E8 && O_UNIT_CPT == 0x3C0 && EXE_OFF(g_getCost) == 0xD50820)) { printf("  FAIL: 0.48 offsets differ from the notes (card +0x2E8, CP +0x3C0, GetCost exe+0xD50820)\n"); bad = 1; }
         if (!(g_okUi && g_okSquads && g_okMember && g_okPanels && g_okTags && g_okStats && g_okKill && g_okCost && g_locEntry && g_okSession && g_okRec && g_okFields && g_okPics && g_okKids && g_okBreedPic)) { printf("  FAIL: a part was not found\n"); bad = 1; }
         /* 0.4: the values the 1.069 notes give (session view+0x1D8, won 0x270, played 0x274, points 0x2C8 / 0x210, owner 0xE8; record stage 0x68, entry 0x70 / 0x48) */
         if (g_timestamp == 0x6AFC6D57 && !(O_VIEW_SESSION == 0x1D8 && O_SES_WON == 0x270 && O_SES_GAMES == 0x274 && O_SES_POINTS == 0x2C8 && O_PT_SIZE == 0x210 && O_PT_OWNER == 0xE8 &&

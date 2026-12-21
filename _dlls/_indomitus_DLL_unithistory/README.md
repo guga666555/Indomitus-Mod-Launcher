@@ -407,3 +407,13 @@ Alex: "add the world column to the combat log".
   `desc/entity/<x>` when `desc/human/<x>` is missing. The marker keeps being a spawner by its def name.
 - Offline test ALL OK (new line "Terminators and Ogryns counted as men (0.44)", the 0.30 rare-frame check passes again);
   NOT run in game. dll sha256 1205a321beac5b87..., 165,376 bytes. Source before in `old\pre0.44src`. Rules: `_notes\rules\ui.md`.
+
+## 0.47 / 0.48 (Dec 21 2026)
+- 0.47: works next to GEM Fauna 0.15.x. Fauna's "kill as man" puts a 5-byte jmp on the kill credit entry; 0.46 found that
+  function by its first bytes, failed, and installed no army page hooks (COMBAT LOG button dead, log: everything
+  `OFF (engine code not recognised)`). The finder now also accepts `E9 ?? ?? ?? ??` at the entry (body unchanged; vtable
+  slots still point at the entry, so both hooks chain). Offline test patches the entry and finds the same function /
+  slot / offsets. Tested in game by Alex.
+- 0.48: price line on the army page: MP + CP of the selected buy card (locked cards too), top right of the preview's 3D
+  view. Ini `PriceLine`, `PricePanel`, `PriceMp`, `PriceCp`; strip `unit_cost` in MultiplayerLibraryView.xml (copy in
+  `_indomitus_DLL_researchtree\mod_side`). Offline ALL OK.

@@ -13,3 +13,7 @@ check_marks.py                   -> python check_marks.py <unit_research_X.set>:
 
 Tabs and doctrine buttons are set per army in gem_researchtree.ini ([tabs], [doctrines]); the rows are the
 second number of a research entry's position. Move a block in unit_research_<army>.set = update the rows.
+
+0.8 (Dec 21 2026): MultiplayerLibraryView.xml -> resource\interface\layout\views\
+    the strip unit_cost (texts unit_cost_mp, unit_cost_cp) over the preview's 3D view, top right: the unit price line
+    of ResearchTree 0.8 and UnitHistory 0.48. Without it both dlls show no price line.

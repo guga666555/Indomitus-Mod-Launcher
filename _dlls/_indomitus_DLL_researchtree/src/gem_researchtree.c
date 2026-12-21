@@ -1,5 +1,5 @@
 /*
- * GEM ResearchTree 0.5  -  Call to Arms: Gates of Hell (GEM 2, game 1.069), Dynamic Campaign ("Conquest") research tree
+ * GEM ResearchTree 0.8  -  Call to Arms: Gates of Hell (GEM 2, game 1.069), Dynamic Campaign ("Conquest") research tree
  * Invictus mod, Indomitus Launcher payload dll. ini section [researchtree], log gem_researchtree.log next to the dll.
  *
  * Stage 1 = the parity port: every RESEARCH TREE feature of Guga's two dlls, in one dll.
@@ -14,6 +14,8 @@
  * 0.4 = doctrine buttons ([doctrines]: a toggle per doctrine; a tab click goes to that doctrine's rows of the section);
  *   the section bands are off by default and out of the staged layout (the active tab mark stays); the strip's zoom
  *   hint is hidden while its row has no room for it (rt_ui.c)
+ * 0.8 = unit cost line: a unit click also writes its MP and CP (what the army page's buy card shows, which it hides
+ *   while the unit is not researched) into the layout strip "unit_cost" (rt_preview.c; finder unit "unit price")
  *
  * Files (unity build: this file includes the others; build.bat compiles only this one):
  *   rt_core.h     log, ini, PE / signature helpers, the function resolver, engine types
@@ -38,7 +40,7 @@
  */
 #include <windows.h>
 #undef RT_VERSION            /* winuser.h has a resource type of this name */
-#define RT_VERSION "0.7"
+#define RT_VERSION "0.8"
 #define RT_NAME    "GEM ResearchTree"
 #define RT_SECT    "researchtree"
 
@@ -49,6 +51,7 @@ enum { FE_GUARD, FE_PREVIEW, FE_ZOOM, FE_HIGHLIGHT, FE_GLOW, FE_LINES, FE_LINETE
        FE_ANYOF, FE_TABS, FE_TOGGLE, FE_BG,
        FE_MARKS, FE_SECTIONS, FE_SECLABELS, FE_TABMARK,           /* 0.3 */
        FE_DOCS,                                                   /* 0.4 */
+       FE_COST,                                                   /* 0.8 */
        FE_N };
 static int g_on[FE_N];
 

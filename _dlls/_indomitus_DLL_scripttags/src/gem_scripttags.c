@@ -221,7 +221,7 @@
 #include <ctype.h>
 #include <stdlib.h>
 
-#define ST_VERSION "0.22"
+#define ST_VERSION "0.23"
 #define ST_SECT    "SensorTags"
 
 typedef struct { union { char buf[16]; char *ptr; } u; size_t size, cap; } MsString;
@@ -1962,7 +1962,7 @@ static int smoke_loaded(uint8_t *e)
 }
 static void smoke_pass(uint8_t *e, const uint8_t *actc)
 {
-    static char request[]="iv_smoke_query", answer[]="iv_smoke_loaded";
+    static char request[]="smoke_query", answer[]="smoke_loaded";
     if (!tc_ok(actc) || tc_count(actc)!=1) return;
     const uint8_t *b=*(uint8_t *const *)(actc+TC_VEC_BEG);
     if (!b) return;
@@ -2982,7 +2982,7 @@ int main(int argc, char **argv)
                 uint8_t ext[128]={0};
                 smoke_get=st_get; smoke_ready=st_ready; st_ext=ext;
                 *(void ***)ext=smoke_vt; *(uint8_t **)(ext+smoke_owner)=tower;
-                const char *ask[]={"iv_smoke_query"};
+                const char *ask[]={"smoke_query"};
                 for (int i=0;i<6;i++) {
                     HPRESET(0); st_load=i==1 || i>=3;
                     if (i==3) *(uint8_t **)(ext+smoke_owner)=NULL;
@@ -2990,7 +2990,7 @@ int main(int argc, char **argv)
                     if (i==5) st_ext=NULL;
                     ACT(1,1,ask); hk_tagsexec(act,ctx,NULL,NULL);
                     TK("smoke: empty/ready/cooldown/foreign/flare/absent",g_execs==1,
-                       i==1 ? "tower:-iv_smoke_query ;tower:+iv_smoke_loaded ;" : "tower:-iv_smoke_query ;");
+                       i==1 ? "tower:-smoke_query ;tower:+smoke_loaded ;" : "tower:-smoke_query ;");
                 }
                 smoke_get=saved; smoke_ready=prev;
             }
