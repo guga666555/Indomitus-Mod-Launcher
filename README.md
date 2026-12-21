@@ -15,7 +15,7 @@ and shows a message box when the host and a player differ.
 1. Extracts the embedded DLLs and their inis to `%LocalAppData%\Indomitus Launcher\payload\<code>\`,
    verifying every file against its SHA-256. Each DLL writes its own log into that folder.
 2. Checks GitHub for a newer launcher and offers it (see *Auto-update*).
-3. **Play** / **Editor**: makes sure Steam is running and logged in (starts it if needed), switches the
+3. When you choose **Play** or **Editor**, the launcher starts Steam if needed, checks sign-in (see below), switches the
    marked mods on in the game profile (see `mods_marker=`), adds the mod's ability hotkeys that are
    missing from the profile's `keys.set` (see `hotkeys=`), starts the exe suspended, loads the DLLs,
    verifies they are in, then hides until the game exits. If a DLL fails to load the game is closed
@@ -34,6 +34,16 @@ and shows a message box when the host and a player differ.
 
 `gem_launcher.log` next to the exe says what happened. Esc or the X closes the window;
 `Invictus.exe --game` / `--editor` skip the window.
+
+### Steam Offline Mode
+
+Open Steam in Offline Mode and choose **Play** or **Editor**. If the launcher cannot confirm
+sign-in for three seconds while Steam is running, the selected button changes to **Try Offline**.
+Click it to try starting the game or editor with the current Steam session. If you are signing
+in normally, wait and the launcher will continue automatically once Steam is ready.
+
+For direct launch with Steam already open, use `Invictus.exe --game --steam-offline` or
+`Invictus.exe --editor --steam-offline`. Steam and the game still handle authentication.
 
 ## Build
 

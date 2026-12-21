@@ -5,7 +5,7 @@
 //   1. Extracts the sealed payload (DLLs + inis compiled into this exe, SHA-256 checked) to
 //      %LocalAppData%\Indomitus Launcher\payload\<fingerprint>\.
 //   2. Checks for a newer launcher (signed update.ini on a static https host) and offers it.
-//   3. On Play / Editor: makes sure Steam is running and logged in, switches the required mods on in
+//   3. On Play / Editor: checks Steam readiness (with an explicit offline option), switches the required mods on in
 //      the game profile (with several of them, the ones ticked in the mod list), starts the exe
 //      suspended, queues LoadLibraryW(dll) as an APC on its main
 //      thread ("early bird": runs during loader init, before the game's entry point), resumes it,
@@ -17,7 +17,7 @@
 //      %LocalAppData%\Indomitus Launcher\logs\session_<date>_<time>_<exe>.log (newest 20 kept).
 //
 // Settings come from gem_launcher.ini compiled in at build time (launcher\settings.gen.ini); nothing
-// ships next to the exe. Command line: --game | --editor (skip the window), --console, --no-wait,
+// ships next to the exe. Command line: --game | --editor (skip the window), --console, --no-wait, --steam-offline (direct launch only),
 // -- <args for the game>. DEV builds also take --exe --editor-exe --appid --dll-dir and read a
 // gem_launcher.ini next to the exe.
 //
@@ -36,6 +36,7 @@
 #include <winhttp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -1909,7 +1910,7 @@ static DWORD FindProcessByName(const wchar_t* exeName)
 
 // ---------------------------------------------------------------- Steam client state
 // HKCU\Software\Valve\Steam\ActiveProcess: "pid" = running steam.exe, "ActiveUser" = SteamID3 of
-// the logged-in account (0 while at the login screen / offline before login).
+// the account. A missing or zero value cannot distinguish sign-in from Offline Mode.
 
 enum SteamState { STEAM_NOT_RUNNING = 0, STEAM_NOT_LOGGED_IN = 1, STEAM_READY = 2 };
 
@@ -1936,6 +1937,12 @@ static SteamState GetSteamState()
     if (!alive) alive = FindProcessByName(L"steam.exe") != 0;   // registry pid can be stale
     if (!alive) return STEAM_NOT_RUNNING;
     return RegDword(HKEY_CURRENT_USER, key, L"ActiveUser") ? STEAM_READY : STEAM_NOT_LOGGED_IN;
+}
+
+// A user who already opened Steam in Offline Mode can let the game try its normal Steam initialization.
+static bool CanTrySteamLaunch(SteamState st, bool tryOffline)
+{
+    return st == STEAM_READY || (tryOffline && st == STEAM_NOT_LOGGED_IN);
 }
 
 static bool StartSteamClient()
@@ -2568,6 +2575,9 @@ static const int FLAG_W = 30, FLAG_H = 20;
 static const int PICK_W = 172, PICK_H = 30, LIST_W = 206, ROW_H = 30;
 static bool g_langOpen = false, g_pickHover = false, g_uiFaceIsTitle = true;
 static volatile LONG g_cancel = 0;      // set by Quit/Esc/X while a launch is in progress
+// Only the waiting launch worker can offer its own button. Clicking never creates a second job.
+enum { OFFLINE_HIDDEN = -1, OFFLINE_REQUESTED = -2 };
+static std::atomic<int> g_offlineAction = OFFLINE_HIDDEN;
 static bool g_quitWhenIdle = false;     // close the window once the worker has stopped
 static int  g_rowHover = -1;
 static HFONT g_fLang[sizeof(kLangs) / sizeof(kLangs[0])];
@@ -2738,7 +2748,7 @@ static RECT ButtonRect(int i)
 
 static bool ButtonEnabled(int i)
 {
-    if (g_busy && i != ACT_QUIT && i != ACT_FEATURES) return false;   // the features page is only a file and a browser tab
+    if (g_busy && i != ACT_QUIT && i != ACT_FEATURES && i != g_offlineAction) return false;   // the features page is only a file and a browser tab
     switch (i) {
     case ACT_GAME:   return !g_cfg.dlls.empty() && !g_updateBlocked;
     case ACT_EDITOR: return !g_cfg.dlls.empty() && !g_updateBlocked && PathFileExistsW(g_cfg.editorExe.c_str());
@@ -3170,7 +3180,7 @@ static void Paint(HDC dc, const RECT& client)
         TEXTMETRICW tm{}; GetTextMetricsW(mem, &tm);
         SelectObject(mem, of);
         int textY = cy - tm.tmHeight / 2 + (dn ? S(1) : 0);
-        std::wstring label = T(kButtonKey[i]);
+        std::wstring label = T(i == g_offlineAction ? L"btn_offline" : kButtonKey[i]);
         int textX = r.left + S(22);
         if (g_langMeta[g_lang].rtl) textX = r.right - S(22) - TextWidth(mem, g_fButton, label, S(1));
         TextAt(mem, g_fButton, en ? C_TEXT : RGB(120, 175, 140), textX + (dn ? S(1) : 0), textY, label, S(1));
@@ -3232,10 +3242,10 @@ static DWORD WINAPI LaunchThread(LPVOID p)
     const std::wstring& exe = job->editor ? g_cfg.editorExe : g_cfg.exe;
     HANDLE hProcess = nullptr;
 
-    // Steam has to be running and logged in, or the game exits right away / runs without Steam.
+    // Wait for normal sign-in unless the player explicitly requests an offline attempt.
     if (g_cfg.requireSteam) {
         SteamState st = GetSteamState();
-        Log(L"steam state: %ls", st == STEAM_READY ? L"ready" : st == STEAM_NOT_LOGGED_IN ? L"running, not logged in" : L"not running");
+        Log(L"steam state: %ls", st == STEAM_READY ? L"ready" : st == STEAM_NOT_LOGGED_IN ? L"running, ActiveUser zero or unavailable" : L"not running");
         if (st != STEAM_READY) {
             if (!g_cfg.steamAutostart) {
                 PostMessageW(g_wnd, WM_SET_STATUS, (WPARAM)(st == STEAM_NOT_RUNNING ? L"st_steam_not_running" : L"st_steam_login"), 1);
@@ -3250,29 +3260,56 @@ static DWORD WINAPI LaunchThread(LPVOID p)
                 return 0;
             }
             DWORD start = GetTickCount();
-            SteamState shown = (SteamState)-1;
+            SteamState shown = STEAM_READY;  // every state inside the wait loop differs initially
+            DWORD since = start;
+            bool offered = false;
+            bool offline = false;
             while ((st = GetSteamState()) != STEAM_READY) {
                 if (st != shown) {
+                    g_offlineAction = OFFLINE_HIDDEN;
+                    offered = false;
+                    since = GetTickCount();
                     PostMessageW(g_wnd, WM_SET_STATUS, (WPARAM)(st == STEAM_NOT_RUNNING ? L"st_steam_starting" : L"st_steam_login"), 0);
                     shown = st;
                 }
                 if (g_cancel) {
+                    g_offlineAction = OFFLINE_HIDDEN;
                     Log(L"launch cancelled while waiting for Steam");
                     PostMessageW(g_wnd, WM_LAUNCH_ABORTED, 0, 0);
                     delete job;
                     return 0;
                 }
                 if (GetTickCount() - start > g_cfg.steamTimeoutMs) {
+                    g_offlineAction = OFFLINE_HIDDEN;
                     Log(L"gave up waiting for Steam after %u ms", g_cfg.steamTimeoutMs);
                     PostMessageW(g_wnd, WM_SET_STATUS, (WPARAM)L"st_steam_timeout", 1);
                     PostMessageW(g_wnd, WM_LAUNCH_ABORTED, 0, 0);
                     delete job;
                     return 0;
                 }
+                if (!offered && st == STEAM_NOT_LOGGED_IN && GetTickCount() - since >= 3000) {
+                    offered = true;
+                    g_offlineAction = job->editor ? ACT_EDITOR : ACT_GAME;
+                    PostMessageW(g_wnd, WM_SET_STATUS, (WPARAM)L"st_steam_offline", 0);
+                }
+                if (offered && CanTrySteamLaunch(st, g_offlineAction == OFFLINE_REQUESTED)) {
+                    offline = true;
+                    break;
+                }
                 Sleep(500);
             }
-            Log(L"Steam ready after %u ms", GetTickCount() - start);
-            Sleep(3000);   // let the client finish signing in before the game asks for it
+            g_offlineAction = OFFLINE_HIDDEN;
+            if (offline) Log(L"Steam running, offline launch requested by player");
+            else {
+                Log(L"Steam ready after %u ms", GetTickCount() - start);
+                Sleep(3000);
+            }
+            if (g_cancel || GetSteamState() == STEAM_NOT_RUNNING) {
+                if (!g_cancel) PostMessageW(g_wnd, WM_SET_STATUS, (WPARAM)L"st_steam_not_running", 1);
+                PostMessageW(g_wnd, WM_LAUNCH_ABORTED, 0, 0);
+                delete job;
+                return 0;
+            }
         }
         PostMessageW(g_wnd, WM_SET_STATUS, (WPARAM)(job->editor ? L"st_starting_editor" : L"st_starting_game"), 0);
     }
@@ -3801,6 +3838,11 @@ static void DoAction(int i)
     switch (i) {
     case ACT_GAME:
     case ACT_EDITOR: {
+        int expected = i;
+        if (g_busy && !g_cancel && g_offlineAction.compare_exchange_strong(expected, OFFLINE_REQUESTED)) {
+            SetStatus(i == ACT_EDITOR ? L"st_starting_editor" : L"st_starting_game");
+            return;
+        }
         if (g_busy || g_modList) return;                          // g_modList: the mod list is open already
         const std::wstring& exe = (i == ACT_EDITOR) ? g_cfg.editorExe : g_cfg.exe;
         if (FindProcessByName(PathFindFileNameW(exe.c_str()))) {
@@ -4177,11 +4219,13 @@ static int RealMain(int argc, wchar_t** argv)
         cfg.soundClick = L"embedded";
     }
 
+    bool steamOffline = false;
     int direct = 0;   // 0 = show window, 1 = game, 2 = editor
     for (int i = 1; i < argc; ++i) {
         std::wstring a = argv[i];
         if      (a == L"--game")       direct = 1;
         else if (a == L"--editor")     direct = 2;
+        else if (a == L"--steam-offline") steamOffline = true;
         else if (a == L"--no-wait")    cfg.waitForExit = false;
         else if (a == L"--console")    g_console = true;
         else if (a == L"--updated")    { /* handled above */ }
@@ -4193,9 +4237,10 @@ static int RealMain(int argc, wchar_t** argv)
         else if (a == L"--appid")      { if (i + 1 < argc) cfg.appid = argv[++i]; }
         else if (a == L"--dll-dir")    { if (i + 1 < argc) cfg.dllDir = argv[++i]; }
 #endif
-        else return Fail(1, L"Unknown option: %ls\n\nOptions: --game  --editor  --no-wait  --console  -- <game args>", a.c_str());
+        else return Fail(1, L"Unknown option: %ls\n\nOptions: --game  --editor  --steam-offline  --no-wait  --console  -- <game args>", a.c_str());
     }
 
+    if (steamOffline && !direct) return Fail(1, L"Use --steam-offline with --game or --editor.");
     if (g_console) {
         AllocConsole();
         SetConsoleTitleW(L"Invictus");
@@ -4241,7 +4286,11 @@ static int RealMain(int argc, wchar_t** argv)
         if (FindProcessByName(PathFindFileNameW(target.c_str())))
             return Fail(11, L"%ls is already running.", PathFindFileNameW(target.c_str()));
         HANDLE h = nullptr;
-        if (cfg.requireSteam && GetSteamState() != STEAM_READY) {
+        if (cfg.requireSteam && steamOffline) {
+            if (!CanTrySteamLaunch(GetSteamState(), true))
+                return Fail(10, L"Open Steam in Offline Mode first.");
+            Log(L"Steam running, offline launch requested on command line");
+        } else if (cfg.requireSteam && GetSteamState() != STEAM_READY) {
             if (!cfg.steamAutostart) { return Fail(10, L"Steam is not running or not logged in.\nStart Steam first."); }
             if (GetSteamState() == STEAM_NOT_RUNNING) StartSteamClient();
             DWORD t0 = GetTickCount();
