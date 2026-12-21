@@ -1,0 +1,9 @@
+D:/SteamLibrary/steamapps/common/Call to Arms - Gates of Hell/binaries/x64/call_to_arms.exe
+  getter 92c400 | ammo 92c9e0 | selector 932924 | weapon 932a3c | table 15b3a30
+  ALL OK: 74 checks
+D:/SteamLibrary/steamapps/common/Call to Arms - Gates of Hell/binaries/x64/call_to_arms_ed.exe
+  getter 7aa750 | ammo 7aadc0 | selector 7b11a7 | weapon 7b1273 | table 140f160
+  ALL OK: 74 checks
+D:/SteamLibrary/steamapps/common/Call to Arms - Gates of Hell/binaries/x64/call_to_arms_server.exe
+  getter 73e8a0 | ammo 73ee80 | selector 744dc4 | weapon 744edc | table 11faf20
+  ALL OK: 74 checks
