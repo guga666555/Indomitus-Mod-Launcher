@@ -201,6 +201,8 @@ garrisons
   SupportRange 0: only the point an asset sits on; 1: that point and its neighbours, for every point of the map OK
   AirAssets=0, ArtilleryAssets=5                                                 OK
   a silly number is capped                                                       OK
+  AssetPoints=5: -1 = one asset of each kind per five map points                 OK
+  AssetPoints=10: one per ten map points, as before 0.32                         OK
   sup_here: only the point an asset sits on, for every point of the map          OK
   battle vars: cl_sup_air_base / cl_sup_arty_base = the assets based on the fought world OK
   a lost attack on an asset's world destroys nothing                             OK
