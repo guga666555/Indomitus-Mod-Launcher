@@ -67,7 +67,7 @@ FINAL = {
                ("PlayerMaxDistance", "1000"), ("MinDistance", "60")],
     "Zerg": [("Enabled", "1"), ("Distance", "1600"), ("ReorderMs", "700"), ("Tag", "melee_infantry")],
     "MultiSelect": [("Enabled", "1")],
-    "ShieldMelee": [("Enabled", "0"), ("SeeThroughTag", "forcefield")],
+    "ShieldMelee": [("Enabled", "1"), ("SeeThroughTag", "forcefield"), ("BlowProbe", "0")],
     "Downed": [("Enabled", "1"), ("Tag", "start_personage")],
     "BlowReach": [("Enabled", "1"), ("Near", "45"), ("Medium", "45"), ("Far", "45")],
     "AutoDraw": [("Enabled", "1"), ("PlayerUnits", "0"), ("HoldMs", "2000"), ("Distance", "100"), ("Item", "melee"), ("Probe", "1"),
@@ -123,6 +123,7 @@ FINAL = {
 OVERRIDES = {
     ("autodraw", "probeanyrange"): ("1", "0"),
     ("meleestance", "automeleetag"): ("melee_infantry", "melee_infantry,melee_auto"),   # Alex, Nov 21 2026
+    ("shieldmelee", "enabled"): ("0", "1"),   # Dec 21 2026 (gem_melee 0.1.45): shielded men could not melee
     ("autodraw", "holdms"): ("3000", "2000"),   # Alex, Nov 30 2026: "can we change it from 3s to 2s" (gem_melee 0.1.25)
     ("penfilter", "aimpriority"): (AIM_PRIORITY_011, AIM_PRIORITY),                    # Alex, Nov 22 2026: guns before tracks
     ("meleestance", "ignoretargettags"): ("hidden,melee_disabled,valkyrie,sensor_off", "hidden,melee_disabled,valkyrie,sensor_off,air_vehicle"),   # Alex, Nov 30 2026: aircraft are no melee targets (gem_melee 0.1.23)
@@ -130,6 +131,10 @@ OVERRIDES = {
 
 # a key gem_melee adds to a module section (no snapshot ini has it): written right after the named key, under its note lines
 ADDED = {
+    ("shieldmelee", "seethroughtag"): [("BlowProbe", [
+        "gem_melee 0.1.47 (Dec 21 2026, diagnostic): 1 = log why the engine blow picker finds no blow after the ray passed",
+        "(\"blow pick:\" lines, \"hb probe:\" counts: Melee tags, hand_right item tags, angle, reach). Needs Enabled=1. 0 = off (0.1.48: off again, shield wearers swing).",
+    ])],
     ("meleestance", "automeleetag"): [("AutoMeleeAI", [
         "gem_melee 0.1.25 (Alex, Nov 30 2026: \"do it for all units\"): 1 = the rule above holds for a human player's units only (brain",
         "control = user, the {if user_control} test); every AI-controlled human may melee: the fight-range auto-draw ([AutoDraw], 5 m)",
@@ -399,7 +404,7 @@ SECTION_NOTES = {
 }
 
 HEADER = [
-    "GEM Melee 0.1.32 settings: gem_melee.dll = GEM MeleeStance 0.7.42 (stance) + GEM MeleeChase 0.5.4 (chase) + GEM PenFilter 0.1.1",
+    "GEM Melee 0.1.48 settings: gem_melee.dll = GEM MeleeStance 0.7.42 (stance) + GEM MeleeChase 0.5.4 (chase) + GEM PenFilter 0.1.1",
     # Keep the release header verbatim for byte parity with 0.1.43.
     "(0.1.34-g1 .. g4, Dec 11-13 2026: sixteen keys added by hand in [meleechase] - lead_intercept.., chase_moving, moving_speed_mps,",
     " aimer_reach, swing_infantry.., hull_melee_front_deg, hull_melee_turn_first_deg, hull_melee_clear_fire_line, swing_trace.. - they are",
