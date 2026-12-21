@@ -228,7 +228,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define CL_VERSION "0.32"
+#define CL_VERSION "0.33"
 #define CL_VERNUM  310
 #define CL_SECT    "CampaignLink"
 #define CL_LINKS   "Links"
@@ -1721,6 +1721,27 @@ static const char *rl_tag(void)
     g_rl_tagok = 1;
     return g_rl_tag;
 }
+/* 0.33: newest first, in half-percent units. Normalize the prefix until the eighth unlock.
+   The last two unlocks redistribute only the oldest five percent. */
+static int rl_choose(uint64_t roll, int m)
+{
+    static const int weights[3][10] = {
+        {60,46,34,24,16,10,6,4,0,0},
+        {60,46,34,24,16,10,5,3,2,0},
+        {60,46,34,24,16,10,4,3,2,1}
+    };
+    if (m <= 1) return 0;
+    if (m > 10) return (int)(roll % (uint64_t)m);
+    const int *w = weights[m <= 8 ? 0 : m - 8];
+    int total = 0;
+    for (int i = 0; i < m; i++) total += w[i];
+    int pick = (int)(roll % (uint64_t)total);
+    for (int i = 0; i < m; i++) {
+        if (pick < w[i]) return m - 1 - i;
+        pick -= w[i];
+    }
+    return 0;
+}
 static const char *rl_raw(const char *nm, size_t n)
 {
     if (!cfg_relic || cfg_rl_chance <= 0 || !n || (n >= 3 && !memcmp(nm, "hq_", 3)) || !g_gs.uarmy[0]) return NULL;
@@ -1733,7 +1754,11 @@ static const char *rl_raw(const char *nm, size_t n)
     int ok[MAX_RENT], m = 0;                                    /* 0.24b: only entries open by the played games (entry@N) */
     for (int j = 0; j < cfg_rpool[pi].n; j++) if (g_gs_games >= cfg_rpool[pi].g[j]) ok[m++] = j;
     if (!m) return NULL;
-    return cfg_rpool[pi].e[ok[(r >> 16) % (uint64_t)m]];
+    /* Only the six Guard regiments use the new, chronological reward tables. */
+    if (strcmp(tag, "cad") && strcmp(tag, "dk") && strcmp(tag, "ely") &&
+        strcmp(tag, "sl") && strcmp(tag, "bp") && strcmp(tag, "dg"))
+        return cfg_rpool[pi].e[ok[(r >> 16) % (uint64_t)m]];
+    return cfg_rpool[pi].e[ok[rl_choose(r >> 16, m)]];
 }
 /* 0.28: an older save of the campaign is open: what was won in its later battles has not happened there. Such a relic or cache
    is open again (the save has neither the research row nor the manpower); the store keeps the entry until a battle is fought from
@@ -7579,6 +7604,21 @@ int main(int argc, char **argv)
                         }
                         #undef T_RR
                         cfg_nrpool = 0; gar_ensure(t_ses);
+                    }
+                    {
+                        int good = 1;
+                        for (int n = 1; n <= 10; n++) {
+                            const int want[10] = {60,46,34,24,16,10,n<=8?6:n==9?5:4,n<=8?4:3,2,1};
+                            int sum = 0, counts[10] = {0};
+                            for (int i = 0; i < n; i++) sum += want[i];
+                            for (int i = 0; i < sum * 2; i++) {
+                                int slot = rl_choose((uint64_t)i, n);
+                                if (slot < 0 || slot >= n) good = 0;
+                                else counts[slot]++;
+                            }
+                            for (int i = 0; i < n; i++) if (counts[n-1-i] != want[i]*2) good = 0;
+                        }
+                        ok(good, "relics: exact newest-first shares at all ten unlock counts");
                     }
                     {   /* 0.24b: entry@N opens at N played games */
                         int g0 = g_gs_games; cfg_nrpool = 0;

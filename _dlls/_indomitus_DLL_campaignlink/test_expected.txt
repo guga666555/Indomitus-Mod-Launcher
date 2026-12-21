@@ -299,6 +299,7 @@ names: 2 shown name(s) for world type forge
   relics: an army without a pool: none                                           OK
   relics: the regiment's pool (Pool_<tag> of the researched prog_hq_<tag>_doctrine) before the army's; looked up again at the next campaign call; no regiment and no army pool: none OK
   relics: two regiments researched: the most research points under one doctrine (rows reached through requirements, rows under two doctrines count for none), then the most rows; none: the army's pool OK
+  relics: exact newest-first shares at all ten unlock counts                     OK
   relics: entry@N: drawn only from N played games on; none open: no relic yet    OK
   relics: cl_cond 3 on a relic world; a lost battle leaves it; the first won battle claims it and unlocks its research row OK
   relics 0.28: open again in an older save, kept for the newest one, dropped when the older save is played on OK
@@ -327,45 +328,5 @@ the last battle's campaign session is gone: no campaign values outside a campaig
   defence, nothing else the enemy could attack: the storm is not applied         OK
   Storms=0: no storm                                                             OK
 ALL OK
-D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms.exe:
-  battle start call exe+0x431FFE -> loader exe+0xDC980 | research getter exe+0xE4020
-  battle end call exe+0x43345D -> session.finish exe+0xF8720 | addUnlocked exe+0xF8830
-  Lua GetVar registration exe+0x53109C | GetVar exe+0x543520 SetVar exe+0x5435A0
-  patches: written | thunks -4464638 bytes away | DefDoctrine's signatures still match: yes | second patch refused: research load call changed (patched by another dll?)  OK
-  free map: availability call exe+0xF8462 -> exe+0xFA560 | link function exe+0xF8300 | new exe+0x373650 delete exe+0x373680
-  free map patch: written | second patch refused  OK
-  garrisons: risk / reward jump exe+0xF8474 -> exe+0xFACA0 | session name +0x80 army +0xA0 enemy army +0x100
-  garrisons patch: written | second patch refused  OK
-  campaign page: vtable exe+0x102F6E0 Bind exe+0x10E5C0 Update exe+0x110A60 | the buy calls the page's vt[20]: (buy not found yet: exe+0x112627 by hand, Dec 15 2026)  OK
-  map screen: eCampaignMap vtable exe+0x1028270 show exe+0xDA5D0 Notify exe+0xDA720 | point widget vtable exe+0x1027C88 hover panel exe+0x102A6D0 text exe+0x105E568 menu button exe+0x1072F08
-  view: campaign view +0x1D0, session in it +0x1D8, widgets +0x248, selected +0x1E0 | widget: point +0x1F8, hover +0x1F0 | dialog: notify list +0xC8, text +0x78 | FindChild exe+0xABD890 AddNotifyMapping exe+0xAC2C50 SetText exe+0xD4240 | localization exe+0x485CD0 / exe+0x506DF0
-  map screen finder: everything found  OK
-  map layout: path call exe+0xD9BA3 -> assign exe+0xA6400 normalise exe+0x6874C0 | pictures: class exe+0x10279B0 image +0x148 SetImage exe+0xAC5800 path destructor exe+0x686D30 picture check exe+0x63F3B0
-  map layout patch: written | pictures: found | second patch refused  OK
-  world shuffle: map deal call exe+0xF987A -> dealer exe+0xF99A0 | name object: ctor exe+0x564F30 assign exe+0x565020 dtor exe+0x565010
-  world shuffle patch: written | second patch refused  OK
-  planet pictures: picture path call exe+0xEBD78 (widget set-up exe+0xEBBF0) -> assign exe+0xA6400, stub mov r9,rdi ; jmp
-  planet pictures patch: written | second patch refused  OK
-  popup and hints: location found, hint found | location +0x98 size +0xA0 parent +0xF0 moved slot 14 | hint +0xA8 slot 17  OK
-  map sounds: found | play exe+0x4DC070 ctor exe+0x686CD0 assign exe+0xA6400 finish exe+0x6874C0 dtor exe+0x686D30, 4 sites  OK
-  relics: found | buy exe+0x1125B0 resources +0x3E0 session +0x1D8 | cost exe+0xE4D90 squads exe+0xD5A80 lookup exe+0xD50D20  OK
-D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_server.exe:
-  battle start call exe+0x283C7E -> loader exe+0xA43F0 | research getter exe+0x28E700
-  battle end call exe+0x284E3D -> session.finish exe+0xAD140 | addUnlocked exe+0xAD250
-  Lua GetVar registration exe+0x34922C | GetVar exe+0x35B8A0 SetVar exe+0x35B920
-  patches: written | thunks -2702462 bytes away | DefDoctrine's signatures still match: yes | second patch refused: research load call changed (patched by another dll?)  OK
-  free map: availability call exe+0xACE82 -> exe+0xAEF80 | link function exe+0xACD20 | new exe+0x1D5350 delete exe+0x1D5380
-  free map patch: written | second patch refused  OK
-  garrisons: risk / reward jump exe+0xACE94 -> exe+0xAF6C0 | session name +0x80 army +0xA0 enemy army +0x100
-  garrisons patch: written | second patch refused  OK
-  map screen: no campaign map screen in this exe  OK
-  map layout: the map layout's name is not in this exe  OK
-  world shuffle: map deal call exe+0xAE29A -> dealer exe+0xAE3C0 | name object: ctor exe+0x37D5A0 assign exe+0x37D690 dtor exe+0x37D680
-  world shuffle patch: written | second patch refused  OK
-  planet pictures: the path functions are not known  OK
-  popup and hints: location found, hint the string assign is not known | location +0x98 size +0xA0 parent +0xF0 moved slot 14 | hint +0x0 slot 0  OK
-  map sounds: fewer than two call sites build a sound name | play exe+0xFFFFFFFEC0000000 ctor exe+0xFFFFFFFEC0000000 assign exe+0xFFFFFFFEC0000000 finish exe+0xFFFFFFFEC0000000 dtor exe+0xFFFFFFFEC0000000, 1 sites  OK
-  relics: the army page's buy is not recognised | buy exe+0xFFFFFFFEC0000000 resources +0x0 session +0x0 | cost exe+0xFFFFFFFEC0000000 squads exe+0xFFFFFFFEC0000000 lookup exe+0xFFFFFFFEC0000000  OK
-D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_ed.exe: research load call not found (no conquest code in this exe)
-src\gem_campaignlink.ini: Lanes=1 | short 16 lanes / 10 points normal 21 lanes / 14 points long 24 lanes / 18 points verylong 33 lanes / 22 points unlimited 18 lanes / 12 points  OK
+C:\Users\alex_\OneDrive\Desktop\Claude_Indomitus_Project\_tools\relic_56\CL\src\gem_campaignlink.ini: Lanes=1 | short 16 lanes / 10 points normal 21 lanes / 14 points long 24 lanes / 18 points verylong 33 lanes / 22 points unlimited 18 lanes / 12 points  OK
   Worlds: Shuffle=1 Planets=1 Names=1 | types: agri 15 maps / 48 names forge 10 maps / 48 names hive 10 maps / 48 names | short 10 points in 7 systems normal 14 points in 9 systems long 18 points in 9 systems verylong 22 points in 9 systems unlimited 12 points in 4 systems | Storms=1 Chance=12 2-3 battles FirstBattle=2 Gap=2 | Conditions=1 Chance=20 Fortified=1 SupplyCache=1 CacheMP=300  OK
