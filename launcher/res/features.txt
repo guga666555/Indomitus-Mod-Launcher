@@ -97,6 +97,22 @@ summary=Tags decide who may revive a downed soldier.
 - A soldier without a `revive_by_` tag is revived by anyone, as in the base game.
 - A refused revive command fires the script event `revive_refused` on the downed soldier, for an on-screen message.
 
+[gem_cloth]
+name=Cloth
+group=Infantry and melee
+summary=Cloth capes, tabards and skirts that move with the soldier.
+- Models with cloth bone chains (Grey Knight, Ultramarine and Scout capes so far) get a cloth simulation every quant: the cloth swings with the run, settles when the man stops and drops with him when he falls.
+- Visual only: hits and cover are not changed, and the dedicated server does not run it.
+- A piece per [Piece] section in the ini; a unit can wear several.
+
+[gem_targetprofile]
+name=TargetProfile
+group=Infantry and melee
+summary=The AI picks ammunition by the target's own profile class.
+- A breed tag `target_<class>` (`target_astartes`, `target_human`, `target_terminator`) tells the AI which lists in `set\target\ammo.set` and which `{class}` selector rules to use against that unit, independent of the traits the other tags grant.
+- Space Marines are shot at with plasma before melta, krak before frag; Terminators with melta and lascannons first.
+- New classes are added in the mod data (`Create target profile.cmd` in the DLL folder); no DLL change needed. All players need the same mod data.
+
 ; ---------------------------------------------------------------- creatures
 
 [gem_fauna]
@@ -269,6 +285,13 @@ summary=Personal names for walkers, daemon engines and other units that are not 
 - A non-human unit whose def has a prop `name_<list>` shows a name in the name line of its unit panel.
 - The name comes from the localization lists `names/<list>/first` and `names/<list>/last`, the same format as soldier names.
 - A unit keeps its name for the whole match and after save / load. Soldiers keep their own names.
+
+[gem_libdelay]
+name=LibDelay
+group=Interface
+summary=Units Library preview models look like the units in battle.
+- Entity `{delay}` blocks (random Space Marine pauldrons and gear, Terminator parts) also run on the preview models of the Units Library, which the game never updated.
+- Game exe only; nothing in battles is touched.
 
 ; ---------------------------------------------------------------- sound
 

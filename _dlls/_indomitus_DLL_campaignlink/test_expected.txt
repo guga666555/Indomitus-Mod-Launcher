@@ -142,6 +142,7 @@ garrisons
   alerts: the headline names the attacked world in capitals                      OK
   warp traffic: departure first even on reversed link                            OK
   warp traffic: all army pairs, capture, storm and unknown owner                 OK
+  map sounds: voice confirm_<army>_1..3 for any army id (ig tyr ork eld TYR), bad ids none OK
   alerts: a lane glows between the attacked world and an enemy world, not out of a storm, not on an attack turn OK
   battle vars: cl_gar, _doctrine, _primary, _secondary, _strength (= cl_risk), _scouted 0 OK
   export cl_garrison_doctrine: the attacked garrison's regiment (given session, and the running battle's) OK

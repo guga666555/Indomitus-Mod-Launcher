@@ -1,0 +1,119 @@
+--- points
+  ok   no cap: 59 stays 59
+  ok   MaxPerBattle=50 caps 59 at 50
+  ok   never negative
+--- what a kill is worth (the ini's defaults = Gustavo's table of Dec 21)
+  ok   infantry: 1
+  ok   fauna without a size prop (size 0): 1
+  ok   fauna size 1, 2: 1
+  ok   fauna size 3 (Terminators, Ogryns): 5
+  ok   fauna size 4: 10, size 5: 25
+  ok   fauna size 6: 50, size 7: 100
+  ok   a size past the table: the last value
+  ok   a size prop alone is enough
+  ok   fauna_size_big / fauna_size are not sizes
+  ok   ig_truck's props: 5
+  ok   ig_howitzer's props: 5
+  ok   ig_marauder's props: 5
+  ok   chimera's props (tank_l_mm): 20
+  ok   leman russ's props (tank_m_mm, also "heavy"): 40
+  ok   malcador's props (tank_h_mm): 80
+  ok   baneblade's props (tank_sh_mm): 125
+  ok   prop names without case
+  ok   sentinel (td_mm) and basilisk (spg_mm): no class line, 5
+  ok   two class props: the line higher up wins
+  ok   a class prop counts on infantry too
+  ok   no class: 0; no props read: the class alone
+  ok   ini line "125: tank_sh_mm superheavy"
+  ok   a ; comment ends the line
+  ok   no number / no prop: not a class
+  ok   FaunaSizePoints list
+  ok   props read from a unit: long name, short name, the empty one skipped
+  ok   that unit: +80, by tank_h_mm
+  ok   a broken props vector: read as none, the class decides (5)
+  ok   no def (GEM Fauna's stand-in unit): infantry by its class bits, 1
+  ok   no unit: 0
+  ok   an object that is no unit: 0, its def is not touched
+--- booking at the save, paying on the page
+  ok   first save after kills worth 16: 16 pending, won-before 2
+  ok   a second save of the same battle books nothing more
+  ok   a heavy tank more (+80), saved again: +80
+  ok   lost with PayOnLoss=0: not paid, pending cleared
+  ok   new battle (generation 8): 5 booked, won (2 -> 3): paid
+  ok   MaxPerBattle=100: a battle worth 340 books 100
+  ok   lost with PayOnLoss=1: paid
+--- the order
+  ok   research step: 360 - 300 = 60 left
+  ok   60 left: ammo (25) and manpower (50) yes, research (300) no
+  ok   two ammo steps: 10 left, nothing more fits
+  ok   research row cleared: 310 left
+  ok   "-" on ammo: one step off, 335 left
+  ok   "-" on an empty row (or no row) does nothing
+--- the bank file
+  ok   written and read back the same
+  ok   another file is refused
+  file name: 884448889_conquest_119_5dc0a65e.txt
+  ok   file name from profile and campaign name
+--- save paths
+  ok   Documents profile
+  ok   slashes and case: the name comes back in lower case
+  ok   the page's "Conquest 126" is the save "conquest 126.sav"
+  ok   and both name the same bank file
+  ok   the name read from the session matches the name read from the save's path
+  ok   another campaign is still another campaign
+  ok   not a campaign save
+  ok   not .sav
+--- texts
+  ok   WAAAGH!: 90 (-35)
+  ok   default names
+  ok   income lines of the tooltip, from the table
+  info tooltip:
+----
+Requisition - kill rewards
+
+Every enemy your army kills in a conquest battle earns Requisition, by what it was:
+infantry and small creatures +1; cars, guns and aircraft +5
+tanks, by weight: +20 to +125
+large creatures, by size: +5 to +100
+Your own and allied losses give nothing.
+They are added when you come back to this page after a battle, won or lost.
+
+Spend them here: "+" adds one trade to your order, "-" takes one off, CONFIRM buys it, RESET clears it.
+Ammo +25 for 25 pts
+Manpower +25 for 50 pts
+Research +1 for 300 pts
+
+The points are kept with your campaign save, like everything else on this page.
+----
+  ok   info tooltip: the ini's numbers, no placeholder left
+  ok   no class lines, one fauna value: only the first line
+  ok   info tooltip: won only, with the cap
+  ok   Ammo +25 for 10 pts
+  ok   Ammo +75 for 30 pts (x3)
+  ok   columns, nothing ordered: Ammo | +25 | 10 pts
+  ok   columns, two ordered: Ammo x2 | +50 | 20 pts
+  ok   the points beside the title: the number alone
+LOGIC: ALL OK
+<binaries\x64>\call_to_arms.exe: expect everything
+  unit props: found (unit +0x548 -> def, props = Tags at def+0x330..+0x338)
+  page:       found
+    vtable exe+0x102F6E0 Bind exe+0x10E5C0 Update exe+0x110A60 Notify exe+0x1101E0 | session page+0x1D8 resources +0x3E0 | flag +0x180 list +0xC8 text +0x78 | enable found | after a buy: SendNotify exe+0xAC2970
+  statistics: found
+    Process exe+0xA75450 (vtable exe+0x1122F78 slot 4) record player +0x8 | local player byte exe+0x14AEF38
+  texts:      found
+  pictures:   found
+  sounds:     found
+  tooltip:    found (location +0x98, hint +0xA8, changed vt[17])
+  picture button: found (vtable exe+0x102F3B0, click exe+0xAD7660, layers +0x178)
+    image member +0x148 SetImage exe+0xAC5800
+RESULT: OK
+<binaries\x64>\call_to_arms_ed.exe: expect nothing
+  unit props: found (unit +0x548 -> def, props = Tags at def+0x330..+0x338)
+  page:       no campaign page in this exe
+  statistics: skipped
+RESULT: OK
+<binaries\x64>\call_to_arms_server.exe: expect nothing
+  unit props: found (unit +0x548 -> def, props = Tags at def+0x330..+0x338)
+  page:       no campaign page in this exe
+  statistics: skipped
+RESULT: OK

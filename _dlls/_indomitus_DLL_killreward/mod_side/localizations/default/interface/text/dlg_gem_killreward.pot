@@ -1,0 +1,141 @@
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: Indomitus - GEM KillReward\n"
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+# Campaign page, kill-points store. The header shows the faction's name (below) and, at its right end, the points:
+# %2% = the points left (while something is ordered: "90 (-35)" = 90 left after the order, the order costs 35).
+msgctxt "main_menu2/dynamic_campaign/gem_kr_points_num"
+msgid "%2%"
+msgstr ""
+
+# The same for a layout without the header title (0.1.2): %1% = the faction's name.
+msgctxt "main_menu2/dynamic_campaign/gem_kr_points"
+msgid "%1%: %2%"
+msgstr ""
+
+# The faction's name for its points, by the army id of the campaign (gem_kr_name_<army>).
+msgctxt "main_menu2/dynamic_campaign/gem_kr_name_ig"
+msgid "Planetary Recognition"
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_name_sm"
+msgid "Crusade Requisition"
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_name_tg"
+msgid "Skulls For The Throne"
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_name_csm"
+msgid "Skulls For The Throne"
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_name_tyr"
+msgid "Available Biomass"
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_name_ork"
+msgid "WAAAAAAGH! Fervour"
+msgstr ""
+
+# Sisters of Battle: change "sob" to the army id their campaign army gets.
+msgctxt "main_menu2/dynamic_campaign/gem_kr_name_sob"
+msgid "Zeal Requisition"
+msgstr ""
+
+# Shown before the campaign is known. An army with no gem_kr_name_<army> text shows "Points".
+msgctxt "main_menu2/dynamic_campaign/gem_kr_name_none"
+msgid "Points"
+msgstr ""
+
+# A row, in columns. %1% = the resource, %2% = what it gives, %3% = what it costs, %4% = the number of "+" clicks.
+# While nothing of a row is ordered, %2% / %3% are one step; with an order they are the whole order of that row.
+msgctxt "main_menu2/dynamic_campaign/gem_kr_col_name"
+msgid "%1%"
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_col_name_order"
+msgid "%1% x%4%"
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_col_amount"
+msgid "+%2%"
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_col_cost"
+msgid "%3% pts"
+msgstr ""
+
+# One trade in a single line: the lines of the "?" tooltip, and the rows of a 0.1.2 layout (no columns).
+msgctxt "main_menu2/dynamic_campaign/gem_kr_row_price"
+msgid "%1% +%2% for %3% pts"
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_row_order"
+msgid "%1% +%2% for %3% pts (x%4%)"
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_ammo"
+msgid "Ammo"
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_manpower"
+msgid "Manpower"
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_research"
+msgid "Research"
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_confirm"
+msgid "CONFIRM"
+msgstr ""
+
+# The button under CONFIRM: clears the order, buys nothing.
+msgctxt "main_menu2/dynamic_campaign/gem_kr_reset"
+msgid "RESET"
+msgstr ""
+
+# The "?" button's tooltip. The layout shows gem_kr_info_short; gem_killreward.dll replaces it with gem_kr_info:
+# %1% = the faction's points name, %2% = what kills give (the gem_kr_inc_* lines below, from the ini's table),
+# %4% = when they are paid (gem_kr_info_paid_all or gem_kr_info_paid_won, plus gem_kr_info_cap when MaxPerBattle is
+# set; its %1% = the cap), %5% = the three trades, one per line (gem_kr_row_price). %3% is no longer used (0.2.0).
+msgctxt "main_menu2/dynamic_campaign/gem_kr_info_short"
+msgid "Kill rewards: enemies your army kills in conquest battles earn points. Spend them here on ammo, manpower and research."
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_info"
+msgid "%1% - kill rewards\n\nEvery enemy your army kills in a conquest battle earns %1%, by what it was:\n%2%\nYour own and allied losses give nothing.\n%4%\n\nSpend them here: \"+\" adds one trade to your order, \"-\" takes one off, CONFIRM buys it, RESET clears it.\n%5%\n\nThe points are kept with your campaign save, like everything else on this page."
+msgstr ""
+
+# What kills give, three lines of the tooltip. %1% / %2% = the numbers of the ini: infantry and plain vehicles; the
+# lowest and highest Class line (tanks by weight); the lowest and highest fauna size value above the smallest.
+# The second line is left out without Class lines, the third when every fauna size gives the same.
+msgctxt "main_menu2/dynamic_campaign/gem_kr_inc_base"
+msgid "infantry and small creatures +%1%; cars, guns and aircraft +%2%"
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_inc_class"
+msgid "tanks, by weight: +%1% to +%2%"
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_inc_fauna"
+msgid "large creatures, by size: +%1% to +%2%"
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_info_paid_all"
+msgid "They are added when you come back to this page after a battle, won or lost."
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_info_paid_won"
+msgid "They are added when you come back to this page after a battle you won."
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_info_cap"
+msgid "One battle gives at most %1%."
+msgstr ""

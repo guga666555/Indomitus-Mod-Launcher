@@ -73,6 +73,7 @@ call :build _indomitus_DLL_sessiondump           build.bat           dist       
 call :build _indomitus_DLL_smokelauncher         build.bat           dist         gem_smokelauncher
 call :build _indomitus_DLL_squadfollow           build.bat           dist         gem_squadfollow
 call :build _indomitus_DLL_gem_supplytags        build.bat           out          gem_supplytags
+call :build _indomitus_DLL_targetprofile         build.bat           out          gem_targetprofile
 call :build _indomitus_DLL_teamsound             src\build.bat       src\out      gem_teamsound
 call :build _indomitus_DLL_teamtags              build.bat           dist         gem_teamtags
 call :build _indomitus_DLL_gem_teleport          build.bat           dist         gem_teleport

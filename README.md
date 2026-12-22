@@ -86,6 +86,7 @@ builds every payload DLL and gathers the files in its own folder (it copies noth
 | `gem_botlink` | `_indomitus_DLL_botlink` | Conquest bot Lua: squad orders and scene questions through `IsSquadTagged` (work in progress) |
 | `gem_breedtags` | `_indomitus_DLL_BreedTags_0.5` | breed tags become unit tags; `breed_applied` event |
 | `gem_campaignlink` | `_indomitus_DLL_campaignlink` | Conquest: named worlds with garrisons, scouting and enemy invasions on the campaign map |
+| `gem_cloth` | `_indomitus_DLL_cloth` | cloth capes and skirts: a particle grid drives the model's cloth bone chains every quant (visual, client only; the dedicated server is left alone) |
 | `gem_conquestui` | `_indomitus_DLL_conquest_UI_changes` | dynamic campaign: portrait filter, inspector crash guard (the research tree preview and zoom moved to `gem_researchtree`) |
 | `gem_contactdamage` | `_indomitus_DLL_contactdamage` | melee contact damage to a vehicle's body |
 | `gem_costred` | `_indomitus_DLL_costred\src` | MP buy menu: cost in red when you cannot afford the unit |
@@ -98,6 +99,7 @@ builds every payload DLL and gathers the files in its own folder (it copies noth
 | `gem_hmapguard` | `_indomitus_DLL_hmapguard\src` | skips a stale heightmap patch record instead of crashing (crater on a stale cell) |
 | `gem_hostserver` | `_indomitus_DLL_hostserver` | multiplayer: the host server starts frozen until the launcher has loaded the DLLs into it |
 | `gem_itempen` | `_indomitus_DLL_itempierce` | rounds that pierce a worn item carry on into the wearer |
+| `gem_libdelay` | `_indomitus_DLL_libdelay` | the Units Library preview models run their entity `{delay}` blocks (random pauldrons / gear); game exe only |
 | `gem_lobbycheck` | `_indomitus_DLL_lobbycheck` | multiplayer: a message when host and players run different launcher builds (not in `launcher\payload\`, never shipped) |
 | `gem_melee` | `_indomitus_DLL_gem_melee` | melee stance, charge and auto-draw; fauna and vehicles chase melee targets; the AI holds armour-piercing fire it cannot get through; AI jump pack jumps |
 | `gem_noprone` | `_indomitus_DLL_gem_noprone\source` | `cannot_lie` units never go prone by AI decision |
@@ -110,6 +112,7 @@ builds every payload DLL and gathers the files in its own folder (it copies noth
 | `gem_smokelauncher` | `_indomitus_DLL_smokelauncher` | the vehicle smoke launcher on crewless (`smoke_crewless`) and unarmed (`smoke_unarmed`) vehicles |
 | `gem_squadfollow` | `_indomitus_DLL_squadfollow` | squad members follow without restarting their run |
 | `gem_supplytags` | `_indomitus_DLL_gem_supplytags` | `supply_off` tag: that entity's supply zone resupplies nobody |
+| `gem_targetprofile` | `_indomitus_DLL_targetprofile` | per-breed AI target profile: a `target_<name>` breed tag picks that class's ammo lists in `set\target\ammo.set` and its `{class}` selector rules |
 | `gem_teamsound` | `_indomitus_DLL_teamsound\src` | per-player sound variants (`@side`, `@army`, `@who`) |
 | `gem_teamtags` | `_indomitus_DLL_teamtags` | automatic `team<N>` tags by owning player |
 | `gem_teleport` | `_indomitus_DLL_gem_teleport` | the `{teleport}` action (jetpacks), for AI units too through `gem_melee` |

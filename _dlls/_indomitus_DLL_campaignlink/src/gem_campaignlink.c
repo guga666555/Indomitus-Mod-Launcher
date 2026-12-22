@@ -217,6 +217,16 @@
  *   Also in 0.23: a btn_confirm sender check on notify 8 (the page closes, from Start or Back) was tried and did not
  *   fire on Start in game (Dec 12 2026); reverted: the Confirm sound plays on every close, as in 0.21.
  *
+ * 0.34-g1 = Alex's 0.34 + map sound voices for any army (no new patch, no ini key; Gustavo, Dec 20 2026: "any audios with prefix
+ *   confirm_ + faction name in sound\gui\cl play the audio automatically without needing me to recompile"): the voice
+ *   line's <who> is now the army id of the save (army ig / tyr / ork ...: the name of set\multiplayer\armies\<id>.set),
+ *   lower case, instead of the fixed list ig / sm / tg / csm. So sound\gui\cl\confirm_<army>_<n>.wav plays for every
+ *   army that has the files; the variant count per event is still the ini's (Confirm=3,1: _1 to _3, every army).
+ *   The briefing's army line and the warp traffic pictures keep the fixed list (map_armies). (First written Dec 20 22:45
+ *   on top of 0.32 and run in game - tyr / ork lines played - then replaced by Alex's 0.33 merge; put back on top of it.
+ *   Dec 21: Alex's own 0.34 (PR #15: inspect friendly worlds, relic seeding) does not have it; git merged it back in from
+ *   the stash. Named 0.34-g1 so the log tells this build from Alex's 0.34.)
+ *
  * Build: build.bat    Offline test: build.bat test <binaries\x64>
  */
 #define WIN32_LEAN_AND_MEAN
@@ -228,7 +238,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define CL_VERSION "0.34"
+#define CL_VERSION "0.34-g1"
 #define CL_VERNUM  310
 #define CL_SECT    "CampaignLink"
 #define CL_LINKS   "Links"
@@ -3804,6 +3814,21 @@ static const char *snd_who(const uint8_t *ses)
     int i = map_army(ses, 0);
     return i < 0 ? NULL : map_armies[i];
 }
+/* 0.34: the voice lines' <who> = the user's army id as the save names it (ig, tyr, ork ...), lower case; any army.
+   NULL = no army id, or one with a character that is no letter, digit, '_' or '-' (never put in a sound name) */
+static const char *snd_voice(const uint8_t *ses, char *out, size_t cap)
+{
+    const MsString *a = ses ? (const MsString *)(ses + S_ARMY + NAME_STR) : NULL;
+    if (!a || !ms_ok(a) || !a->size || a->size >= cap) return NULL;
+    const char *s = ms_cstr(a);
+    for (size_t i = 0; i < a->size; i++) {
+        char c = (char)tolower((unsigned char)s[i]);
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return NULL;
+        out[i] = c;
+    }
+    out[a->size] = 0;
+    return out;
+}
 static int snd_name(int ev, const char *who, char *out, size_t cap)        /* who NULL = effect; 0 = none configured */
 {
     int n = cfg_snd_n[ev][who ? 0 : 1];
@@ -3818,13 +3843,13 @@ static int snd_name(int ev, const char *who, char *out, size_t cap)        /* wh
 static void snd_event(int ev, const uint8_t *ses)
 {
     if (!cfg_snd || !g_sndPlay || ev < 0 || ev >= SE_N) return;
-    char a[48] = "", b[48] = "";
-    const char *who = snd_who(ses);
+    char a[48] = "", b[48] = "", army[16];
+    const char *who = snd_voice(ses, army, sizeof army);       /* 0.34: any army (was ig / sm / tg / csm only) */
     int ha = -2, hb = -2;
     if (snd_name(ev, NULL, a, sizeof a)) ha = snd_play(a);
     if (who && snd_name(ev, who, b, sizeof b)) hb = snd_play(b);
     if (cfg_log && (ha == -1 || hb == -1 || g_snd_plays <= 12))
-        logf_("map sound: %s | %s -> %d | %s -> %d%s", SE_NAME[ev], a[0] ? a : "(no effect)", ha, b[0] ? b : who ? "(no voice)" : "(no voice set for this army)", hb,
+        logf_("map sound: %s | %s -> %d | %s -> %d%s", SE_NAME[ev], a[0] ? a : "(no effect)", ha, b[0] ? b : who ? "(no voice)" : "(no army id in the save)", hb,
               ha == -1 || hb == -1 ? " | -1 = the engine has no such sound: file missing, or the game was not restarted after it was added" : "");
 }
 /* the map opens on a new turn: once per campaign and turn */
@@ -6918,6 +6943,36 @@ int main(int argc, char **argv)
                     }
                     t_ms(owner, tmpStr, "?");
                     ok(good && convoy_army(session, source, 0) == -1, "warp traffic: all army pairs, capture, storm and unknown owner");
+                    /* 0.34: map sound voices follow the save's army id, any army */
+                    {
+                        char army[16], snd[48];
+                        int sv = 1, keep = cfg_snd_n[SE_CONFIRM][0];
+                        cfg_snd_n[SE_CONFIRM][0] = 3;
+                        const char *const ids[] = { "ig", "tyr", "ork", "eld", "TYR" }, *const want[] = { "ig", "tyr", "ork", "eld", "tyr" };
+                        for (int k = 0; k < 5; k++) {
+                            t_ms((MsString *)(session + S_ARMY + NAME_STR), tmpStr, ids[k]);
+                            const char *w = snd_voice(session, army, sizeof army);
+                            char stem[40];
+                            snprintf(stem, sizeof stem, "gui/cl/confirm_%s_", want[k]);
+                            size_t sl = strlen(stem);
+                            int seen = 0;                                        /* bit n-1: variant n came up; bit 7: a wrong name */
+                            for (int r = 0; r < 64 && w; r++) {
+                                snd[0] = 0;
+                                sv &= snd_name(SE_CONFIRM, w, snd, sizeof snd) == 1;
+                                int n = !strncmp(snd, stem, sl) && snd[sl] >= '1' && snd[sl] <= '9' && !snd[sl + 1] ? snd[sl] - '0' : 0;
+                                seen |= n >= 1 && n <= 3 ? 1 << (n - 1) : 0x80;
+                            }
+                            sv &= w && !strcmp(w, want[k]) && seen == 7;
+                        }
+                        t_ms((MsString *)(session + S_ARMY + NAME_STR), tmpStr, "ig/x");
+                        sv &= !snd_voice(session, army, sizeof army);
+                        t_ms((MsString *)(session + S_ARMY + NAME_STR), tmpStr, "");
+                        sv &= !snd_voice(session, army, sizeof army) && !snd_voice(NULL, army, sizeof army);
+                        t_ms((MsString *)(session + S_ARMY + NAME_STR), tmpStr, "a_very_long_army_id");
+                        sv &= !snd_voice(session, army, sizeof army);
+                        cfg_snd_n[SE_CONFIRM][0] = keep;
+                        ok(sv, "map sounds: voice confirm_<army>_1..3 for any army id (ig tyr ork eld TYR), bad ids none");
+                    }
                 }
                 ok(alert_lane(1, 1, 0, 0, 0, 1, 0) && alert_lane(1, 0, 1, 0, 1, 0, 0) && !alert_lane(0, 1, 0, 0, 0, 1, 0) && !alert_lane(1, 1, 0, 0, 0, 0, 0)
                    && !alert_lane(1, 1, 0, 0, 0, 1, 1) && !alert_lane(1, 0, 1, 0, 0, 1, 0),

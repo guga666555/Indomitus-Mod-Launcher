@@ -439,9 +439,15 @@ target: then it is disrupted (normal draw, mission var `cl_inv` = 2, bot Lua -1 
 `[Invasions] Invasions=1`; needs FixedDefence=1.
 
 ## Campaign map sounds (0.21)
-The dll plays `gui/cl/<event>_<ig|sm|tg|csm|fx>_<n>` through the engine's 2D interface sound when a turn opens
+The dll plays `gui/cl/<event>_<army|fx>_<n>` through the engine's 2D interface sound when a turn opens
 (Attack / Defend / Invasion, Storm), when a scout goes out and on the confirm button. Files and the ini counts:
 `_tools\map_sounds\make_map_sounds.py`. Ini `[MapSounds]`. Handle -1 in the log = no such sound in the engine.
+
+0.34-g1 (Gustavo's change, Dec 20 2026; not in Alex's own 0.34): `<army>` is the user's army id as the save names it (`army ig` / `tyr` / `ork` ..., the name of
+`set\multiplayer\armies\<id>.set`), lower case, for any army (0.21-0.33: only ig / sm / tg / csm had voices). A new
+army needs only its files, e.g. `sound\gui\cl\confirm_tyr_1.wav` .. `confirm_tyr_3.wav`, and a game restart; no rebuild.
+The variant count is still the ini's and the same for every army (`Confirm=3,1`: `_1` to `_3`). The briefing's army
+line and the warp traffic pictures keep the fixed list ig / sm / tg / csm.
 
 ## Dotted links of the map symbols (0.22)
 No patch, no ini key. After a point's symbols are set the dll shows or hides four hidden pictures of the layout:
