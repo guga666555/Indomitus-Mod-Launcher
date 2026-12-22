@@ -519,6 +519,7 @@ uint8_t (*core_not_ally)(void *a, void *b);                                     
 void (*core_fauna_jump)(uint8_t *ent, uint8_t *tgt, int wide);                      /* gem_melee 0.1.33: set by stance */
 int (*core_def_has_prop)(const uint8_t *e, const char *prop);                       /* gem_melee 0.1.31: set by chase */
 float (*core_hull_near)(const float *from, const uint8_t *unit, const uint8_t *target, float *pt);   /* gem_melee 0.1.34-g1: set by pen_attach */
+float (*core_wide_reach)(const uint8_t *target);                                    /* 0.1.49: set by chase */
 int (*core_melee_origin)(uint8_t *ent, float *o);                                   /* gem_melee 0.1.34-g1: set by chase */
 int core_hull_shapes;                                                               /* gem_melee 0.1.34-g1: set by chase */
 core_suspect_t core_suspect[CORE_SUSPECT_N];

@@ -37,6 +37,8 @@ summary=Melee stance, charges and the automatic melee draw for infantry, melee c
 - Needs GEM ContactDamage (melee hits on vehicles crash without it). Every player of a multiplayer match and the server need the same build.
 - AI units never try to melee an allied unit or a player's own unit: every melee target and order is checked against the game's own ally test (0.1.30).
 - AI-owned jump pack soldiers (tag `jetpack_unit`) jump at enemy infantry and vehicles 22-45 m away on their own and attack after landing (ini section [Jump]; needs GEM Teleport 0.2.15). A player's own soldiers never jump by themselves (0.1.31).
+- A melee soldier who reaches an enemy and stands there without swinging moves to another side of him after a second and attacks again; the same at a vehicle (0.1.49, ini section `[Stare]`).
+- Infantry in stance can hit a vehicle from its hull, not only near its centre, and can hit Knights (0.1.49).
 
 [gem_meleestance]
 name=MeleeStance

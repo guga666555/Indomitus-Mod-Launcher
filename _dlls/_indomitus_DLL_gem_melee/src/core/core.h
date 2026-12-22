@@ -10,7 +10,7 @@
 #include <stdarg.h>
 
 #define GEM_MELEE_NAME     "GEM Melee"
-#define GEM_MELEE_VERSION  "0.1.48"
+#define GEM_MELEE_VERSION  "0.1.49"
 #define GEM_MELEE_DLL      "gem_melee.dll"
 #define GEM_MELEE_MODULES  "stance 0.7.42, chase 0.5.4, pen 0.1.1"
 
@@ -189,6 +189,9 @@ extern void (*core_fauna_jump)(uint8_t *ent, uint8_t *tgt, int wide);
    nearest point in pt; -1 = no volume it can measure. `unit` is the attacker, for the log only (may be NULL). NULL until the
    pen module attached. Entity memory only, no engine call, no lock: chase (the reach hooks) and stance (veh_shift) call it. */
 extern float (*core_hull_near)(const float *from, const uint8_t *unit, const uint8_t *target, float *pt);
+/* 0.1.49: infantry's melee reach to the CENTRE of a walker whose no-walk circle is wider than its legs (units), 0 = not one.
+   Set by chase, read by stance's stare fix. Entity memory only. */
+extern float (*core_wide_reach)(const uint8_t *target);
 /* gem_melee 0.1.34-g1: the point a vehicle-brain unit's melee reach is measured from = the aimer position of its longest
    melee weapon (the engine's own Aimer position call), else the unit's origin. 1 = the aimer, 0 = the origin. Set by chase
    when [meleechase] aimer_reach is on and its finders passed, else NULL. Engine thread only, inside a hook that owns the unit. */

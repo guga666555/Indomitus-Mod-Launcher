@@ -88,7 +88,7 @@ static int   g_rlines;                                          /* 0.1.46: melee
 static uint32_t st_ray_pass, st_ray_skip, st_ray_block;          /* 0.1.46: declared here for the hb: line */
 /* 0.1.47 blow probe ([ShieldMelee] BlowProbe): which filter of the blow picker drops a blow after the ray passed */
 static int cfg_probe, g_plines, g_pk_in, g_pk_ray, g_pk_attff, g_pk_tgtff, g_pk_n[6], g_pk_cat[2][2];
-static const uint8_t *g_pk_att, *g_pk_tgt, *g_pk_hand;
+static const uint8_t *g_pk_att, *g_pk_tgt, *g_pk_hand, *g_pk_blk;
 static char g_pk_mtag[240], g_pk_htag[240];
 static uint32_t st_pk[2][8];   /* [attacker shielded][reached, blows seen, melee tag ok, not excluded, hand tag ok, angle ok, reach ok, chosen] */
 static void log_epoch(uint32_t now);     /* 0.7.13: the line caps are per mission (sim clock went backwards = new mission) */
@@ -327,6 +327,31 @@ static int g_vreflines;
 static int   cfg_weapon_attack = WEAPON_ATTACK_DEFAULT;  /* gem_melee 0.1.41-g8 [Charge] WeaponAttack: 1 = a unit with its melee weapon in hand gets the attack order (eAttack) on an
                                       * enemy human too - it strikes with the weapon - instead of eFight, the engine's hand fight (the blow). 0 = eFight as before */
 static uint32_t st_weapon_attack;
+/* gem_melee 0.1.49 [Stare] (Alex, Dec 21 2026: stance marines "bull charge towards an enemy unit and then stare into their soul for
+ * multiple seconds"). eFight walks the unit to 45 units and asks the blow picker; with no blow (a squadmate or a prop on the ray, a bad
+ * angle, ...) it orders the walk to 45 again, which is over at once, and asks again: nothing moves or turns the unit and the order never
+ * ends (exe+0x8FDCA0 / 0x8FE5F0 / 0x8FE590). The dll left such a unit alone. See stare_check. */
+#ifdef MS_TEST
+static int   cfg_stare = 0;                /* the offline tests keep the old behaviour unless a test sets it */
+#else
+static int   cfg_stare = 1;
+#endif
+static uint32_t cfg_stare_ms = 1000, cfg_stare_rest = 4000;
+static float cfg_stare_step = 32.0f;       /* world units from the enemy the unit steps to */
+static int   cfg_stare_max = 4;            /* steps in a row without a swing before it takes another enemy or rests */
+static char  cfg_stare_busy[2][TLEN] = { "sc_request_tag_fight_attack" };   /* on the unit from the start of a swing to its end (Human_FSM_Fight.inc) */
+static int   n_stare_busy = 1, g_starelines;
+/* 0.1.49 (Alex, Dec 22 2026): the same against a vehicle. A lone marine hit a Leman Russ three times, then stood at it for 55 s; five
+ * hammers stood 96-107 from a Knight's centre. The attack order runs on, so charge_note leaves the unit alone. See stare_veh. */
+#ifdef MS_TEST
+static int   cfg_stare_veh = 0;
+#else
+static int   cfg_stare_veh = 1;
+#endif
+static uint32_t cfg_stare_vms = 1500;
+static float cfg_stare_clear = 14.0f;      /* world units between the hull and the spot the unit steps to */
+static uint32_t st_vstare, st_vstare_step, st_vstare_rest, st_vstare_ok; static int g_vstarelines;
+static uint32_t st_stare, st_stare_step, st_stare_other, st_stare_rest, st_stare_ok, st_stare_drop;
 static int   cfg_veh_attack = 1;     /* [Vehicles] CloseOrder: 1 = the close part of a vehicle charge is the attack order (eAttack), 0 = eFight */
 /* 0.7.3 hull contact (Alex: units pressed into tanks, never swinging; "target the body volume instead of the centre"): the engine's
  * range test runs unit -> target point (the body volume's centre), and a 3.3 m sword can't get within 3.3 m of a hull centre from
@@ -850,6 +875,7 @@ typedef struct {
     uint32_t clock;
     int ff;                 /* 0.7.24: fight order even when the melee weapon is not in hand */
     int pl;                 /* 0.7.39: the target is the player's own attack-order target */
+    int force, step; float sx, sy;   /* 0.1.49 [Stare]: takes the place of a stuck fight order; step: a run to (sx, sy) */
     int used, veh, stalled; /* veh: target is a vehicle (0.7); stalled: re-order after a stall (0.7.8: vs a vehicle = attack order, no second run) */
 } pend_t;
 #define NPEND 256                           /* 0.7.39: was 64 (a full queue drops the charge silently) */
@@ -864,6 +890,8 @@ typedef struct {
     const void *otgt; int ogo;               /* 0.7.17: last logged order-path pick (enemy, decision + 1) */
     int pl;                                  /* 0.7.39: this target is the one the player ordered: no switch to another enemy while it lives */
     uint32_t nolead_ms, nosmooth_ms, sm_ms, wait_ms, defer_ms; float lead_s; void *run_order; int hold_why, hold_st; void *last_o, *own[16]; int own_n; uint32_t rdefer_ms;   /* gem_melee S24 / S25 (0.1.6: last_o / own[] = the newest order the dll added to this unit and the orders of the chain it is on, rdefer_ms = an order that replaces is kept for a scan; 0.1.5: hold_why / hold_st = what set nosmooth_ms, an SW_ code, and the order's state then; log only): last stall re-order (runs unled for LEAD_STALL_MS after it); last impossible in-place re-aim; last in-place re-aim; a run order seen planning; the lead time the running order was aimed with, s; the run order this unit was given last */
+    uint32_t sg_ms, sg_poll, sg_rest, sg_fix, pk_ms; float sg_x, sg_y; int sg_n, pk_why; const void *pk_by; const void *sg_vt; int sg_veh; float vreach;   /* 0.1.49: the vehicle sg_* speak of, a step at it is out, the blade's range */   /* 0.1.49 [Stare]: still since / last look / resting since / last
+                                              * recovery, where it stood, recoveries in a row; the last blow pick (BlowProbe=1): why there was no blow, what was on the ray */
     __attribute__((aligned(16))) uint8_t tref[REFSZ];
 } last_t;
 static float cfg_close = 150.0f;         /* [Charge] CloseDistance: inside it the attack order, outside a move order to the enemy */
@@ -1062,6 +1090,7 @@ static void last_reset(last_t *l, const void *unit)
     l->otgt = NULL; l->ogo = 0;                                                     /* 0.7.17 */
     l->nolead_ms = l->nosmooth_ms = l->sm_ms = l->wait_ms = l->defer_ms = 0; l->lead_s = 0.0f; l->run_order = NULL; l->hold_why = l->hold_st = 0; l->last_o = NULL; l->own_n = 0; l->rdefer_ms = 0;   /* gem_melee S24 / S25 */
     l->vchk_ms = 0; l->adj_until = 0; l->vux = l->vuy = 0; l->adj_tgt = NULL;
+    l->sg_ms = l->sg_poll = l->sg_rest = l->sg_fix = l->pk_ms = 0; l->sg_x = l->sg_y = 0; l->sg_n = l->pk_why = 0; l->pk_by = NULL; l->sg_vt = NULL; l->sg_veh = 0; l->vreach = 0.0f;   /* 0.1.49 */
 }
 static last_t *last_of(const void *unit, int make)
 {
@@ -1459,6 +1488,37 @@ static int reload_cancel(uint8_t *u);                    /* 0.7.1 */
 
 static const char *queue_info(const uint8_t *u, char *buf, size_t cap);
 static int g_reflines;                      /* gem_melee 0.1.21: "not given" detail lines per mission */
+/* 0.1.49: with WeaponAttack the close order is eAttack, which walks to where the enemy WAS, stands 0.3-0.5 s, looks again, and gives up
+ * after 3 walks; inside fight/distance (5 m) it starts eFight. So the run, which follows the enemy, goes on until fight range. */
+static float close_of(const uint8_t *u, int veh)
+{
+    if (veh) return cfg_close_veh;
+    if (cfg_stare && cfg_weapon_attack && cfg_fight_on && cfg_ad_dist < cfg_close && vec_has(u + cfg_enttags, g_ctagl, 1) == 1) return cfg_ad_dist;
+    return cfg_close;
+}
+/* 0.1.49: 1 = no new fight order for this unit yet. After a step: until the step has ended; after the charge run: RefreshMs. */
+static int fight_wait(const uint8_t *u, const last_t *fl, const uint8_t *tgt, uint32_t now)
+{
+    if (!fl || !fl->ms || fl->tgt != tgt) return 0;
+    uint32_t age = now - fl->ms;
+    if (cfg_stare && fl->phase == 3) return age < 100 || (age < 1500 && front_is_mine(u));
+    if (cfg_stare && cfg_weapon_attack && fl->phase == 1) return age < cfg_refresh_ms;
+    return age < cfg_fight_cd;
+}
+/* 0.1.49: the hand fight the unit is in: its front order, or the one its attack order started (order +0x30) */
+static const uint8_t *fight_order_of(const uint8_t *o)
+{
+    if (!o || !g_vt_fight) return NULL;
+    void **vt = *(void **const *)o;
+    if (vt == g_vt_fight) return o;
+    if (vt != g_vt_attack && vt != g_vt_attackb) return NULL;
+    const uint8_t *c = *(const uint8_t *const *)(o + 0x30);
+    return c && readable(c, 0xE0) && *(void **const *)c == g_vt_fight ? c : NULL;
+}
+static int stare_busy(const uint8_t *u, const uint8_t *fo)       /* a blow is playing (eFight state 3) or the swing animation runs */
+{
+    return (fo && *(const uint32_t *)(fo + 0x38) == 3) || vec_has(u + cfg_enttags, cfg_stare_busy, n_stare_busy) == 1;
+}
 static void charge_flush(const uint8_t *scanning)
 {
     uint32_t now = *g_clock;
@@ -1486,8 +1546,13 @@ static void charge_flush(const uint8_t *scanning)
              * the attack order (the double-click) is given only inside CloseDistance, where the engine fights with the sword. */
             int noweap = vec_has(p->unit + cfg_enttags, g_ctagl, 1) != 1;   /* melee weapon not in hand */
             float xy[2] = { *(const float *)(p->tgt + 0x74), *(const float *)(p->tgt + 0x78) };
-            float close = p->veh ? cfg_close_veh : cfg_close;
+            float close = close_of(p->unit, p->veh);
+            if (p->force) {                                             /* 0.1.49: a recovery is dropped when a swing began or another order came since */
+                const uint8_t *fo_ = (const uint8_t *)front_order(p->unit);
+                if (noweap || stare_busy(p->unit, fight_order_of(fo_)) || (fo_ && front_kind(p->unit, last_of(p->unit, 1)) == 4)) { st_stare_drop++; goto pend_done; }
+            }
             int mv = (g_uimove || g_mkmove) && close > 0 && p->dist > close && !(p->veh && p->stalled);
+            if (p->step) { if (!(g_uimove || g_mkmove)) goto pend_done; mv = 1; xy[0] = p->sx; xy[1] = p->sy; }   /* 0.1.49 */
             float led = 0.0f, lspd = 0.0f; uint32_t lkept = 0; void *run_o = NULL; swhy_t sw; sw.why = SW_NONE; int repl = 0, waited = 0, late = 0; void *own_mc = NULL, *any_o = NULL;                    /* gem_melee S24: the run goes to where the enemy will be */
             if (mv && !p->veh && !p->stalled && !lead_held(last_of(p->unit, 0), now)) led = lead_point(p->unit, p->tgt, now, xy, &lspd, &lkept);
             if (mv && (xy[0] * xy[0] + xy[1] * xy[1]) < 1.0f) mv = 0;        /* engine asserts "Moving to zero bug!" */
@@ -1518,11 +1583,12 @@ static void charge_flush(const uint8_t *scanning)
                 {   /* 0.1.8 (front_kind): the dll's own run order in front is replaced (AddOrder flags 5, inside the quant); behind any other order the order is appended, but only one of the dll's waits there */
                     last_t *rl = last_of(p->unit, 1);
                     int fk = cfg_replace ? front_kind(p->unit, rl) : 0;
-                    if (fk >= 2 && fk != 5 && rl->last_o && front_order(p->unit) != rl->last_o) { sw_skip(p, fk, now); goto pend_done; }
-                    repl = fk == 1 || fk == 5; late = fk;                 /* gem_melee 0.1.20 */
+                    if (!p->force && fk >= 2 && fk != 5 && rl->last_o && front_order(p->unit) != rl->last_o) { sw_skip(p, fk, now); goto pend_done; }
+                    repl = fk == 1 || fk == 5 || (p->force && (fk == 2 || fk == 3)); late = fk;                 /* gem_melee 0.1.20; 0.1.49: a stuck fight order gives way */
                     if (repl && !g_flush_inquant) {
                         if (!waited) { if (!rl->rdefer_ms) rl->rdefer_ms = now ? now : 1; if ((uint32_t)(now - rl->rdefer_ms) < SMOOTH_DEFER_MS) { g_sm_defer++; continue; } }
                         repl = 0; rl->rdefer_ms = 0;
+                        if (p->force) { st_stare_drop++; goto pend_done; }      /* 0.1.49: behind the stuck order it would never run */
                         if (!(rl->last_o && front_order(p->unit) != rl->last_o)) st_repl_late++;
                         if (rl->last_o && front_order(p->unit) != rl->last_o) { sw_skip(p, fk == 5 ? 3 : 1, now); goto pend_done; }   /* gem_melee 0.1.21: also behind the dll's own run order (fk 1): it appended one pair per round, up to 16 orders */   /* 0.1.20: could not take its place: at most one waits, as 0.1.8 */                /* no scan came by: appended, as 0.1.6 */
                     }
@@ -1540,7 +1606,7 @@ static void charge_flush(const uint8_t *scanning)
                     }
                     order = g_mkmove ? g_mkmove(xy, 0) : g_uimove(xy, 1);
                     if (order) *(uint16_t *)((uint8_t *)order + 0x18) = 4;   /* as Action::e_move does on every click move */
-                    kind = g_mkmove ? "run" : "advance"; phase = 1;
+                    kind = p->step ? "step" : g_mkmove ? "run" : "advance"; phase = p->step ? 3 : 1;
                 } else {                                      /* the attack_melee order (eFight); attack order if the finder failed */
                     int usefight = g_fight && !(p->veh && cfg_veh_attack);   /* vehicles: the attack order (eFight is the hand fight) */
                     /* gem_melee 0.1.41-g8 (Gustavo, Dec 19 2026: 18 cultists given eFight on one marine stood around him): eFight is the
@@ -1562,7 +1628,7 @@ static void charge_flush(const uint8_t *scanning)
             l->pl = p->pl;
             l->ox = xy[0]; l->oy = xy[1];
             l->lead_s = phase == 1 && led > 0.0f && lspd > 0.0f ? led / lspd : 0.0f;   /* gem_melee S24: how far ahead in time this run is aimed ... */
-            if (p->stalled) l->nolead_ms = now ? now : 1;                         /* ... and stalled on the way: straight at the enemy for a while */
+            if (p->stalled && !p->step) l->nolead_ms = now ? now : 1;                         /* ... and stalled on the way: straight at the enemy for a while */
             l->run_order = run_o; l->sm_ms = l->wait_ms = l->defer_ms = 0;                     /* gem_melee S25: the run order an in-place re-aim may use */
             if (ok && phase == 1 && sw.why) { st_sw_same++; st_sw[sw.why]++; }                  /* 0.1.5 */
             if (repl && any_o) { l->own_n = 0; st_repl++; }                                     /* 0.1.6: the old chain was cancelled */
@@ -1597,18 +1663,39 @@ static void pend_push(uint8_t *ent, uint8_t *tgt, float d, int veh, int stalled,
     for (int i = 0; i < NPEND; i++) {
         pend_t *p = &g_pend[i];
         if (p->used && p->unit == ent) {
+            if (p->force) return;                             /* 0.1.49: a recovery is waiting */
             if (veh && !p->veh) return;                       /* infantry already queued: it wins */
             if (veh == p->veh && d >= p->dist) return;        /* already queued a nearer enemy */
             ref_free(p->tref); ref_make(p->tref, tgt);
-            p->tgt = tgt; p->dist = d; p->clock = now; p->veh = veh; p->stalled = stalled; p->ff = g_pend_ff; p->pl = g_pend_pl;
+            p->tgt = tgt; p->dist = d; p->clock = now; p->veh = veh; p->stalled = stalled; p->ff = g_pend_ff; p->pl = g_pend_pl; p->force = p->step = 0;
             return;
         }
         if (!p->used && !free_) free_ = p;
     }
     if (!free_) return;
     ref_make(free_->uref, ent); ref_make(free_->tref, tgt);
-    free_->unit = ent; free_->tgt = tgt; free_->dist = d; free_->clock = now; free_->used = 1; free_->veh = veh; free_->stalled = stalled; free_->ff = g_pend_ff; free_->pl = g_pend_pl;
+    free_->unit = ent; free_->tgt = tgt; free_->dist = d; free_->clock = now; free_->used = 1; free_->veh = veh; free_->stalled = stalled; free_->ff = g_pend_ff; free_->pl = g_pend_pl; free_->force = free_->step = 0;
     st_charge_q++;
+}
+/* 0.1.49 [Stare]: queue a recovery (it replaces what is queued for the unit); xy = where to step, NULL = the fight / run order on tgt */
+static int stare_push(uint8_t *u, uint8_t *tgt, float d, const float *xy, int pl, uint32_t now)
+{
+    if (is_friend(u, tgt, "stare")) return 0;
+    for (int i = 0; i < NPEND; i++) {
+        pend_t *p = &g_pend[i];
+        if (!p->used || p->unit != u) continue;
+        if (p->force) return 0;
+        ref_free(p->uref); ref_free(p->tref); p->used = 0;
+    }
+    pend_push(u, tgt, d, 0, 1, now);
+    for (int i = 0; i < NPEND; i++) {
+        pend_t *p = &g_pend[i];
+        if (!p->used || p->unit != u) continue;
+        p->force = 1; p->pl = pl;
+        if (xy) { p->step = 1; p->sx = xy[0]; p->sy = xy[1]; }
+        return 1;
+    }
+    return 0;
 }
 
 /* a scan found melee ammo usable vs this enemy: queue an attack order if the enemy is out of reach */
@@ -1692,7 +1779,7 @@ static void charge_note(const uint8_t *ctx, int inhand, int stance)
             if ((uint32_t)(now2 - l->vchk_ms) >= PROGRESS_SAMPLE_MS) {
                 float ux = *(const float *)(ent + 0x74), uy = *(const float *)(ent + 0x78);
                 float mx = ux - l->vux, my = uy - l->vuy; int had = l->vchk_ms != 0;
-                l->vchk_ms = now2; l->vux = ux; l->vuy = uy;
+                l->vchk_ms = now2; l->vux = ux; l->vuy = uy; if (g_range) l->vreach = g_range((void *)ammo);   /* p2 */
                 if (had && mx * mx + my * my < cfg_progress * cfg_progress && d < cfg_adj_extra) {
                     if (l->adj_tgt != tgt || (int32_t)(l->adj_until - now2) <= 0) {
                         st_adj++;
@@ -1730,7 +1817,7 @@ static void charge_note(const uint8_t *ctx, int inhand, int stance)
             const void *pc = ref_ent(fl->tref);
             if (pc && pc != (const void *)tgt) return;
         }
-        if (fl && fl->ms && fl->tgt == tgt && (uint32_t)(now - fl->ms) < cfg_fight_cd) return;   /* just ordered (or drawing) */
+        if (fight_wait(ent, fl, tgt, now)) return;           /* just ordered (or drawing) */
         st_fight_q++;
         goto queue;                                          /* flush: draw first if not in hand, else eFight (d < CloseDistance) */
     }
@@ -1753,6 +1840,7 @@ static void charge_note(const uint8_t *ctx, int inhand, int stance)
         if (cfg_charge_pmax > 0 && d > cfg_charge_pmax && player_owned(ent)) return;
     }
     last_t *l = last_of(ent, 0);
+    if (veh && l && l->sg_veh && l->phase == 3 && l->has_ref && ref_ent(l->tref) == (void *)tgt && (uint32_t)(now - l->ms) < 4000) return;   /* 0.1.49: on a step; the order poll gives the attack order after it */
     if (l && l->ms) {
         /* one order per enemy: a new AddOrder restarts the running attack order (the unit stops and re-paths), so while
          * the unit is still closing on the enemy it was sent at, nothing is re-issued. A re-order only when the unit has
@@ -1773,8 +1861,8 @@ static void charge_note(const uint8_t *ctx, int inhand, int stance)
             int renew = 0;
             uint32_t gate = cfg_refresh_ms;                                  /* gem_melee S25: an in-place re-aim has its own (SmoothMs) */
             if (cur && cur == tgt && l->phase == 1) {                       /* running at it under a move order */
-                int moved = d > (veh ? cfg_close_veh : cfg_close) && run_reaim(ent, tgt, l, d, veh, now, &gate);   /* gem_melee S24 / S25: the aim point has left the goal */
-                if (d <= (veh ? cfg_close_veh : cfg_close)) renew = 1;       /* close enough: switch to the attack order (0.7.8: vehicles earlier) */
+                int moved = d > close_of(ent, veh) && run_reaim(ent, tgt, l, d, veh, now, &gate);   /* gem_melee S24 / S25: the aim point has left the goal */
+                if (d <= close_of(ent, veh)) renew = 1;       /* close enough: switch to the attack order (0.7.8: vehicles earlier) */
                 else if (moved) renew = 1;                                   /* enemy moved: new destination (gem_melee S24 / S25: run_reaim) */
             }
             if (renew) { if (age < gate) return; }                           /* 0.7.9: re-aim at the same enemy on its own, faster gate (gem_melee S25: SmoothMs in place) */
@@ -2283,6 +2371,174 @@ static void want_poll(const uint8_t *scanning, uint32_t now)
     }
 }
 int stance_order_poll_state(void) { return !cfg_poll_on ? 0 : !cfg_ad_on ? -1 : (!g_vt_attack && !g_vt_attackb) ? -2 : 1; }   /* gem_melee S21: order_poll's own early return (read-only, link's R4 attach line) */
+/* 0.1.49 [Stare]: u holds its melee weapon, tgt is the enemy it fights or should fight, o its front order. It has stood within 10 units
+ * for StareMs with no swing: it is sent to a point StepUnits from the enemy, further round him each time (even / odd unit ids go
+ * opposite ways, so a squad spreads), and the fight order follows when it gets there. After MaxSteps: the next enemy near, else a rest. */
+static int stare_check(uint8_t *u, int self, uint8_t *const *live, uint8_t *tgt, const uint8_t *o, uint32_t now)
+{
+    if (!cfg_stare || !tgt || tgt == u || !(tgt[0x30] & 0x04) || vec_has(u + cfg_enttags, g_ctagl, 1) != 1) return 0;
+    last_t *l = last_of(u, 1);
+    const uint8_t *fo = fight_order_of(o);
+    float d = dist3(u, tgt), ux = *(const float *)(u + 0x74), uy = *(const float *)(u + 0x78);
+    int fresh = !l->sg_poll || (uint32_t)(now - l->sg_poll) > cfg_poll_ms * 3 + 200;          /* not looked at for a while (other orders, out of range) */
+    l->sg_poll = now ? now : 1;
+    int busy = stare_busy(u, fo);
+    if (busy) {
+        if (l->sg_fix && (uint32_t)(now - l->sg_fix) < 4000) st_stare_ok++;
+        l->sg_n = 0; l->sg_fix = 0;
+    }
+    float mx = ux - l->sg_x, my = uy - l->sg_y;
+    if (busy || fresh || !l->sg_ms || mx * mx + my * my > 100.0f || d > cfg_close * 1.1f) {
+        l->sg_ms = now ? now : 1; l->sg_x = ux; l->sg_y = uy; return 0;
+    }
+    uint32_t still = now - l->sg_ms;
+    if (still < cfg_stare_ms) return 0;
+    if (l->sg_rest) { if ((uint32_t)(now - l->sg_rest) < cfg_stare_rest) return 0; l->sg_rest = 0; l->sg_n = 0; }
+    float tx = *(const float *)(tgt + 0x74), ty = *(const float *)(tgt + 0x78);
+    const uint8_t *xt = explicit_target(u);
+    int pl = (l->pl && l->tgt == tgt) || (xt == tgt && player_owned(u));                      /* the player's own target: never swapped */
+    const char *what; float xy[2]; uint8_t *to = tgt; int done;
+    st_stare++;
+    if (l->sg_n < cfg_stare_max) {
+        static const float turn[] = { 0.0f, 0.87f, -0.87f, 1.75f, -1.75f, 2.6f, -2.6f };      /* 0, 50, 100, 150 degrees */
+        int k = l->sg_n + (d <= 60.0f ? 1 : 0); if (k > 6) k = 6;                             /* 60 = the picker's reach: closer than that, going straight in changes nothing */
+        float a = (d > 1.0f ? atan2f(uy - ty, ux - tx) : 0.0f) + ((*(const uint32_t *)(u + 0xC0) & 1) ? -turn[k] : turn[k]);
+        xy[0] = tx + cfg_stare_step * cosf(a); xy[1] = ty + cfg_stare_step * sinf(a);
+        done = stare_push(u, tgt, d, xy, pl, now); if (done) st_stare_step++;
+        what = k ? "steps round him" : "runs right up to him";
+    } else {
+        float bd = 160.0f; uint8_t *v2 = NULL;
+        for (int j = 0; !pl && j < NKNOWN; j++) {
+            uint8_t *v = live[j];
+            if (!v || j == self || v == tgt || !hostile_is(u[0xDA8], v[0xDA8]) || !(v[0x30] & 0x04) || linked_raw(v)) continue;
+            float vd = dist3(u, v);
+            if (vd >= bd || is_friend(u, v, "stare other") || ignored_target(v) || (cfg_down_on && vec_has(v + cfg_enttags, cfg_downtag, 1) == 1)) continue;
+            v2 = v; bd = vd;
+        }
+        if (v2) { to = v2; done = stare_push(u, v2, bd, NULL, 0, now); if (done) { st_stare_other++; l->sg_n = 0; } what = "takes another enemy"; }
+        else { done = 1; st_stare_rest++; l->sg_rest = now ? now : 1; what = "no way found: left alone for RestMs"; }
+    }
+    if (cfg_log && g_starelines < 200) {
+        static const char *const pw[] = { "none seen", "ray blocked by", "ray never cast / off the target", "no blow: angle", "no blow: reach", "no blow: tags", "a blow" };
+        float dx = tx - ux, dy = ty - uy, off = atan2f(dy, dx) - atan2f(*(const float *)(u + 0x54), *(const float *)(u + 0x50));
+        while (off > 3.14159f) off -= 6.28319f;
+        while (off < -3.14159f) off += 6.28319f;
+        const char *on = o ? vt_name(*(void **const *)o) : "none";
+        char by[40]; by[0] = 0;
+        if (l->pk_why == 1) snprintf(by, sizeof by, " %p%s", l->pk_by, l->pk_by && hostile_is(u[0xDA8], ((const uint8_t *)l->pk_by)[0xDA8]) ? "" : " (not an enemy)");
+        g_starelines++;
+        logf_("stare: [%u ms] %sunit %p stood %u ms at %.0f from enemy %p (%.0f up, %.0f deg off his heading) | front %s, fight state %d | last blow pick: %s%s, %u ms ago | %s%s %p (%d in a row; stares %u, swings after a recovery %u)",
+              now, player_owned(u) ? "player " : "", (void *)u, still, d, (void *)tgt, *(const float *)(tgt + 0x7C) - *(const float *)(u + 0x7C), off * 57.2958f, on ? on : "?",
+              fo ? (int)*(const uint32_t *)(fo + 0x38) : -1, pw[l->pk_why], by, l->pk_ms ? now - l->pk_ms : 0, what, done ? "" : " (not queued)", (void *)to, l->sg_n + 1, st_stare, st_stare_ok);
+    }
+    if (done && !l->sg_rest && to == tgt) l->sg_n++;
+    l->sg_fix = now ? now : 1;
+    l->sg_ms = now ? now : 1; l->sg_x = ux; l->sg_y = uy;
+    return done && !l->sg_rest;
+}
+/* 0.1.49: the spot for try n. First straight in to the hull; from there (or when he already stands at it) the nearest place round the
+ * vehicle, further round each time, where its CENTRE is inside the blade's range; none (a Knight, a Baneblade): round the hull. */
+#define VEH_PART_Z 40.0f                    /* a part higher than this above his feet (a gun barrel) is not the hull he can stand at */
+static int veh_spot_at(const uint8_t *u, const uint8_t *t, int n, float reach, float *xy, const char **what)
+{
+    static const float turn[] = { 0.0f, 0.87f, -0.87f, 1.75f, -1.75f, 2.6f, -2.6f };
+    float ux = *(const float *)(u + 0x74), uy = *(const float *)(u + 0x78), uz = *(const float *)(u + 0x7C);
+    float tx = *(const float *)(t + 0x74), ty = *(const float *)(t + 0x78), np[3] = { 0, 0, 0 };
+    if (!(reach > 20.0f && reach < 400.0f)) reach = 66.0f;                    /* sword.pattern: 3.3 m */
+    float wide = core_wide_reach ? core_wide_reach(t) : 0.0f;                 /* 0.1.49: a Knight: he cannot walk nearer than its circle */
+    if (wide > 0.0f) {
+        if (n > 6) n = 6;
+        float du = sqrtf((ux - tx) * (ux - tx) + (uy - ty) * (uy - ty));
+        if (n == 0 && du <= wide) return 0;                                   /* close enough on this side: another one */
+        float a = atan2f(uy - ty, ux - tx) + ((*(const uint32_t *)(u + 0xC0) & 1) ? -turn[n] : turn[n]), r = wide * 0.95f;
+        xy[0] = tx + r * cosf(a); xy[1] = ty + r * sinf(a); *what = n ? "steps round the walker" : "steps in to the walker"; return 1;
+    }
+    if (n == 0 && core_hull_near) {
+        float from[3] = { ux, uy, uz }, h = core_hull_near(from, u, t, np);
+        if (h > cfg_stare_clear + 10.0f && np[2] - uz <= VEH_PART_Z) {
+            float k = cfg_stare_clear / h;
+            xy[0] = np[0] + (ux - np[0]) * k; xy[1] = np[1] + (uy - np[1]) * k; *what = "steps in to the hull"; return 1;
+        }
+    }
+    if (n > 6) n = 6;
+    float b = atan2f(uy - ty, ux - tx) + ((*(const uint32_t *)(u + 0xC0) & 1) ? -turn[n] : turn[n]);
+    for (int pass = 0; pass < 2; pass++) {
+        float r = reach * (pass ? 0.95f : 0.85f);
+        for (int i = 0; i < 13; i++) {
+            float a = b + (float)((i & 1) ? (i + 1) / 2 : -(i / 2)) * 0.26f;
+            float q[3] = { tx + r * cosf(a), ty + r * sinf(a), uz }, mx = q[0] - ux, my = q[1] - uy;
+            if (mx * mx + my * my < 100.0f) continue;                        /* he stands there already */
+            float h = core_hull_near ? core_hull_near(q, u, t, np) : -1.0f;
+            if (h >= 0.0f && h < cfg_stare_clear * 0.7f) continue;           /* inside the hull */
+            xy[0] = q[0]; xy[1] = q[1]; *what = "steps to where the blade reaches the centre"; return 1;
+        }
+    }
+    if (core_hull_near) {
+        float f[3] = { tx + 300.0f * cosf(b), ty + 300.0f * sinf(b), uz }, h = core_hull_near(f, u, t, np);
+        if (h > cfg_stare_clear && np[2] - uz <= VEH_PART_Z) {
+            float k = cfg_stare_clear / h;
+            xy[0] = np[0] + (f[0] - np[0]) * k; xy[1] = np[1] + (f[1] - np[1]) * k;
+            float mx = xy[0] - ux, my = xy[1] - uy;
+            if (mx * mx + my * my >= 100.0f) { *what = "steps round the hull"; return 1; }
+        }
+    }
+    return 0;
+}
+static int veh_spot(const uint8_t *u, const uint8_t *t, int n, float reach, float *xy, const char **what)
+{
+    for (; n < 7; n++) if (veh_spot_at(u, t, n, reach, xy, what)) return 1;   /* he stands at the first one already: the next */
+    return 0;
+}
+/* 0.1.49 [Stare] Vehicles: u is in the stance, its melee weapon in hand, and attacks a vehicle (or has just stepped at one). Still for
+ * VehicleStareMs without a swing: a step (veh_spot), then the attack order again. MaxSteps in a row without a swing: RestMs of rest.
+ * 1 = the unit was dealt with this round. */
+static int stare_veh(uint8_t *u, const uint8_t *o, uint32_t now)
+{
+    static char air[1][TLEN] = { "air_vehicle" };
+    if (!cfg_stare || !cfg_stare_veh || !cfg_veh_on || !tag_stance(u) || vec_has(u + cfg_enttags, g_ctagl, 1) != 1) return 0;
+    last_t *l = last_of(u, 0);
+    uint8_t *t = (uint8_t *)(uintptr_t)order_target(u, 1);
+    int after = 0;
+    if (!t && l && l->sg_veh && l->phase == 3 && l->has_ref) { t = (uint8_t *)ref_ent(l->tref); after = 1; }
+    if (!t || t == u || !is_vehicle(t) || (vs_state(t) & VS_DEAD) || ignored_target(t) || vec_has(t + cfg_enttags, air, 1) == 1) return 0;
+    float d = dist3(u, t);
+    if (after) {
+        uint32_t age = now - l->ms;
+        if (age >= 4000) { l->sg_veh = 0; return 0; }
+        if (age < 100 || (age < 2500 && o && front_is_mine(u))) return 1;    /* on his way */
+        g_pend_pl = l->pl; pend_push(u, t, d, 1, 1, now); g_pend_pl = 0;
+        return 1;
+    }
+    l = last_of(u, 1);
+    int fresh = l->sg_vt != t || !l->sg_poll || (uint32_t)(now - l->sg_poll) > cfg_poll_ms * 3 + 200;
+    if (l->sg_vt != t) { l->sg_vt = t; l->sg_n = 0; l->sg_rest = 0; l->sg_fix = 0; }
+    l->sg_poll = now ? now : 1;
+    int busy = stare_busy(u, fight_order_of(o));
+    if (busy) {
+        if (l->sg_fix && (uint32_t)(now - l->sg_fix) < 6000) st_vstare_ok++;
+        l->sg_n = 0; l->sg_fix = 0;
+    }
+    float ux = *(const float *)(u + 0x74), uy = *(const float *)(u + 0x78), mx = ux - l->sg_x, my = uy - l->sg_y;
+    if (busy || fresh || !l->sg_ms || mx * mx + my * my > 100.0f || d > 300.0f) { l->sg_ms = now ? now : 1; l->sg_x = ux; l->sg_y = uy; return 0; }
+    uint32_t still = now - l->sg_ms;
+    if (still < cfg_stare_vms) return 0;
+    if (l->sg_rest) { if ((uint32_t)(now - l->sg_rest) < cfg_stare_rest) return 0; l->sg_rest = 0; l->sg_n = 0; }
+    float xy[2] = { 0, 0 }, np[3], from[3] = { ux, uy, *(const float *)(u + 0x7C) };
+    const char *what = "no way found: left alone for RestMs"; int done = 0, n = l->sg_n;
+    st_vstare++;
+    if (n < cfg_stare_max && veh_spot(u, t, n, l->vreach, xy, &what)) {
+        done = stare_push(u, t, d, xy, (l->pl && l->tgt == t) || (explicit_target(u) == t && player_owned(u)), now);
+        if (done) { st_vstare_step++; l->sg_n++; l->sg_veh = 1; }
+    } else { st_vstare_rest++; l->sg_rest = now ? now : 1; }
+    if (cfg_log && g_vstarelines < 200) {
+        g_vstarelines++;
+        logf_("stare vehicle: [%u ms] %sunit %p stood %u ms at %p, %.0f from its centre, %.0f from its hull (blade %.0f) | %s%s at (%.0f %.0f from the centre) (%d in a row; stares %u, swings after a step %u)",
+              now, player_owned(u) ? "player " : "", (void *)u, still, (void *)t, d, core_hull_near ? core_hull_near(from, u, t, np) : -1.0f, l->vreach, what, done || l->sg_rest ? "" : " (not queued)",
+              xy[0] - *(const float *)(t + 0x74), xy[1] - *(const float *)(t + 0x78), l->sg_n, st_vstare, st_vstare_ok);
+    }
+    l->sg_fix = now ? now : 1; l->sg_ms = now ? now : 1; l->sg_x = ux; l->sg_y = uy;
+    return done;
+}
 static void order_poll(const uint8_t *scanning, uint32_t now)
 {
     if (!cfg_poll_on || !cfg_ad_on || (!g_vt_attack && !g_vt_attackb)) return;
@@ -2356,6 +2612,7 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
         if (cfg_down_on && vec_has(u + cfg_enttags, cfg_downtag, 1) == 1) continue;
         if (vt && vt == g_vt_fight) {                                           /* fighting: stay in the stance */
             unit_t *fs = unit_of(u, 1); fs->ad_until = now + cfg_ad_hold; if (!fs->ad_until) fs->ad_until = 1; fs->fr_ms = now;
+            stare_check(u, i, live, tgt, o, now);                               /* 0.1.49 */
             continue;
         }
         /* order classes in the 1.067 exes that attack a target (eAirAttack / eAttackProximityCharge / eSuppressionFire left out) */
@@ -2368,6 +2625,7 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
             /* gem_melee 0.1.26 (Alex's Nov 30 2026 test: 7 of 11 AI units took the gun back 0.35-0.94 s after the draw, enemy 1.5-2.6 m
              * away): the draw's own take-item and the engine's eComplexOrder (AI units carry it nearly always) land here, before the
              * scan below stamps fr_ms, so the hold read as run out. An enemy inside the leave range keeps the blade. */
+            { last_t *lv = last_of(u, 0); if (lv && lv->sg_veh && !(onm && strstr(onm, "eComplexOrder"))) lv->sg_veh = 0; }   /* 0.1.49: sent elsewhere: no attack order after the step */
             unit_t *ks = unit_of(u, 0);
             float krng = cfg_ad_dist * ((cfg_leave > 1.0f && ks && ks->gun[0] && vec_has(u + cfg_enttags, g_ctagl, 1) == 1) ? cfg_leave : 1.0f);
             if (enemy_within(u, i, live, krng)) { unit_t *kf = unit_of(u, 1); if (kf) kf->fr_ms = now; st_gun_kept++; continue; }
@@ -2376,6 +2634,7 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
         uint8_t *otgt = (o && attackish && !mine && tgt && tgt != u && (tgt[0x30] & 0x04) && !is_friend(u, tgt, "attack order target") && !linked_raw(tgt)
                          && !(cfg_down_on && vec_has(tgt + cfg_enttags, cfg_downtag, 1) == 1) && !ignored_target(tgt)) ? tgt : NULL;
         if (otgt) { hostile_set(u[0xDA8], otgt[0xDA8]); known_note(otgt, now); }
+        uint8_t *mtgt = (mine && attackish) ? tgt : NULL;                       /* 0.1.49: the enemy of the dll's own attack order */
         float d = 1e9f; tgt = NULL;
         /* 0.7.27: in at Distance, out at Distance x LeaveFactor (only for a unit holding the melee weapon the dll drew) */
         unit_t *hs = unit_of(u, 0);
@@ -2393,6 +2652,7 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
                 tgt = v; d = dd;
             }
         }
+        if (!tgt && stare_veh(u, o, now)) continue;                            /* 0.1.49 */
         if (!tgt) { ranged_back(u, now, NULL); continue; }
         unit_of(u, 1)->fr_ms = now;
         if (!order_goes_melee(u, tgt, d, 1, tag_stance(u), holds_keep_weapon(u))) continue;
@@ -2402,9 +2662,10 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
         if (inhand) {
             if (s->blind_ms) { s->blind_ms = 0; melee_known(u); }                 /* 0.7.19: the blind draw worked */
             s->ad_until = now + cfg_ad_hold; if (!s->ad_until) s->ad_until = 1;   /* 0.7.24: stance held while an enemy is in range */
+            if (stare_check(u, i, live, mtgt ? mtgt : tgt, o, now)) continue;      /* 0.1.49 */
             if (fight_running(u, tgt)) continue;
             last_t *fl = last_of(u, 0);
-            if (fl && fl->ms && fl->tgt == tgt && (uint32_t)(now - fl->ms) < cfg_fight_cd) continue;
+            if (fight_wait(u, fl, tgt, now)) continue;
             pend_push(u, tgt, d, 0, 0, now); st_poll_fight++; st_fight_q++;
             what = "melee in hand: fight order queued";
         } else if (has_melee(u)) {
@@ -3093,6 +3354,8 @@ static void stance_bg_step(void)
     LARGE_INTEGER qf; QueryPerformanceFrequency(&qf);
     LONG hmx = InterlockedExchange(&st_hook_qpc_max, 0), hn = st_hook_timed;
     long long hq = st_hook_qpc, oq = st_orig_qpc, pq = st_hpoll_qpc, f = qf.QuadPart ? qf.QuadPart : 1;
+    if (st_stare) logf_("hb stare: stares %u | steps %u, other enemy %u, rests %u, dropped %u | swings after a recovery %u", st_stare, st_stare_step, st_stare_other, st_stare_rest, st_stare_drop, st_stare_ok);   /* 0.1.49 */
+    if (st_vstare) logf_("hb stare vehicle: stares %u | steps %u, rests %u | swings after a step %u", st_vstare, st_vstare_step, st_vstare_rest, st_vstare_ok);   /* 0.1.49 */
     logf_("hb: [%u ms] hook calls %ld (scan %ld, humans %ld, human vs enemy human %ld, fast pass %ld, no-melee refused %ld, may-melee cache hits %ld) | frame hook %s, ticks %ld (gated %ld, wrong thread %ld; sim %lu ui %lu) polls %ld, order events %ld, units on the poll list %d | tick cost: %lld us total, %ld us average, %ld us worst since the last line"
           " | hook cost: %lld us total over %ld timed calls (%lld us of it the order poll), %lld ns average, %lld us worst since the last line; engine MatchAmmo %lld us total"
           " | blow ray: passed %u, through shield %u, blocked %u",
@@ -3479,6 +3742,7 @@ static void log_epoch(uint32_t now)
         g_nmlines = 0;                                                             /* 0.7.42 */
         g_frlines = 0;                                                             /* gem_melee 0.1.30 */
         g_deadlines = g_downlines = 0;                                             /* gem_melee 0.1.41-g6 */
+        g_starelines = g_vstarelines = 0;                                                          /* 0.1.49 */
         g_lines = g_clines = g_hlines = g_vlines = g_vreflines = g_adjlines = g_adlines = g_rclines = g_dlines = g_mlines = g_mdiag = g_seenlines = g_addiag = g_plines = g_skiplines = g_olines = g_rawlines = g_polllines = g_ovtlines = g_rblines = g_reflines = 0;
         if (cfg_log) logf_("--- clock %u -> %u: new mission, log line caps reset, unit tables cleared (%u weak refs released, %u of them stale so far)", g_epoch_last, now, st_flush_refs, st_ref_stale);
         st_epoch_flushes++;                                     /* gem_melee: stance_epoch_probe */
@@ -3682,7 +3946,7 @@ __attribute__((used, ms_abi, force_align_arg_pointer)) int ms_ray_ok(const uint8
         int tagged = vec_has(ent + cfg_enttags, cfg_seetag, 1) == 1;
         if (g_pk_in && h && h == g_pk_att) g_pk_attff = 1;                      /* 0.1.47 probe: the attacker's own kit is on the ray */
         if (h == target || tagged) { skipped++; if (g_pk_in && h == target) g_pk_tgtff = 1; continue; }
-        st_ray_block++;
+        st_ray_block++; if (g_pk_in) g_pk_blk = ent;
         if (cfg_log && g_rlines < 200) { g_rlines++; logf_("melee ray: target %p blocked by %p (linked to %p, tag %d) after %d attached hit(s) (passed %u, through shield %u, blocked %u)", (void *)target, (void *)ent, (void *)h, tagged, skipped, st_ray_pass, st_ray_skip, st_ray_block); }
         return 0;
     }
@@ -3740,10 +4004,14 @@ __attribute__((used, ms_abi)) void *pk_geom(void *blow, void *att, void *tgt)
 __attribute__((used, ms_abi)) void *pk_pick(const uint8_t *att, const uint8_t *tgt, uint64_t flag)
 {
     if (g_pk_in) return g_pk_pickf(att, tgt, flag);
-    g_pk_in = 1; g_pk_att = att; g_pk_tgt = tgt; g_pk_ray = 0; g_pk_attff = g_pk_tgtff = 0; g_pk_hand = NULL;
+    g_pk_in = 1; g_pk_att = att; g_pk_tgt = tgt; g_pk_ray = 0; g_pk_attff = g_pk_tgtff = 0; g_pk_hand = NULL; g_pk_blk = NULL;
     memset(g_pk_n, 0, sizeof g_pk_n); g_pk_mtag[0] = g_pk_htag[0] = 0;
     void *r = g_pk_pickf(att, tgt, flag);
     g_pk_in = 0;
+    {   /* 0.1.49: for the stare: lines */
+        last_t *pl_ = last_of(att, 0);
+        if (pl_) { pl_->pk_ms = now_ms(); pl_->pk_by = g_pk_blk; pl_->pk_why = r ? 6 : g_pk_blk ? 1 : g_pk_ray != 1 ? 2 : !g_pk_n[2] ? 5 : !g_pk_n[3] ? 3 : 4; }
+    }
     if (g_pk_ray != 1) return r;                               /* stopped before the ray, or the ray blocked (melee ray: lines) */
     static const char ffl[][TLEN] = { "forcefield", "iron_halo", "psyker", "iron_halo_ff", "psyker_ff" };
     int ff = g_pk_attff || vec_has(att + cfg_enttags, (char (*)[TLEN])ffl, 5) == 1;
@@ -4427,6 +4695,16 @@ static void load_ini(const char *ini)
     GetPrivateProfileStringA("MeleeStance", "DrawButton", "melee_toggle", cfg_drawbtn, sizeof cfg_drawbtn, ini);
     cfg_ray = GetPrivateProfileIntA("ShieldMelee", "Enabled", 0, ini);
     cfg_probe = GetPrivateProfileIntA("ShieldMelee", "BlowProbe", 0, ini);
+    cfg_stare      = GetPrivateProfileIntA("Stare", "Enabled", 1, ini);                             /* 0.1.49 */
+    cfg_stare_ms   = (uint32_t)GetPrivateProfileIntA("Stare", "StareMs", 1000, ini); if (cfg_stare_ms < 300) cfg_stare_ms = 300;
+    cfg_stare_rest = (uint32_t)GetPrivateProfileIntA("Stare", "RestMs", 4000, ini);
+    cfg_stare_max  = GetPrivateProfileIntA("Stare", "MaxSteps", 4, ini); if (cfg_stare_max < 0) cfg_stare_max = 0; if (cfg_stare_max > 6) cfg_stare_max = 6;
+    { char sb[32]; GetPrivateProfileStringA("Stare", "StepUnits", "32", sb, sizeof sb, ini); cfg_stare_step = (float)atof(sb); if (cfg_stare_step < 20.0f) cfg_stare_step = 20.0f; if (cfg_stare_step > 45.0f) cfg_stare_step = 45.0f; }
+    cfg_stare_veh  = GetPrivateProfileIntA("Stare", "Vehicles", 1, ini);                            /* 0.1.49 */
+    cfg_stare_vms  = (uint32_t)GetPrivateProfileIntA("Stare", "VehicleStareMs", 1500, ini); if (cfg_stare_vms < 500) cfg_stare_vms = 500;
+    { char sb[32]; GetPrivateProfileStringA("Stare", "ClearUnits", "14", sb, sizeof sb, ini); cfg_stare_clear = (float)atof(sb); if (!(cfg_stare_clear >= 6.0f)) cfg_stare_clear = 6.0f; if (cfg_stare_clear > 40.0f) cfg_stare_clear = 40.0f; }
+    GetPrivateProfileStringA("Stare", "BusyTags", "sc_request_tag_fight_attack", buf, sizeof buf, ini);
+    n_stare_busy = split_list(buf, cfg_stare_busy, 2);
     GetPrivateProfileStringA("ShieldMelee", "SeeThroughTag", "forcefield", buf, sizeof buf, ini);
     split_list(buf, cfg_seetag, 1);
     cfg_down_on = GetPrivateProfileIntA("Downed", "Enabled", 1, ini);
@@ -4558,6 +4836,9 @@ static void install(void)
         }
         g_mkmove = (mkmove_t)s.mkmove;
         g_fight = (fight_t)s.fight; g_mvchange = (mvchange_t)s.mvchange; g_uimove = (uimove_t)s.uimove;
+        logf_("  stare watchdog %s (0.1.49): StareMs=%u StepUnits=%.0f MaxSteps=%d RestMs=%u BusyTags=%s%s%s | close order from %.0f units", cfg_stare ? "ON" : "off", cfg_stare_ms, cfg_stare_step, cfg_stare_max, cfg_stare_rest,
+              n_stare_busy ? cfg_stare_busy[0] : "", n_stare_busy > 1 ? "," : "", n_stare_busy > 1 ? cfg_stare_busy[1] : "", cfg_stare && cfg_weapon_attack && cfg_fight_on && cfg_ad_dist < cfg_close ? cfg_ad_dist : cfg_close);
+        logf_("  stare watchdog against vehicles %s (0.1.49): VehicleStareMs=%u ClearUnits=%.0f, hull outline %s", cfg_stare && cfg_stare_veh && cfg_veh_on ? "ON" : "off", cfg_stare_vms, cfg_stare_clear, core_hull_near ? "known" : "not known (yet)");
         logf_("  charge: melee order on an enemy human: %s", cfg_weapon_attack ? "attack order (eAttack) for a unit holding its melee weapon - it strikes with the weapon; eFight (the hand fight) only without one ([Charge] WeaponAttack=1, 0.1.41-g8)" : "eFight, the hand fight ([Charge] WeaponAttack=0)");
         if (!s.mkmove && !s.uimove) logf_("  charge: no move order factory found, the far part of the charge is the attack order too");
         else logf_("  charge: beyond CloseDistance=%.0f: %s (exe+0x%llX)%s, refreshed when the enemy moves %.0f or %.0f%% of the distance (at most %.0f; 0 = no limit); inside: %s (exe+0x%llX)",
@@ -4810,6 +5091,14 @@ static uint8_t *t42_ctx(uint8_t *cx, fake_t *a, fake_t *u, uint8_t *ti)         
     return cx;
 }
 
+static float t_hb_x, t_hb_y;                                       /* 0.1.49: fake core_hull_near: a box hull along the axes */
+static float t_hull_box(const float *from, const uint8_t *unit, const uint8_t *t, float *pt)
+{
+    (void)unit; float x = from[0] - *(const float *)(t + 0x74), y = from[1] - *(const float *)(t + 0x78);
+    float nx = x > t_hb_x ? t_hb_x : x < -t_hb_x ? -t_hb_x : x, ny = y > t_hb_y ? t_hb_y : y < -t_hb_y ? -t_hb_y : y;
+    pt[0] = *(const float *)(t + 0x74) + nx; pt[1] = *(const float *)(t + 0x78) + ny; pt[2] = from[2];
+    return sqrtf((x - nx) * (x - nx) + (y - ny) * (y - ny));
+}
 static float t_hull_d;                                             /* gem_melee 0.1.10: fake core_hull_point for the veh_shift test */
 static uint8_t t_rel_ally34(void *a, void *b) { uint8_t x = ((uint8_t *)a)[0xDA8], y = ((uint8_t *)b)[0xDA8]; return !((x == 3 && y == 4) || (x == 4 && y == 3)); }   /* gem_melee 0.1.30: owners 3 + 4 allied */
 static float t_hull(const uint8_t *f, const uint8_t *t, float *pt) { (void)f; (void)t; pt[0] = t_hull_d; pt[1] = 0.0f; pt[2] = 0.0f; return t_hull_d; }
@@ -4818,6 +5107,7 @@ static int t_can_ret = 1, t_jump_ret = 1, t_cans, t_jumps; static void *t_jump_e
 static int t_tp_can(void *e, const float *xyz) { (void)e; (void)xyz; t_cans++; return t_can_ret; }
 static int t_tp_jump(void *e, const float *xyz) { t_jumps++; t_jump_ent = e; memcpy(t_jump_xyz, xyz, sizeof t_jump_xyz); return t_jump_ret; }
 static const uint8_t *t_prop_ent;
+static float t_wide105(const uint8_t *t) { (void)t; return 105.0f; }
 static int t_def_prop(const uint8_t *e, const char *p) { return e == t_prop_ent && !strcmp(p, "superheavy"); }
 static jpend_t *t_jq(const void *u) { for (int i = 0; i < NJPEND; i++) if (g_jpend[i].used && g_jpend[i].unit == u) return &g_jpend[i]; return NULL; }
 static int t_pq(const void *u, const void *t) { for (int i = 0; i < NPEND; i++) if (g_pend[i].used && g_pend[i].unit == u && g_pend[i].tgt == t) return 1; return 0; }
@@ -5932,6 +6222,123 @@ int main(int argc, char **argv)
         if (!(oka && okb && oke && okd)) fails++;
         g_melee_tc = NULL; g_takeitem = (takeitem_t)(void *)f_nop; g_vt_attack = NULL; *(float *)(enemy.obj + 0x74) = 0.0f;
         *(uint8_t **)(na.obj + 0xDC8) = NULL;
+    }
+    {   /* 0.1.49 [Stare] */
+        static fake_t sm, se, sf; static uint8_t sb_[0x400], so[0x100], sa[0x100]; static void *sk[2], *sp[1];
+        void **vf = g_vt_fight, **va = g_vt_attack; mkmove_t mk = g_mkmove; mvchange_t mc = g_mvchange; int wa = cfg_weapon_attack, pr = cfg_prox_on, rp = cfg_replace, fail = 0; uint8_t (*na_)(void *, void *) = core_not_ally;
+        memset(&sm, 0, sizeof sm); memset(&se, 0, sizeof se); memset(&sf, 0, sizeof sf); memset(sb_, 0, sizeof sb_); memset(so, 0, sizeof so); memset(sa, 0, sizeof sa);
+        memset(g_pend, 0, sizeof g_pend); memset(g_known, 0, sizeof g_known); memset(g_want, 0, sizeof g_want); core_not_ally = NULL;
+        sm.obj[0x30] = se.obj[0x30] = sf.obj[0x30] = 6; sm.obj[0xDA8] = 1; se.obj[0xDA8] = 2; sf.obj[0xDA8] = 2; *(uint32_t *)(sm.obj + 0xC0) = 40; *(uint32_t *)(se.obj + 0xC0) = 41; *(uint32_t *)(sf.obj + 0xC0) = 42;
+        fake_vec(sm.obj + cfg_enttags, sm.tags, "melee_stance", "has_melee_weapon", NULL); fake_vec(se.obj + cfg_enttags, se.tags, "faction_x", NULL, NULL); fake_vec(sf.obj + cfg_enttags, sf.tags, "faction_x", NULL, NULL);
+        *(float *)(sm.obj + 0x74) = 1045.0f; *(float *)(sm.obj + 0x78) = 1000.0f; *(float *)(se.obj + 0x74) = 1000.0f; *(float *)(se.obj + 0x78) = 1000.0f; *(float *)(sf.obj + 0x74) = 1045.0f; *(float *)(sf.obj + 0x78) = 1130.0f;
+        *(float *)(sm.obj + 0x50) = -1.0f;
+        g_vt_fight = (void **)0x8888; g_vt_attack = (void **)0x7777; g_mkmove = f_mkmove; g_mvchange = NULL; g_flush_inquant = 1; cfg_replace = 1; cfg_prox_on = 1; cfg_stare = 1; cfg_weapon_attack = 0;
+        *(void **)so = (void *)0x8888; *(uint32_t *)(so + 0x38) = 1; *(uint32_t *)(so + 0x48) = 1; *(void **)(so + 0x58) = se.obj;
+        sk[0] = so; sp[0] = sk; *(uint32_t *)(sb_ + 0x39C) = 0x1000; *(int32_t *)(sb_ + 0x88) = 1; *(void **)(sb_ + 0x70) = sp; *(uint64_t *)(sb_ + 0x78) = 1; *(uint8_t **)(sm.obj + 0xDC8) = sb_;
+        hostile_set(1, 2); f_clock += 200000; g_poll_last = 0;
+        known_note(sm.obj, f_clock); known_note(se.obj, f_clock); known_note(sf.obj, f_clock); mine_add(sm.obj, so, order_vt(so)); last_t *sl = last_of(sm.obj, 1); own_note(sl, so);
+#define SPOLL(ms) (f_clock += (ms), g_poll_last = 0, order_poll(NULL, f_clock))
+#define SFLUSH() (f_clock += 50, f_nfl = 0, charge_flush(NULL))
+        uint32_t n0 = st_stare; int m0;
+        /* (a) the picker loop at 45: nothing before StareMs, then one step round him, put in the place of the stuck fight order */
+        SPOLL(250); SPOLL(250); SPOLL(250); SPOLL(250); if (st_stare != n0) fail |= 1;
+        SPOLL(250); if (st_stare != n0 + 1) fail |= 2;
+        m0 = f_moves; SFLUSH();
+        float gx = f_mv_xy[0] - 1000.0f, gy = f_mv_xy[1] - 1000.0f, gr = sqrtf(gx * gx + gy * gy);
+        if (f_moves != m0 + 1 || f_nfl != 1 || f_fl[0] != 5 || fabsf(gr - 32.0f) > 0.1f || fabsf(atan2f(gy, gx) - 0.87f) > 0.01f || sl->phase != 3) fail |= 4;
+        /* (b) while the step runs: no fight order; when it has ended: at once, without the 1.5 s wait */
+        sk[0] = f_mvord; { uint32_t q0 = st_fight_q; SPOLL(150); SPOLL(100); if (st_fight_q != q0) fail |= 8; *(int32_t *)(sb_ + 0x88) = 0; SPOLL(50); if (st_fight_q != q0 + 1) fail |= 16; }
+        memset(g_pend, 0, sizeof g_pend); *(int32_t *)(sb_ + 0x88) = 1; sk[0] = so; own_note(sl, so);
+        /* (c) a swing is never cut: blow playing (state 3), or the animation's tag */
+        *(uint32_t *)(so + 0x38) = 3; n0 = st_stare; for (int i = 0; i < 12; i++) SPOLL(250);
+        if (st_stare != n0 || sl->sg_n) fail |= 32;
+        *(uint32_t *)(so + 0x38) = 1; fake_vec(sm.obj + cfg_enttags, sm.tags, "melee_stance", "has_melee_weapon", "sc_request_tag_fight_attack");
+        for (int i = 0; i < 12; i++) SPOLL(250);
+        if (st_stare != n0) fail |= 64;
+        fake_vec(sm.obj + cfg_enttags, sm.tags, "melee_stance", "has_melee_weapon", NULL);
+        /* (d) a swing that starts between the look and the order: the step is dropped */
+        for (int i = 0; i < 5; i++) SPOLL(250);
+        if (st_stare != n0 + 1) fail |= 128;
+        *(uint32_t *)(so + 0x38) = 3; m0 = f_moves; { uint32_t x0 = st_stare_drop; SFLUSH(); if (f_moves != m0 || st_stare_drop != x0 + 1) fail |= 256; }
+        /* (e) a unit that moves is left alone */
+        *(uint32_t *)(so + 0x38) = 1; sl->sg_n = 0; n0 = st_stare; for (int i = 0; i < 12; i++) { *(float *)(sm.obj + 0x78) += 11.0f; *(float *)(se.obj + 0x78) += 11.0f; SPOLL(250); }
+        if (st_stare != n0) fail |= 512;
+        *(float *)(sm.obj + 0x78) = *(float *)(se.obj + 0x78) = 1000.0f;
+        /* (f) MaxSteps in a row without a swing: the next enemy near (sf at 130), and with the player's own target a rest instead */
+        SPOLL(250); { uint32_t s0 = st_stare_step, h0 = st_stare_other; for (int i = 0; i < 40 && st_stare_other == h0; i++) { SPOLL(250); if (st_stare_other == h0) memset(g_pend, 0, sizeof g_pend); }
+            if (st_stare_step != s0 + (uint32_t)cfg_stare_max || st_stare_other != h0 + 1) fail |= 1024;
+            m0 = f_orders; f_last_tgt = NULL; cfg_weapon_attack = 1; g_vt_attack = (void **)0x7777; SFLUSH(); if (f_moves < 1 || f_orders != m0 + 1 || f_fl[0] != 5) fail |= 2048; }
+        last_order(sl, se.obj, 45.0f, f_clock); sl->pl = 1; sl->phase = 2; sl->sg_n = cfg_stare_max; { uint32_t r0 = st_stare_rest, h0 = st_stare_other, z0 = st_stare; for (int i = 0; i < 5; i++) SPOLL(250);
+            if (st_stare_rest != r0 + 1 || st_stare_other != h0) fail |= 4096; for (int i = 0; i < 10; i++) SPOLL(250); if (st_stare != z0 + 1) fail |= 8192; }
+        /* (g) the hand fight inside an attack order counts the same; the stand-off order (some other order in front) is not touched */
+        *(void **)sa = (void *)0x7777; *(void **)(sa + 0x30) = so; if (fight_order_of(sa) != so || fight_order_of(so) != so || fight_order_of(f_mvord)) fail |= 16384;
+        /* (h) WeaponAttack: the run goes on to fight range, the old distance without it or without the weapon in hand */
+        if (close_of(sm.obj, 0) != cfg_ad_dist || close_of(se.obj, 0) != cfg_close || close_of(sm.obj, 1) != cfg_close_veh) fail |= 32768;
+        cfg_weapon_attack = 0; if (close_of(sm.obj, 0) != cfg_close) fail |= 65536;
+        /* (i) off: nothing */
+        cfg_stare = 0; sl->sg_rest = 0; n0 = st_stare; for (int i = 0; i < 12; i++) SPOLL(250);
+        if (st_stare != n0) fail |= 131072;
+        printf("0.1.49 stare watchdog: failures 0x%X -> %s\n", fail, fail ? "FAIL" : "OK"); if (fail) fails++;
+#undef SPOLL
+#undef SFLUSH
+        g_vt_fight = vf; g_vt_attack = va; g_mkmove = mk; g_mvchange = mc; cfg_weapon_attack = wa; cfg_prox_on = pr; cfg_replace = rp; core_not_ally = na_; g_flush_inquant = 0; g_sm_defer = 0;
+        memset(g_pend, 0, sizeof g_pend); memset(g_known, 0, sizeof g_known); memset(g_want, 0, sizeof g_want); *(uint8_t **)(sm.obj + 0xDC8) = NULL;
+    }
+    {   /* 0.1.49 [Stare] Vehicles: a hull of 140 x 72 round (1000, 1000), its long side along x */
+        static fake_t vm, vt_; static uint8_t vb[0x400], vo[0x100]; static void *vk[2], *vp[1];
+        void **vf = g_vt_fight, **va = g_vt_attack; mkmove_t mk = g_mkmove; mvchange_t mc = g_mvchange; int rp = cfg_replace, vo_ = cfg_veh_on, fail = 0; uint8_t (*na_)(void *, void *) = core_not_ally;
+        float (*hn)(const float *, const uint8_t *, const uint8_t *, float *) = core_hull_near;
+        memset(&vm, 0, sizeof vm); memset(&vt_, 0, sizeof vt_); memset(vb, 0, sizeof vb); memset(vo, 0, sizeof vo);
+        memset(g_pend, 0, sizeof g_pend); memset(g_known, 0, sizeof g_known); memset(g_want, 0, sizeof g_want); core_not_ally = NULL; core_hull_near = t_hull_box; t_hb_x = 70.0f; t_hb_y = 36.0f;
+        vm.obj[0x30] = 6; vt_.obj[0x30] = 2; vm.obj[0xDA8] = 1; vt_.obj[0xDA8] = 2; *(uint32_t *)(vm.obj + 0xC0) = 40; *(uint32_t *)(vt_.obj + 0xC0) = 41;
+        fake_vec(vm.obj + cfg_enttags, vm.tags, "melee_stance", "has_melee_weapon", NULL); fake_vec(vt_.obj + cfg_enttags, vt_.tags, "tank", NULL, NULL);
+        *(float *)(vt_.obj + 0x74) = *(float *)(vt_.obj + 0x78) = 1000.0f; *(float *)(vm.obj + 0x74) = 1079.0f; *(float *)(vm.obj + 0x78) = 1000.0f;
+        g_vt_fight = (void **)0x8888; g_vt_attack = (void **)0x7777; g_mkmove = f_mkmove; g_mvchange = NULL; g_flush_inquant = 1; cfg_replace = 1; cfg_stare = cfg_stare_veh = cfg_veh_on = 1;
+        *(void **)vo = (void *)0x7777; *(uint32_t *)(vo + 0x48) = 1; *(void **)(vo + 0x58) = vt_.obj;
+        vk[0] = vo; vp[0] = vk; *(uint32_t *)(vb + 0x39C) = 0x1000; *(int32_t *)(vb + 0x88) = 1; *(void **)(vb + 0x70) = vp; *(uint64_t *)(vb + 0x78) = 1; *(uint8_t **)(vm.obj + 0xDC8) = vb;
+        f_clock += 200000; g_poll_last = 0; known_note(vm.obj, f_clock); mine_add(vm.obj, vo, order_vt(vo)); last_t *vl = last_of(vm.obj, 1); last_order(vl, vt_.obj, 79.0f, f_clock); vl->phase = 2; own_note(vl, vo);
+#define VPOLL(ms) (f_clock += (ms), g_poll_last = 0, order_poll(NULL, f_clock))
+#define VFLUSH() (f_clock += 50, f_nfl = 0, charge_flush(NULL))
+        /* (a) 79 in front of the tank, 9 from its nose: nothing before VehicleStareMs, then to its side, inside the blade's range, clear of the hull */
+        uint32_t n0 = st_vstare; int m0 = f_moves; float np[3], q[3], r;
+        for (int i = 0; i < 6; i++) VPOLL(250);
+        if (st_vstare != n0) fail |= 1;
+        VPOLL(250); if (st_vstare != n0 + 1) fail |= 2;
+        VFLUSH(); q[0] = f_mv_xy[0]; q[1] = f_mv_xy[1]; q[2] = 0.0f; r = sqrtf((q[0] - 1000.0f) * (q[0] - 1000.0f) + (q[1] - 1000.0f) * (q[1] - 1000.0f));
+        if (f_moves != m0 + 1 || f_nfl != 1 || f_fl[0] != 5 || vl->phase != 3 || r > 64.0f || t_hull_box(q, NULL, vt_.obj, np) < 9.0f) fail |= 4;
+        /* (b) while the step runs: nothing; when it is over: the attack order on the vehicle, once */
+        vk[0] = f_mvord; m0 = f_orders; VPOLL(150); VFLUSH(); if (f_nfl) fail |= 8;
+        *(int32_t *)(vb + 0x88) = 0; VPOLL(50); VFLUSH(); if (f_nfl != 1 || f_moves != 0 + f_moves || vl->phase != 2 || f_orders != m0 + 1) fail |= 16;
+        *(int32_t *)(vb + 0x88) = 1; vk[0] = vo; own_note(vl, vo); VPOLL(250); VFLUSH(); if (f_nfl) fail |= 32;
+        /* (c) 40 from the side of the hull: straight in, ClearUnits from it */
+        vl->sg_n = 0; *(float *)(vm.obj + 0x74) = 1000.0f; *(float *)(vm.obj + 0x78) = 1076.0f; for (int i = 0; i < 8; i++) VPOLL(250);
+        VFLUSH(); if (fabsf(f_mv_xy[0] - 1000.0f) > 0.1f || fabsf(f_mv_xy[1] - 1050.0f) > 0.1f) fail |= 64;
+        /* (d) sent elsewhere by the player during the step: no attack order after it */
+        static uint8_t om[0x100]; *(void **)om = (void *)0x9999; vk[0] = om; VPOLL(250); *(int32_t *)(vb + 0x88) = 0; VPOLL(250); VFLUSH(); if (f_nfl || vl->sg_veh) fail |= 128;
+        *(int32_t *)(vb + 0x88) = 1; vk[0] = vo; vl->phase = 2; own_note(vl, vo);
+        /* (e) a swing: never cut, and it counts as one after a step */
+        fake_vec(vm.obj + cfg_enttags, vm.tags, "melee_stance", "has_melee_weapon", "sc_request_tag_fight_attack"); n0 = st_vstare; vl->sg_fix = f_clock; { uint32_t k0 = st_vstare_ok; for (int i = 0; i < 12; i++) VPOLL(250);
+            if (st_vstare != n0 || vl->sg_n || st_vstare_ok != k0 + 1) fail |= 256; }
+        fake_vec(vm.obj + cfg_enttags, vm.tags, "melee_stance", "has_melee_weapon", NULL);
+        /* (f) a hull too wide for the blade (Knight, Baneblade): round the hull, MaxSteps, then the rest */
+        t_hb_x = t_hb_y = 90.0f; *(float *)(vm.obj + 0x78) = 1097.0f; { uint32_t s0 = st_vstare_step, r0 = st_vstare_rest; for (int i = 0; i < 60 && st_vstare_rest == r0; i++) { VPOLL(250); if (st_vstare_step != s0 && g_pend[0].used && t_hull_box((float[3]){ g_pend[0].sx, g_pend[0].sy, 0 }, NULL, vt_.obj, np) < 10.0f) fail |= 512; memset(g_pend, 0, sizeof g_pend); }
+            if (st_vstare_step != s0 + (uint32_t)cfg_stare_max || st_vstare_rest != r0 + 1) fail |= 1024; n0 = st_vstare; for (int i = 0; i < 12; i++) VPOLL(250); if (st_vstare != n0) fail |= 2048; }
+        /* (h) 0.1.49 a Knight (reach 105 to its centre): from 111 straight in to 100, from 98 round it on the same circle */
+        core_wide_reach = t_wide105; vl->sg_rest = 0; vl->sg_n = 0; *(float *)(vm.obj + 0x74) = 1000.0f; *(float *)(vm.obj + 0x78) = 1111.0f;
+        { float w[2]; const char *ww = ""; if (!veh_spot(vm.obj, vt_.obj, 0, 66.0f, w, &ww) || fabsf(w[0] - 1000.0f) > 0.1f || fabsf(w[1] - 1099.75f) > 0.1f) fail |= 65536;
+          *(float *)(vm.obj + 0x78) = 1098.0f; if (!veh_spot(vm.obj, vt_.obj, 0, 66.0f, w, &ww)) fail |= 131072;
+          float wx = w[0] - 1000.0f, wy = w[1] - 1000.0f, wr = sqrtf(wx * wx + wy * wy); if (wr < 97.0f || wr > 105.0f || fabsf(w[0] - 1000.0f) < 50.0f) fail |= 262144; }
+        core_wide_reach = NULL; *(float *)(vm.obj + 0x78) = 1097.0f;
+        /* (g) not in the stance, an aircraft, switched off: nothing */
+        vl->sg_rest = 0; fake_vec(vm.obj + cfg_enttags, vm.tags, "has_melee_weapon", NULL, NULL); n0 = st_vstare; for (int i = 0; i < 12; i++) VPOLL(250); if (st_vstare != n0) fail |= 4096;
+        fake_vec(vm.obj + cfg_enttags, vm.tags, "melee_stance", "has_melee_weapon", NULL); fake_vec(vt_.obj + cfg_enttags, vt_.tags, "air_vehicle", NULL, NULL); for (int i = 0; i < 12; i++) VPOLL(250); if (st_vstare != n0) fail |= 8192;
+        fake_vec(vt_.obj + cfg_enttags, vt_.tags, "tank", NULL, NULL); cfg_stare_veh = 0; for (int i = 0; i < 12; i++) VPOLL(250); if (st_vstare != n0) fail |= 16384;
+        cfg_stare_veh = 1; for (int i = 0; i < 12; i++) VPOLL(250); if (st_vstare == n0) fail |= 32768;
+        printf("0.1.49 stare watchdog against vehicles: failures 0x%X -> %s\n", fail, fail ? "FAIL" : "OK"); if (fail) fails++;
+#undef VPOLL
+#undef VFLUSH
+        g_vt_fight = vf; g_vt_attack = va; g_mkmove = mk; g_mvchange = mc; cfg_replace = rp; cfg_veh_on = vo_; cfg_stare = cfg_stare_veh = 0; core_not_ally = na_; core_hull_near = hn; g_flush_inquant = 0; g_sm_defer = 0;
+        memset(g_pend, 0, sizeof g_pend); memset(g_known, 0, sizeof g_known); memset(g_want, 0, sizeof g_want); *(uint8_t **)(vm.obj + 0xDC8) = NULL;
     }
     {   /* gem_melee 0.1.31: [Jump] AI jump pack jumps, against fake GEM Teleport exports */
         static fake_t jm, je, jt, jp, jx[6]; static uint8_t tie[0x40], tit[0x40], pbr[0x400]; uint8_t cj[0x20];
