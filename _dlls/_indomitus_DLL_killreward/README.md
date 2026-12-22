@@ -5,10 +5,14 @@ faction has its own name for the points: Requisition, Skulls, Biomass, WAAAGH!, 
 
 **Status:** built with zig 0.14.0. Its checks pass on the 1.069 game, editor and server exes (`test_expected.txt`).
 
-**0.2.2 (Dec 21, 21:16): a "-" under each "+".** `kr_sub_ammo` / `kr_sub_mp` / `kr_sub_rp` (red `small3`, like RESET) take
-one step off that row's order; greyed out while nothing of the row is ordered. To fit two buttons a row is 42 px high
-instead of 32 (each button 34 x 20), so the store window is 30 px taller; the row texts are centred in the row
-(`TextStyle` `y.`). Layout and dll go together.
+**0.2.2 (Dec 21, 21:16): a "-" for each row.** `kr_sub_ammo` / `kr_sub_mp` / `kr_sub_rp` (red `small3`, like RESET) take
+one step off that row's order; greyed out while nothing of the row is ordered. Layout and dll go together.
+- **Layout of 21:45 (no dll change): "-" sits beside "+", not under it.** The first version stacked them and made each row
+  42 px high; the store window grew by 30 px and covered the frames below it (Gustavo, 21:42: "your expansion ended up
+  eating the bellow frames"). **The page does not make room: the top row has to keep its height.** Rows are 32 px again,
+  the window is as high as before, the two buttons are 28 x 26 each in a 58 px cell. The row texts keep `y.` (centred).
+- Seen in game at 21:40 (payload `be8b2452`): 0.2.2 starts, `unit classes: def props readable`, the income line and the
+  prices read from the ini. No battle with it yet.
 
 **0.2.1 (Dec 21, 21:07): RESET, and "+" as text.**
 - A **RESET** button under CONFIRM (`kr_reset`, the red `button/window/small3` skin the page uses for "unstage"): it

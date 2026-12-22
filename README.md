@@ -99,6 +99,7 @@ builds every payload DLL and gathers the files in its own folder (it copies noth
 | `gem_hmapguard` | `_indomitus_DLL_hmapguard\src` | stops the engine leaving stale heightmap patch records of tiny objects, skips one instead of crashing |
 | `gem_hostserver` | `_indomitus_DLL_hostserver` | multiplayer: the host server starts frozen until the launcher has loaded the DLLs into it |
 | `gem_itempen` | `_indomitus_DLL_itempierce` | rounds that pierce a worn item carry on into the wearer |
+| `gem_killreward` | `_indomitus_DLL_killreward` | Conquest: kills earn points (Requisition, Skulls, Biomass, WAAAGH!, Zeal) and a store on the campaign page trades them for ammo, manpower and research |
 | `gem_libdelay` | `_indomitus_DLL_libdelay` | the Units Library preview models run their entity `{delay}` blocks (random pauldrons / gear); game exe only |
 | `gem_lobbycheck` | `_indomitus_DLL_lobbycheck` | multiplayer: a message when host and players run different launcher builds (not in `launcher\payload\`, never shipped) |
 | `gem_melee` | `_indomitus_DLL_gem_melee` | melee stance, charge and auto-draw; fauna and vehicles chase melee targets; the AI holds armour-piercing fire it cannot get through; AI jump pack jumps |

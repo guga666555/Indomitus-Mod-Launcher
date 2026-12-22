@@ -61,6 +61,7 @@ call :build _indomitus_DLL_grenadeignore         build.bat           dist       
 call :build _indomitus_DLL_hmapguard             src\build.bat       src\out      gem_hmapguard
 call :build _indomitus_DLL_hostserver            build.bat           dist         gem_hostserver
 call :build _indomitus_DLL_itempierce            build.bat           dist         gem_itempen
+call :build _indomitus_DLL_killreward            build.bat           dist         gem_killreward
 call :build _indomitus_DLL_libdelay              build.bat           out          gem_libdelay
 call :build _indomitus_DLL_gem_melee             build.bat           out\dll      gem_melee
 call :build _indomitus_DLL_gem_noprone           source\build.bat    source\out   gem_noprone

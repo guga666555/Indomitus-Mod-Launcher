@@ -108,23 +108,23 @@
 																		</PictureDialog>
 																	</Children>
 																</FlowPanel>
-																<!-- "+" puts one step into the order, "-" under it takes one off: two small text buttons (the skin's own font). The dll greys out "+" when the points left do not cover a step, "-" when nothing of the row is ordered -->
-																<FlowPanel direction="vertical" halign="center" valign="center" gap="2" placement="right">
-																	<MinSize x="34" y="42"/>
+																<!-- "-" takes one step off the order, "+" beside it puts one in (side by side: the row keeps its 32 px, the window its height): two small text buttons (the skin's own font). The dll greys out "+" when the points left do not cover a step, "-" when nothing of the row is ordered -->
+																<FlowPanel direction="horizontal" halign="center" valign="center" gap="2" placement="right">
+																	<MinSize x="58" y="32"/>
 																	<Children>
-																		<FrameButton id="kr_add_ammo">
-																			<MinSize x="34" y="20"/>
-																			<Insets left="8" right="8"/>
-																			<Text value="+"/>
-																			<Sound value="gui/misc_gui_select"/>
-																			<Resource value="/interface/skin/game/button/window/small" tileMode="single"/>
-																		</FrameButton>
 																		<FrameButton id="kr_sub_ammo">
-																			<MinSize x="34" y="20"/>
+																			<MinSize x="28" y="26"/>
 																			<Insets left="8" right="8"/>
 																			<Text value="-"/>
 																			<Sound value="gui/misc_gui_select"/>
 																			<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																		</FrameButton>
+																		<FrameButton id="kr_add_ammo">
+																			<MinSize x="28" y="26"/>
+																			<Insets left="8" right="8"/>
+																			<Text value="+"/>
+																			<Sound value="gui/misc_gui_select"/>
+																			<Resource value="/interface/skin/game/button/window/small" tileMode="single"/>
 																		</FrameButton>
 																	</Children>
 																</FlowPanel>
@@ -174,23 +174,23 @@
 																		</PictureDialog>
 																	</Children>
 																</FlowPanel>
-																<!-- "+" puts one step into the order, "-" under it takes one off: two small text buttons (the skin's own font). The dll greys out "+" when the points left do not cover a step, "-" when nothing of the row is ordered -->
-																<FlowPanel direction="vertical" halign="center" valign="center" gap="2" placement="right">
-																	<MinSize x="34" y="42"/>
+																<!-- "-" takes one step off the order, "+" beside it puts one in (side by side: the row keeps its 32 px, the window its height): two small text buttons (the skin's own font). The dll greys out "+" when the points left do not cover a step, "-" when nothing of the row is ordered -->
+																<FlowPanel direction="horizontal" halign="center" valign="center" gap="2" placement="right">
+																	<MinSize x="58" y="32"/>
 																	<Children>
-																		<FrameButton id="kr_add_mp">
-																			<MinSize x="34" y="20"/>
-																			<Insets left="8" right="8"/>
-																			<Text value="+"/>
-																			<Sound value="gui/misc_gui_select"/>
-																			<Resource value="/interface/skin/game/button/window/small" tileMode="single"/>
-																		</FrameButton>
 																		<FrameButton id="kr_sub_mp">
-																			<MinSize x="34" y="20"/>
+																			<MinSize x="28" y="26"/>
 																			<Insets left="8" right="8"/>
 																			<Text value="-"/>
 																			<Sound value="gui/misc_gui_select"/>
 																			<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																		</FrameButton>
+																		<FrameButton id="kr_add_mp">
+																			<MinSize x="28" y="26"/>
+																			<Insets left="8" right="8"/>
+																			<Text value="+"/>
+																			<Sound value="gui/misc_gui_select"/>
+																			<Resource value="/interface/skin/game/button/window/small" tileMode="single"/>
 																		</FrameButton>
 																	</Children>
 																</FlowPanel>
@@ -240,23 +240,23 @@
 																		</PictureDialog>
 																	</Children>
 																</FlowPanel>
-																<!-- "+" puts one step into the order, "-" under it takes one off: two small text buttons (the skin's own font). The dll greys out "+" when the points left do not cover a step, "-" when nothing of the row is ordered -->
-																<FlowPanel direction="vertical" halign="center" valign="center" gap="2" placement="right">
-																	<MinSize x="34" y="42"/>
+																<!-- "-" takes one step off the order, "+" beside it puts one in (side by side: the row keeps its 32 px, the window its height): two small text buttons (the skin's own font). The dll greys out "+" when the points left do not cover a step, "-" when nothing of the row is ordered -->
+																<FlowPanel direction="horizontal" halign="center" valign="center" gap="2" placement="right">
+																	<MinSize x="58" y="32"/>
 																	<Children>
-																		<FrameButton id="kr_add_rp">
-																			<MinSize x="34" y="20"/>
-																			<Insets left="8" right="8"/>
-																			<Text value="+"/>
-																			<Sound value="gui/misc_gui_select"/>
-																			<Resource value="/interface/skin/game/button/window/small" tileMode="single"/>
-																		</FrameButton>
 																		<FrameButton id="kr_sub_rp">
-																			<MinSize x="34" y="20"/>
+																			<MinSize x="28" y="26"/>
 																			<Insets left="8" right="8"/>
 																			<Text value="-"/>
 																			<Sound value="gui/misc_gui_select"/>
 																			<Resource value="/interface/skin/game/button/window/small3" tileMode="single"/>
+																		</FrameButton>
+																		<FrameButton id="kr_add_rp">
+																			<MinSize x="28" y="26"/>
+																			<Insets left="8" right="8"/>
+																			<Text value="+"/>
+																			<Sound value="gui/misc_gui_select"/>
+																			<Resource value="/interface/skin/game/button/window/small" tileMode="single"/>
 																		</FrameButton>
 																	</Children>
 																</FlowPanel>

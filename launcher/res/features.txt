@@ -246,6 +246,14 @@ group=Scripting for mod makers
 summary=A tag hands a unit to its player at once.
 - A unit tagged `user_control` is given to its player immediately and gets the tags `player` and `_user`. This replaces a mission trigger that looped every 1 to 3 seconds.
 
+[gem_supplytags]
+name=SupplyTags
+group=Scripting for mod makers
+summary=A tag switches an entity's supply zone off.
+- While an entity with a supply zone (ammo crates, supply trucks and trailers, the Space Marine supply drop pod) carries the tag `supply_off`, its zone resupplies nobody and reports itself as disabled.
+- Remove the tag and the zone works again within half a second. Plain entity tags, so script, breed tags and triggers can set and clear it at any time.
+- Without the DLL the tag does nothing: the zone just works all the time.
+
 ; ---------------------------------------------------------------- interface
 
 [gem_conquestui]
@@ -328,6 +336,15 @@ name=SessionDump
 group=Diagnostics
 summary=A crash-analysis tool for the developers. Shipped switched off.
 - When enabled it writes a Windows dump file each time the game, editor or server closes, and Ctrl+Alt+F12 writes a snapshot during a match.
+
+[gem_hmapguard]
+name=HeightmapGuard
+group=Diagnostics
+summary=Stops a crash of the game, editor and server in the engine's visibility heightmap (a crater or trench on a stale cell).
+- The engine kept records of objects with a tiny footprint in its heightmap grid after the object was deleted; a later crater, trench or sensor pass on that cell then read freed memory and crashed (hosted games and dedicated servers in macro barrages, Nov-Dec 2026).
+- 0.2 fixes the source: the sensor code's hide / put back pair no longer registers such a patch, so no stale record is left behind (`FixSource=1`).
+- Should one still turn up, a first-chance exception handler skips that one record inside the four engine loops that walk a cell instead of letting the process crash, and logs it to `gem_hmapguard[_server|_editor].log`.
+- Adds nothing to the game itself. `Server=0` leaves the dedicated server alone.
 
 [gem_defdoctrine]
 name=DefDoctrine
@@ -423,5 +440,14 @@ summary=Conquest: the bot's script can give squad orders and check a squad's sur
 - The bot's script can also move a squad, have one squad follow another, and ask whether enemies or friends are near a squad.
 - Only the machine that runs the bot needs it: your own game in single player, the host or server in multiplayer.
 - Conquest only for now. It does nothing in the editor.
+
+[gem_killreward]
+name=KillReward
+group=Conquest
+summary=Conquest: kills earn points, and a store on the campaign page trades them for ammo, manpower and research.
+- Each faction names the points its own way: Requisition, Skulls, Biomass, WAAAGH!, Zeal.
+- A kill is worth what died: infantry 1, cars / guns / aircraft 5, light / medium / heavy / super heavy tanks 20 / 40 / 80 / 125 (read from the mod's minimap props), creatures by their `fauna_size` from 1 up to 100 for a Bio-Titan. Only enemy units killed by your own player count; a lost battle still pays by default.
+- The store on the campaign page: each "+" buys 25 ammo for 25 points, 25 manpower for 50, or 1 research for 300; "-" takes a step back, RESET clears the order, CONFIRM buys. Every price and rule is in `gem_killreward.ini`.
+- Needs the mod's campaign page layout of the same version (`DynamicCampaignOverview.xml` and the `.pot` text in `mod_side`): layout and dll go together.
 
 ; ---------------------------------------------------------------- scripting
