@@ -1,4 +1,4 @@
-# GEM HeightmapGuard 0.1
+# GEM HeightmapGuard 0.2
 
 Indomitus Launcher payload DLL (`gem_hmapguard.dll` + `gem_hmapguard.ini`), game 1.067 (game, editor, dedicated server).
 
@@ -7,6 +7,19 @@ lists a patch record whose memory was already freed.
 
 **Status: offline-tested against the real engine code of all three exes. It has not fired in a game yet**
 (the stale record cannot be produced on demand).
+
+## 0.2 (Dec 21 2026, game 1.069)
+
+A player's dedicated server crashed at `call_to_arms_server.exe+0x6AA7A0` with 0.1 loaded. Two changes:
+
+- **Source fix (`FixSource=1`).** Objects with a visible footprint under 2.5 x 2.5 units have a patch flagged "too small"
+  that must never enter the grid. The sensor code hides a unit's own patch while it traces and puts it back after,
+  without looking at that flag, so "put back" registered it; deleting the object then skips the unregister and leaves a
+  record to freed memory. The dll makes both functions test the flag too (23 bytes in place, before any engine thread runs).
+- **The guard covers the remove function's two loops** as well (server exe+0x6AA630), where this crash was.
+
+`build.bat test` runs the engine's own functions: stock leaves one record behind, fixed leaves none.
+Everything below is the 0.1 text; its "which engine path leaves the record is not known" and "only these two loops" are outdated.
 
 ## The crash
 
@@ -59,6 +72,7 @@ The loops are found by byte signature (exactly one match each is required, other
 [HeightmapGuard]
 Enabled=1        ; 0 = handler not installed
 Server=1         ; 0 = leave the dedicated server alone
+FixSource=1      ; 0 = leave the engine's hide / put back pair alone
 Log=1            ; one "skip:" line per skipped record
 MaxLogLines=200
 ```
