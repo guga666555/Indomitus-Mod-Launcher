@@ -138,6 +138,12 @@ garrisons
   invasion: staging world taken -> disrupted (cl_inv 2), the usual draw; no warning -> cl_inv 0 OK
   invasion: the store keeps invasion=<games>=<world>=<staging world>             OK
   Invasions=0: no warning                                                        OK
+  0.35: older saves opened in between (and a restart): the newest save's invasion is still the warned one OK
+  0.35: the same when it was disrupted: still disrupted                          OK
+  0.35: a battle fought from an older save drops the later plans; a normal attack turn keeps the plan of the next one OK
+  0.35: a stored plan whose world is no longer the user's is drawn again         OK
+  0.35: a look into another course of the campaign keeps the newest save's warning; a battle fought from it stores the new plan OK
+  0.35: the list keeps the newest turns                                          OK
   sky: a slot's picture is drawn by the campaign key, 0 (the layout's own) .. count, evenly; no other pictures = 0 OK
   alerts: the headline names the attacked world in capitals                      OK
   warp traffic: departure first even on reversed link                            OK
@@ -177,6 +183,8 @@ garrisons
   an airfield battle lost: no scout                                              OK
   an airfield battle won: one scout banked (AirfieldScouts=1)                    OK
   the same turn's battle won again (an older save): nothing more                 OK
+  0.35: that turn's battle fought again and lost: the scout is taken back; won again: banked again OK
+  0.35: a scout spent already stays paid: lost and won again gives no new one    OK
   a won battle on another reward (ammodepot): no scout                           OK
   a won defence of an airfield counts too; AirfieldScouts=2: two scouts          OK
   a new turn: its own scout and the three banked ones                            OK
@@ -233,9 +241,16 @@ garrisons
   a battle's session (no links, no columns): the assets sit where the map showed them, by the neighbour names OK
   the same with no neighbour names either: by the campaign's lane list           OK
   links and columns back: the session's own are used again                       OK
-  another campaign of the same name: the old file is not read                    OK
-  (and is written over at its first scouting)                                    OK
-  (the first campaign then starts from nothing: the file is the other one's)     OK
+  0.35: another campaign of the same name and armies starts empty, in a file of its own OK
+  0.35: the first campaign still has its scouted worlds, relic and bank after the other one was played OK
+  0.35: a campaign with a file of its own keeps it when the plain one is gone    OK
+garrisons: the store file is there but could NOT be read: nothing is written to it until the campaign is loaded again
+  0.35: a store file that is locked for a moment is not written over; read at the next campaign load OK
+garrisons: the store file is there but could NOT be read: nothing is written to it until the campaign is loaded again
+garrisons: the store file is there but could NOT be read: nothing is written to it until the campaign is loaded again
+  0.35: the same while something else holds that file for 0 to 420 ms: the first campaign's file is never written over OK
+  0.35: the store folder: beside payload, the same for the host server's copy (read only), else beside the dll OK
+  0.35: read only: the store is read, a save leaves the file as it is            OK
   no store folder: scouting still works for this run                             OK
   ini number lists                                                               OK
   map layout: large from 2500 x 1390, medium from 1890 x 1060, else the game's own (no window = the game's own) OK
@@ -308,12 +323,30 @@ the last battle's campaign session is gone: no campaign values outside a campaig
   0.28: a session whose point list is gone is not used any more                  OK
   relics: the claim is kept in the store: after a reload the world has no condition and the squad still waits OK
   relics: the map's line "STC PRESENT: <unit>"                                   OK
+  0.35: a 116-byte unit name (ru / ua) is not cut                                OK
   relics: the unit won is the one the battle was fought for, also when this battle opens more of the pool OK
   relics: no free squad before the army is loaded; then one squad each, paid back (resources as before, also when they were short); the entry also as <entry>(<army>); an unknown entry is given up OK
   relics: given once; a free squad sold (the rest of the army still there) is not given again OK
   relics: a sold free squad is not given again after the game is started anew    OK
-  relics: the army loaded from a save made before the grant (same battle count, none of its squads left): given again OK
-  relics: after a later battle never again; another game process: given again only when the army has no squad of that unit OK
+  0.35: the store notes the army and the resources just before the grant         OK
+  0.35 the player's bug: game restarted between two battles, the army arriving late: NO second free squad OK
+  0.35: sold after that load: seen as sold, not given again, also after another restart OK
+  0.35: left without saving the sale: the save is from before the grant, the squad is given again OK
+  0.35 the player's bug: the save loaded again from the menu, the army arriving late: NO second free squad OK
+  0.35: sold after that load: seen as sold, not given again, also after another restart OK
+  0.35: left without saving the sale: the save is from before the grant, the squad is given again OK
+  0.35: a save made before the grant: given again on the page, in the Update in which the army arrives OK
+  0.35: an older squad of the same unit does not hide that the free one is missing, nor does it give one too many OK
+  0.35: the older squad of that unit sold and saved: no new free squad           OK
+  0.35: another squad gone without any money: the free one is there, nothing given OK
+  0.35: the rest of the old army sold first, then the free squad: not given again OK
+  0.35: a store line of 0.24-0.34: judged by the unit alone, as before, but only with the army loaded OK
+  0.35: such a record is noted at its first load: sold later in that turn, not given again OK
+  0.35: no squad survived, the first evening not saved, another unit bought first: the free squad is still given OK
+  0.35: the same, the first purchase being the relic's own unit                  OK
+  0.35: the same, research bought first                                          OK
+  relics: the army loaded from a save made before the grant: both squads given again OK
+  relics: after a later battle never again; another game process with both squads in the army: nothing OK
   relics: a refused buy: resources as before, given up                           OK
   relics: the store keeps world, unit, state, process and squads of every relic  OK
   0.33 reproduction: fourth win opens the first relic AFTER capture without a grant OK
@@ -328,6 +361,7 @@ the last battle's campaign session is gone: no campaign values outside a campaig
   a storm on a user world: nothing can be attacked out of it (worlds with another way in stay open) OK
   a storm that would leave nothing to attack is not applied that turn            OK
   the storm's world: drawn on the front, never a headquarters, the same for the whole storm (kept in the store), drawn anew for the next OK
+  0.35: a storm stays on its world when another save of the campaign is opened; dropped when an older save is played on OK
   defence, a storm on the only enemy world beside a user world: the enemy attacks another world (40 draws) OK
   defence, a storm on a user world: it is not attacked (40 draws)                OK
   defence, nothing else the enemy could attack: the storm is not applied         OK
