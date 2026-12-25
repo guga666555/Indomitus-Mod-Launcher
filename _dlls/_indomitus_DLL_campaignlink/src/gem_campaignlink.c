@@ -244,6 +244,17 @@
  *   - The map's STC line cut long ru / ua unit names.
  *   An older dll reads this store, but not the <name>_<fid>_<key>.txt of a second campaign of the same name: do not go back with one.
  *
+ * 0.36, supply cache grows with the campaign (no new patch; Alex, Dec 24 2026: "scale supply cache up to 1000mp for lategame"):
+ *   [Conditions] CacheMP = what it pays in the first battle, CacheMPLate = from CacheLateGame played games on, a straight line
+ *   between, in steps of 50. Counted by the games played before the battle, so the map's line names what a win pays.
+ *
+ * 0.37, ammo cache (no new patch; Alex, Dec 24 2026: "add ammo caches too but I don't want every planet having something"):
+ *   condition 4 = pays AP once, like the supply cache. AmmoChance = % of the worlds, a band of the same draw above Chance, so
+ *   the conditions of a running campaign stay and only blank worlds get one. AmmoAP .. AmmoAPLate at CacheLateGame games.
+ *   Loc key cond_ammo, picture badge/cond_ammo (cond_cache when the mod has none).
+ *
+ * 0.38 (no new patch; Alex, Dec 24 2026: ammo cache "1500,2000,3000"): AmmoAPMid = the pay at half of CacheLateGame.
+ *
  * Build: build.bat    Offline test: build.bat test <binaries\x64>
  */
 #define WIN32_LEAN_AND_MEAN
@@ -255,7 +266,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define CL_VERSION "0.35"
+#define CL_VERSION "0.38"
 #define CL_VERNUM  310
 #define CL_SECT    "CampaignLink"
 #define CL_LINKS   "Links"
@@ -378,7 +389,7 @@ static WMem  cfg_wm[N_DUR][MAX_PTS];                            /* the systems o
 static int   cfg_nwm[N_DUR], cfg_ngrp[N_DUR];
 static int   cfg_storm = 1, cfg_st_chance = 12, cfg_st_min = 2, cfg_st_max = 3, cfg_st_first = 2, cfg_st_gap = 2;
 /* 0.19: battle conditions of a world (1 fortified, 2 supply cache): share in %, weights, the cache's manpower */
-static int   cfg_cond = 1, cfg_cd_chance = 20, cfg_cdw[2] = { 1, 1 }, cfg_cachemp = 300;
+static int   cfg_cond = 1, cfg_cd_chance = 20, cfg_cdw[2] = { 1, 1 }, cfg_cachemp = 300, cfg_cachelate = 1000, cfg_cachegame = 20, cfg_ammoch = 10, cfg_ammoap = 1500, cfg_ammomid = 2000, cfg_ammolate = 3000;
 static int   cfg_inv = 1;                                    /* 0.20: invasion warnings */
 /* 0.24: relic worlds: a rare unit of the user's army; the first won battle there unlocks its research row and gives one free squad */
 #define CL_RELIC   "Relics"
@@ -645,7 +656,7 @@ static void world_defaults(void)
     cfg_shuffle = 1; cfg_planets = 1; cfg_names = 1; cfg_nwt = 0;
     for (int d = 0; d < N_DUR; d++) cfg_nwm[d] = cfg_ngrp[d] = 0;
     cfg_storm = 1; cfg_st_chance = 12; cfg_st_min = 2; cfg_st_max = 3; cfg_st_first = 2; cfg_st_gap = 2;
-    cfg_cond = 1; cfg_cd_chance = 20; cfg_cdw[0] = 1; cfg_cdw[1] = 1; cfg_cachemp = 300; cfg_inv = 1; cfg_snd = 1; memset(cfg_snd_n, 0, sizeof cfg_snd_n);
+    cfg_cond = 1; cfg_cd_chance = 20; cfg_cdw[0] = 1; cfg_cdw[1] = 1; cfg_cachemp = 300; cfg_cachelate = 1000; cfg_cachegame = 20; cfg_ammoch = 10; cfg_ammoap = 1500; cfg_ammomid = 2000; cfg_ammolate = 3000; cfg_inv = 1; cfg_snd = 1; memset(cfg_snd_n, 0, sizeof cfg_snd_n);
     cfg_relic = 1; cfg_rl_chance = 7; cfg_rl_unlock = 1; cfg_rl_grant = 1; cfg_nrpool = 0;
 }
 /* 0.24: "entry, entry, ..." -> the relic pool of an army (spaces around names are dropped) */
@@ -784,6 +795,12 @@ static void load_ini(const char *ini)
     cfg_cdw[0]    = ini_int(CL_COND, "Fortified", 1, 0, 1000, ini);
     cfg_cdw[1]    = ini_int(CL_COND, "SupplyCache", 1, 0, 1000, ini);
     cfg_cachemp   = ini_int(CL_COND, "CacheMP", 300, 0, 100000, ini);
+    cfg_cachelate = ini_int(CL_COND, "CacheMPLate", 1000, 0, 100000, ini);
+    cfg_cachegame = ini_int(CL_COND, "CacheLateGame", 20, 1, 1000, ini);
+    cfg_ammoch    = ini_int(CL_COND, "AmmoChance", 10, 0, 100, ini);
+    cfg_ammoap    = ini_int(CL_COND, "AmmoAP", 1500, 0, 100000, ini);
+    cfg_ammomid   = ini_int(CL_COND, "AmmoAPMid", 2000, 0, 100000, ini);
+    cfg_ammolate  = ini_int(CL_COND, "AmmoAPLate", 3000, 0, 100000, ini);
     cfg_inv       = GetPrivateProfileIntA("Invasions", "Invasions", 1, ini);
     cfg_relic     = GetPrivateProfileIntA(CL_RELIC, "Relics", 1, ini);
     cfg_rl_chance = ini_int(CL_RELIC, "Chance", 7, 0, 100, ini);
@@ -1803,7 +1820,7 @@ static int rw_of(const uint8_t *p)
 }
 /* 0.19: a world's battle condition, fixed by the campaign's key and the world's name: 0 none, 1 fortified, 2 supply
    cache (0 once the user has won a battle there). Never on a headquarters. After gar_ensure. */
-enum { CD_NONE = 0, CD_FORT = 1, CD_CACHE = 2, CD_RELIC = 3 };
+enum { CD_NONE = 0, CD_FORT = 1, CD_CACHE = 2, CD_RELIC = 3, CD_AMMO = 4 };
 /* 0.24: the relic of a world (a unit set entry of the user's army pool), fixed by the campaign's key and the world's
    name; NULL = none. Its own roll: the worlds' other conditions stay as they were. Never on a headquarters. */
 /* 0.24c: the pool in use = the user's primary regiment, counted as GEM DefDoctrine counts it: every unlocked research
@@ -1970,9 +1987,11 @@ static int rl_find(const char *nm, size_t n)
 static int cd_raw(const char *nm, size_t n)
 {
     if (n && !(n >= 3 && !memcmp(nm, "hq_", 3)) && rl_raw(nm, n)) return CD_RELIC;
-    if (!cfg_cond || !n || (n >= 3 && !memcmp(nm, "hq_", 3)) || (cfg_cdw[0] <= 0 && cfg_cdw[1] <= 0)) return CD_NONE;
+    if (!cfg_cond || !n || (n >= 3 && !memcmp(nm, "hq_", 3))) return CD_NONE;
     uint64_t r = mix64(g_gs.key ^ mix64(0x434F4E44ull ^ h64(FNV0, nm, n)));
-    if ((int)(r % 100) >= cfg_cd_chance) return CD_NONE;
+    int d = (int)(r % 100);
+    if (d >= cfg_cd_chance) return d < cfg_cd_chance + cfg_ammoch ? CD_AMMO : CD_NONE;   /* 0.37 */
+    if (cfg_cdw[0] <= 0 && cfg_cdw[1] <= 0) return CD_NONE;
     return 1 + wpick(cfg_cdw, 2, r >> 16);
 }
 static int cd_taken(const char *nm, size_t n)
@@ -1984,7 +2003,7 @@ static int cd_of(const char *nm, size_t n)
 {
     int c = cd_raw(nm, n);
     if (c == CD_RELIC) return rl_find(nm, n) >= 0 ? CD_NONE : c;           /* 0.24: claimed */
-    return c == CD_CACHE && cd_taken(nm, n) ? CD_NONE : c;
+    return (c == CD_CACHE || c == CD_AMMO) && cd_taken(nm, n) ? CD_NONE : c;
 }
 __attribute__((unused)) static int cd_of_pt(const uint8_t *p)
 {
@@ -2000,22 +2019,38 @@ static int cd_shown(const uint8_t *p)
     if (pt_enemy(p) && !gar_scouted(ms_cstr(pn), pn->size)) return CD_NONE;
     return cd_of(ms_cstr(pn), pn->size);
 }
-/* at the battle's end: a won battle on a world with a supply cache pays CacheMP once; returns the manpower paid */
-static int cd_award(uint8_t *ses, int won, int cond, const char *pt)
+/* 0.36: a payout that grows from a to b over `span` played battles, steps of 50 */
+static int cache_ramp(int a, int b, double games, double span)
+{
+    if (games <= 0 || a == b) return a;
+    if (games >= span) return b;
+    return (int)((a + (b - a) * games / span) / 50.0 + 0.5) * 50;
+}
+static int cache_mp(int games) { return cache_ramp(cfg_cachemp, cfg_cachelate, games, cfg_cachegame); }
+static int cache_ap(int games)                                  /* 0.37; 0.38: through AmmoAPMid at half way */
+{
+    double h = cfg_cachegame / 2.0;
+    return games < h ? cache_ramp(cfg_ammoap, cfg_ammomid, games, h) : cache_ramp(cfg_ammomid, cfg_ammolate, games - h, h);
+}
+/* at the battle's end: a won battle on a world with a supply cache pays once; games = played before it; returns what it paid */
+static int cd_award(uint8_t *ses, int won, int cond, const char *pt, int games)
 {
     size_t n = strlen(pt);
-    if (cond != CD_CACHE || !n || n >= SC_NAME || !gar_ensure(ses) || cd_taken(pt, n)) return 0;
+    int ammo = cond == CD_AMMO;
+    if ((cond != CD_CACHE && !ammo) || !n || n >= SC_NAME || !gar_ensure(ses) || cd_taken(pt, n)) return 0;
     if (!won) {
-        if (cfg_log) logf_("battle %d: supply cache on %s: the battle was lost, the cache stays", g_battles, pt);
+        if (cfg_log) logf_("battle %d: %s cache on %s: the battle was lost, the cache stays", g_battles, ammo ? "ammo" : "supply", pt);
         return 0;
     }
     float *r = (float *)(ses + S_RES);
-    r[0] += (float)cfg_cachemp;
+    int pay = ammo ? cache_ap(games) : cache_mp(games);
+    r += ammo ? 2 : 0;                                          /* mp sp ap rp */
+    r[0] += (float)pay;
     if (g_gs.ncu < MAX_PTS) { g_gs.cug[g_gs.ncu] = *(const int32_t *)(ses + S_GAMES); strcpy(g_gs.cu[g_gs.ncu++], pt); }
     int saved = gar_save();
-    if (cfg_log) logf_("battle %d: supply cache on %s taken: +%d manpower, now %d%s", g_battles, pt, cfg_cachemp, f2i(r[0]),
+    if (cfg_log) logf_("battle %d: %s cache on %s taken: +%d %s, now %d%s", g_battles, ammo ? "ammo" : "supply", pt, pay, ammo ? "ammo" : "manpower", f2i(r[0]),
                        saved || !g_gs.file[0] ? "" : " | the store file could not be written (the cache would pay again)");
-    return cfg_cachemp;
+    return pay;
 }
 /* 0.24: unlocks the research row of a unit set entry (also tried as "<entry>(<army>)"); 1 unlocked now, 2 was unlocked,
    0 no such row, -1 the session's list looks wrong */
@@ -2465,7 +2500,7 @@ static int do_sync(uint8_t *ses, const char *why)
     }
     if (cfg_log && ses && (wland[0] || wname[0]))
         logf_("battle %d: world %s%s%s | type %s (%sworld %d) | condition %s (%scond %d) | invasion warning %s (%sinv %d)", g_battles, pt, wname[0] ? " = " : "", wname, wland[0] ? wland : "?", cfg_prefix, wtype,
-              cond == CD_FORT ? "fortified" : cond == CD_CACHE ? "supply cache" : cond == CD_RELIC ? "relic" : "none", cfg_prefix, cond,
+              cond == CD_FORT ? "fortified" : cond == CD_CACHE ? "supply cache" : cond == CD_AMMO ? "ammo cache" : cond == CD_RELIC ? "relic" : "none", cfg_prefix, cond,
               inv == 1 ? "for this world" : inv == 2 ? "disrupted" : "none", cfg_prefix, inv);
     return unlocked;
 }
@@ -3774,7 +3809,7 @@ static void *hk_finish(uint8_t *ses, int won)
     if (cfg_enabled && ses) sup_reap(ses, "the battle");
     if (cfg_enabled && cfg_apply && ses) { g_inhook = 1; do_apply(ses, won & 0xFF); g_inhook = 0; }
     if (cfg_enabled && cfg_gar && g_gar_on && ses) gar_award(ses, won & 0xFF, games, reward, pt);
-    if (cfg_enabled && ses) cd_award(ses, won & 0xFF, cond, pt);                /* 0.19: a supply cache pays once */
+    if (cfg_enabled && ses) cd_award(ses, won & 0xFF, cond, pt, games);                /* 0.19: a supply cache pays once */
     if (cfg_enabled && ses) { g_inhook = 1; rl_award(ses, won & 0xFF, cond, pt, *(int32_t *)(ses + S_GAMES), rle); g_inhook = 0; }   /* 0.24 */
     if (cfg_enabled && ses) fo_note(ses, games, won & 0xFF, pt);
 #ifdef CL_GW
@@ -4553,7 +4588,7 @@ static void scouts_text(int show, int left, char *out, size_t cap)
     L("scouts_left", "Scouts left", lab, sizeof lab);
     snprintf(out, cap, "%s: %d", lab, left < 0 ? 0 : left);
 }
-/* 0.19: a battle condition's line ("" = none); "{n}" in the text = CacheMP. At most about 195 px of techno_narrow 18:
+/* 0.19: a battle condition's line ("" = none); "{n}" in the text = cache_mp(). At most about 195 px of techno_narrow 18:
    the popup row ends at the world picture's type label */
 static void cd_text(int cd, char *out, size_t cap)
 {
@@ -4562,9 +4597,10 @@ static void cd_text(int cd, char *out, size_t cap)
     if (cd == CD_RELIC) return;                                 /* 0.24: rl_text() */
     if (cd == CD_FORT) L("cond_fort", "Fortified: defender +1 per wave", t, sizeof t);
     else if (cd == CD_CACHE) L("cond_cache", "Supply cache: +{n} MP on a win", t, sizeof t);
+    else if (cd == CD_AMMO) L("cond_ammo", "Ammo cache: +{n} AP on a win", t, sizeof t);
     else return;
     const char *n = strstr(t, "{n}");
-    if (n) snprintf(out, cap, "%.*s%d%s", (int)(n - t), t, cfg_cachemp, n + 3);
+    if (n) snprintf(out, cap, "%.*s%d%s", (int)(n - t), t, cd == CD_AMMO ? cache_ap(g_gs_games) : cache_mp(g_gs_games), n + 3);
     else snprintf(out, cap, "%s", t);
 }
 /* 0.24: the condition line of a shown world, relics included ("STC PRESENT: {u}" since 0.24c, {u} = the unit's display name) */
@@ -4754,7 +4790,7 @@ static uint8_t *ui_selected(const uint8_t *ses, uint8_t *view)
 /* ---- 0.5: garrison symbols: the layout's slots "gs<points>_<point>_p / _s / _a / _r" ---- */
 #define SYM_CACHE 480
 static struct { uint8_t *d; char name[SYM_LEN]; } g_symc[SYM_CACHE];
-static int g_nsymc, g_symArt, g_symOdd, g_bdgArt, g_cdArt, g_tipOdd, g_popOdd, g_popMoved, g_popLogs;
+static int g_nsymc, g_symArt, g_symOdd, g_bdgArt, g_cdArt, g_cdAmmo, g_tipOdd, g_popOdd, g_popMoved, g_popLogs;
 /* 1 = the slot is in the layout. A slot's picture (sector/<dir><name>) is only set when it changes; "" clears it. */
 static int sym_set(void *view, const char *id, const char *dir, const char *name)
 {
@@ -5202,6 +5238,7 @@ static void ui_fill(uint8_t *view, const char *why)
         g_baseArt = g_symArt && (cfg_supbase || cfg_supdef) && tex_exists(SYM_DIR "nato/a_air_base");
         g_bdgArt = g_okPics && tex_exists(SYM_DIR "badge/airfield_ig");
         g_cdArt = g_okPics && tex_exists(SYM_DIR "badge/cond_fort");
+        g_cdAmmo = g_cdArt && tex_exists(SYM_DIR "badge/cond_ammo");
         sky_fill(view, ses);
     }
     int slots = 0, syms = ui_symbols(view, ses, on, &slots, &tips);
@@ -5358,7 +5395,7 @@ static void ui_fill(uint8_t *view, const char *why)
                 /* 0.19: the battle condition mark right of the badge (own or scouted worlds) */
                 int cd = key && g_cdArt ? cd_shown(p) : CD_NONE;
                 snprintf(id, sizeof id, "gs%d_%.*s_c", npts, (int)wn->size, ms_cstr(wn));
-                if (sym_set(view, id, "badge/", cd == CD_FORT ? "cond_fort" : cd == CD_CACHE ? "cond_cache" : cd == CD_RELIC ? "cond_relic" : "")) { ncdm++; ncdshown += cd != CD_NONE; }
+                if (sym_set(view, id, "badge/", cd == CD_FORT ? "cond_fort" : cd == CD_CACHE ? "cond_cache" : cd == CD_AMMO ? (g_cdAmmo ? "cond_ammo" : "cond_cache") : cd == CD_RELIC ? "cond_relic" : "")) { ncdm++; ncdshown += cd != CD_NONE; }
             }
             uint8_t *hv = PTR(*wb, O_W_HOVER);
             if (!hv || VT(hv) != V_PTL) continue;
@@ -5840,8 +5877,8 @@ static void install_worlds(int ui)
           !cfg_storm || !cfg_st_chance ? " (off)" : orig_avail ? "" : " | NOT working: the free map's hook is not installed");
     logf_("invasion warnings: Invasions=%d | mission var %sinv (1 the warned invasion, 2 disrupted)%s", cfg_inv, cfg_prefix,
           !cfg_inv ? " (off)" : !cfg_fixdef ? " | NOT working: FixedDefence=0" : "");
-    logf_("battle conditions: Conditions=%d | Chance=%d%% of the worlds, weights Fortified %d SupplyCache %d, CacheMP %d | mission var %scond%s",
-          cfg_cond, cfg_cd_chance, cfg_cdw[0], cfg_cdw[1], cfg_cachemp, cfg_prefix, !cfg_cond || !cfg_cd_chance ? " (off)" : "");
+    logf_("battle conditions: Conditions=%d | Chance=%d%% of the worlds, weights Fortified %d SupplyCache %d, CacheMP %d to %d at game %d, AmmoChance=%d%% AmmoAP %d, %d, %d | mission var %scond%s",
+          cfg_cond, cfg_cd_chance, cfg_cdw[0], cfg_cdw[1], cfg_cachemp, cfg_cachelate, cfg_cachegame, cfg_ammoch, cfg_ammoap, cfg_ammomid, cfg_ammolate, cfg_prefix, !cfg_cond || !cfg_cd_chance ? " (off)" : "");
 }
 
 static void install(void)
@@ -6377,8 +6414,8 @@ static int t_ini_worlds(void)
     }
     int sgood = cfg_st_min >= 1 && cfg_st_max >= cfg_st_min && cfg_st_chance >= 0 && cfg_st_chance <= 100
              && cfg_cd_chance >= 0 && cfg_cd_chance <= 100 && cfg_cdw[0] + cfg_cdw[1] > 0 && cfg_cachemp >= 0;
-    printf(" | Storms=%d Chance=%d %d-%d battles FirstBattle=%d Gap=%d | Conditions=%d Chance=%d Fortified=%d SupplyCache=%d CacheMP=%d%s%s\n",
-           cfg_storm, cfg_st_chance, cfg_st_min, cfg_st_max, cfg_st_first, cfg_st_gap, cfg_cond, cfg_cd_chance, cfg_cdw[0], cfg_cdw[1], cfg_cachemp,
+    printf(" | Storms=%d Chance=%d %d-%d battles FirstBattle=%d Gap=%d | Conditions=%d Chance=%d Fortified=%d SupplyCache=%d CacheMP=%d CacheMPLate=%d CacheLateGame=%d AmmoChance=%d AmmoAP=%d AmmoAPMid=%d AmmoAPLate=%d%s%s\n",
+           cfg_storm, cfg_st_chance, cfg_st_min, cfg_st_max, cfg_st_first, cfg_st_gap, cfg_cond, cfg_cd_chance, cfg_cdw[0], cfg_cdw[1], cfg_cachemp, cfg_cachelate, cfg_cachegame, cfg_ammoch, cfg_ammoap, cfg_ammomid, cfg_ammolate,
            sgood ? "" : " FAIL", bad || !sgood ? "" : "  OK");
     return bad + !sgood;
 }
@@ -8010,7 +8047,7 @@ int main(int argc, char **argv)
             /* 0.19: battle conditions */
             {
                 int nall = 0, nc = 0, nf = 0, hq = 0, stable = 1;
-                cfg_cond = 1; cfg_cd_chance = 20; cfg_cdw[0] = 1; cfg_cdw[1] = 1; cfg_cachemp = 300;
+                cfg_cond = 1; cfg_cd_chance = 20; cfg_cdw[0] = 1; cfg_cdw[1] = 1; cfg_cachemp = 300; cfg_cachelate = 300; cfg_cachegame = 20; cfg_ammoch = 0;
                 uint64_t key0 = g_gs.key;
                 for (uint64_t k = 1; k <= 400; k++) {
                     g_gs.key = k * 0x9E3779B97F4A7C15ull;
@@ -8054,6 +8091,43 @@ int main(int argc, char **argv)
                 cd_text(CD_CACHE, ct, sizeof ct); tx &= !strcmp(ct, "Supply cache: +300 MP on a win");
                 cd_text(CD_NONE, ct, sizeof ct); tx &= !ct[0];
                 ok(tx, "the condition's line on the map");
+                {   /* 0.36 */
+                    int g0 = g_gs_games, ncu0 = g_gs.ncu, sg = *(int32_t *)(t_ses + S_GAMES), up = 1;
+                    cfg_cachelate = 1000;
+                    for (int g = 1; g < 40; g++) up &= cache_mp(g) >= cache_mp(g - 1) && cache_mp(g) % 50 == 0;
+                    ok(up && cache_mp(0) == 300 && cache_mp(10) == 650 && cache_mp(19) < 1000 && cache_mp(20) == 1000 && cache_mp(99) == 1000,
+                       "0.36: the cache grows from 300 to 1000 MP at 20 played games and stays there");
+                    int same = 1;
+                    for (int g = 0; g <= 24; g += 6) {
+                        char wantt[64];
+                        g_gs.ncu = 0; *(int32_t *)(t_ses + S_GAMES) = g; gar_ensure(t_ses);
+                        snprintf(wantt, sizeof wantt, "Supply cache: +%d MP on a win", cache_mp(g));
+                        cd_text(CD_CACHE, ct, sizeof ct); same &= !strcmp(ct, wantt);
+                        float mb = res[0]; hk_finish(t_ses, 1); same &= f2i(res[0] - mb) == 100 + cache_mp(g);
+                    }
+                    ok(same, "0.36: a win pays what the map's line said before the battle");
+                    {   /* 0.37 */
+                        int na = 0, all = 0, kept = 1, hqa = 0, ch0 = cfg_cd_chance, w0 = cfg_cdw[0], w1 = cfg_cdw[1]; uint64_t kk = g_gs.key;
+                        cfg_cd_chance = 20; cfg_cdw[0] = cfg_cdw[1] = 1;
+                        for (uint64_t k = 1; k <= 400; k++) for (int i = 0; i < t_nmap; i++) {
+                            const MsString *pn = pt_name(t_map[i]); g_gs.key = k * 0x9E3779B97F4A7C15ull;
+                            cfg_ammoch = 0; int a = cd_raw(ms_cstr(pn), pn->size); cfg_ammoch = 10; int b = cd_raw(ms_cstr(pn), pn->size);
+                            if (!strncmp(ms_cstr(pn), "hq_", 3)) { hqa += b != 0; continue; }
+                            all++; na += b == CD_AMMO; kept &= a ? a == b : b == CD_NONE || b == CD_AMMO;
+                        }
+                        ok(kept && !hqa && na * 100 > all * 8 && na * 100 < all * 12, "0.37: AmmoChance=10: one blank world in ten gets an ammo cache, the old conditions stay, no headquarters");
+                        g_gs.key = kk; cfg_cd_chance = 0; cfg_ammoch = 100; g_gs.ncu = 0; *(int32_t *)(t_ses + S_GAMES) = 10;
+                        t_gar_fresh(); gar_ensure(t_ses); t_nvar = 0; gv("@cl:sync");
+                        int am = var_get("cl_cond") == CD_AMMO; cd_text(CD_AMMO, ct, sizeof ct); am &= !strcmp(ct, "Ammo cache: +2000 AP on a win");
+                        float a0 = res[2], p0 = res[0]; hk_finish(t_ses, 0); am &= !cd_taken("point_3_1", 9);
+                        float a1 = res[2]; hk_finish(t_ses, 1); float a2 = res[2]; hk_finish(t_ses, 1); float a3 = res[2];
+                        am &= f2i((a2 - a1) - (a3 - a2)) == 2000 && f2i((a1 - a0) - (a3 - a2)) == 0 && f2i(res[0] - p0) == 300;
+                        t_gar_fresh(); gar_ensure(t_ses); am &= cd_taken("point_3_1", 9) && cd_of("point_3_1", 9) == CD_NONE;
+                        ok(am && cache_ap(0) == 1500 && cache_ap(5) == 1750 && cache_ap(15) == 2500 && cache_ap(20) == 3000 && cache_ap(60) == 3000, "0.37: the ammo cache pays its AP once on the first win, nothing on a loss, no MP, kept in the store");
+                        cfg_ammoch = 0; cfg_cd_chance = ch0; cfg_cdw[0] = w0; cfg_cdw[1] = w1; g_gs.key = kk;
+                    }
+                    cfg_cachelate = 300; g_gs_games = g0; g_gs.ncu = ncu0; *(int32_t *)(t_ses + S_GAMES) = sg;
+                }
                 {
                     int en = -1, own = -1;
                     for (int i = 0; i < t_nmap; i++) {

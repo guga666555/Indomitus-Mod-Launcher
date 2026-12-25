@@ -1,4 +1,10 @@
-# GEM CampaignLink 0.35
+# GEM CampaignLink 0.38
+
+0.36 to 0.38 (Dec 24 2026), `[Conditions]`. Offline tests ALL OK, **not run in game**.
+- 0.36: the supply cache pays `CacheMP=300` at the start, rising in steps of 50 to `CacheMPLate=1000` at `CacheLateGame=20` played games.
+- 0.37: ammo cache (`cl_cond` 4): pays AP once on the first win. `AmmoChance=10` % of the worlds, drawn above `Chance`: only worlds without a condition get one, a running campaign keeps its conditions. Text key `gem_cl_cond_ammo` (built-in English without it), picture `badge/cond_ammo` (the supply cache's without it).
+- 0.38: `AmmoAP=1500`, `AmmoAPMid=2000` at half of `CacheLateGame`, `AmmoAPLate=3000`. `[Relics] Chance` 20 -> 15: a running campaign loses some relic worlds not taken yet.
+
 
 0.35 (Dec 22 2026): conquest edge cases, found by a code review after a player got the same relic (STC) squad twice. Offline tests ALL OK (351 checks), **not run in game**.
 - Relics: the free squad came a second time when the game was restarted or the save loaded again before the next battle. The record of a squad now notes the squad count and the resources from just before it was given (`relic=` line, three more fields), and a squad is given again only when the loaded save is from before that moment. Selling it after a reload gives no second one either.
@@ -436,7 +442,7 @@ slot(s) ... | warp storm: ...`.
 ## Battle conditions (0.19)
 About one world in five (`[Conditions] Chance=20`) carries a condition, fixed by the campaign and the world, never on a
 headquarters: **Fortified** (`cl_cond` 1; the bot Lua gives the side defending it +1 unit per opening flag and counterattack,
--1 per attacker wave) or **Supply cache** (`cl_cond` 2; the first battle the user wins there pays `CacheMP=300` manpower,
+-1 per attacker wave) or **Supply cache** (`cl_cond` 2; the first battle the user wins there pays `CacheMP=300` manpower, more later (0.36),
 then `cache=<point>` in the store marks it taken and `cl_cond` is 0 there). Shown in the popup row `world_cond` and on the
 map's bottom line (keys `gem_cl_cond_fort`, `gem_cl_cond_cache`, `{n}` = CacheMP). Weights `Fortified=1` `SupplyCache=1`,
 `Conditions=0` turns it off. The map shows a condition only on the user's own worlds and scouted enemy worlds. The cache pays from the battle-end hook.

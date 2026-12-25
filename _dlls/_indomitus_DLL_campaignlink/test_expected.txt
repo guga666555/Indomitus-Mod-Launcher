@@ -308,6 +308,10 @@ names: 2 shown name(s) for world type forge
   supply cache: a lost battle leaves it, the first won battle pays CacheMP 300 (+ the engine's 100), a second win nothing OK
   the taken cache is kept in the store: after a reload cl_cond is 0 on that world OK
   the condition's line on the map                                                OK
+  0.36: the cache grows from 300 to 1000 MP at 20 played games and stays there   OK
+  0.36: a win pays what the map's line said before the battle                    OK
+  0.37: AmmoChance=10: one blank world in ten gets an ammo cache, the old conditions stay, no headquarters OK
+  0.37: the ammo cache pays its AP once on the first win, nothing on a loss, no MP, kept in the store OK
   the map shows a condition on the user's own worlds and on scouted enemy worlds only; the battle uses it either way OK
   relics: Chance=7: about one world in 14 holds a relic of the user's army pool, every pool unit drawn; never a headquarters; the same at every call; every other world keeps its condition OK
   relics: Chance=0: none                                                         OK
