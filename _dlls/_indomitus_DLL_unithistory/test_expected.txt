@@ -32,7 +32,231 @@ record: battle 25: hulls back in the army: 1 vehicles, 1 emplacements | gone for
   Terminators and Ogryns counted as men (0.44) OK
   soldier name in the record (0.19) OK
   battle back before the army (0.15): waits for it OK | empty army after 15 s OK | next battle OK | hook data kept OK | other campaign's dropped OK / OK
-  army check (0.45): lost men added once OK | wrong ids add nothing, all back adds nothing OK | pilots never lost OK
+  army check (0.45, 0.51):
+    ok   two squads lost as a whole, a captured tank: the lost men are added once
+    ok   looked at again: nothing changed
+    ok   nobody of before is there, but others are: nothing changed
+    ok   all there: nothing added
+    ok   a place is filled, its unit is not there: no loss
+record: battle 3: hulls back in the army: 0 vehicles, 0 emplacements | gone for good: 1 vehicles, 0 emplacements
+    ok   the same without places: the same 7
+    ok   looked at again: nothing changed
+record: battle 3: man mp/ig/warhammer/ig_pdf_autogun "Tobin Bray" (squad squad_pdf_autogun(ig)) went down but lives, or is on the list twice - card taken off
+record: battle 3: man mp/ig/warhammer/ig_pdf_autogun "Gaius Wolf" (squad squad_pdf_autogun(ig)) went down but lives, or is on the list twice - card taken off
+    ok   went down and lives: off the list; went down twice: his last card stays; other battles are not touched
+record: battle 3: hulls back in the army: 0 vehicles, 0 emplacements | gone for good: 1 vehicles, 0 emplacements
+    ok   battle 3 of Dec 22 (51 men, 7 dead, 12 new ids, 3 new names): 2 added, the 7 dead
+    ok   looked at again: nothing changed
+record: battle 3: man mp/ig/warhammer/ig_pdf_autogun "Tobin Bray" (squad squad_pdf_autogun(ig)) went down but lives, or is on the list twice - card taken off
+record: battle 3: man mp/ig/warhammer/ig_pdf_autogun "Gaius Wolf" (squad squad_pdf_autogun(ig)) went down but lives, or is on the list twice - card taken off
+    ok   went down and lives: off the list; went down twice: his last card stays; other battles are not touched
+    ok   battle 4 of Dec 22 (45 men, nobody seen to die): the 7 dead
+    ok   battle 4 of Dec 22, first look after RESUPPLY (13 new men): the same 7
+    ok   battle 1: 6 of 18
+    ok   battle 2: 12 of 14
+record: battle 3: vehicle chimera_ac_hkm_pintle (squad chimera_ac_hkm_pintle, id 0x8000) is still in the army as a hull - taken off the fallen
+record: battle 3: hulls back in the army: 1 vehicles, 0 emplacements | gone for good: 0 vehicles, 0 emplacements
+    ok   battle 3 of the first campaign: all 15 men, the hull came back under its new id and is no loss
+    ok   the same without places
+    ok   the same without places
+    ok   names go round in a crew: 70 and 75 are dead, 116 lives
+    ok   killed under a new name, another one came back with a new name and id
+    ok   Terminators: the squad of 3 battles is gone, one man of the other
+    ok   a battle count that does not go on: the squad is still taken for the only one it can be
+    ok   Terminators of 3 battles and new ones, one battle each comes back: the new ones, whatever their ids
+    ok   three squads alike, the middle one is gone: told by the ids of the page
+    ok   a new man with the id a dead man of another squad had in the battle is not him
+record: battle 7: hulls back in the army: 0 vehicles, 0 emplacements | gone for good: 1 vehicles, 0 emplacements
+    ok   nobody comes back: all are on the list, the tank too
+    ok   deaths past the cap of the kill log's cards: counted once
+record: battle 8: man mp/ig/warhammer/dk_crewman "z" (squad -) went down but lives, or is on the list twice - card taken off
+record: battle 8: hulls back in the army: 0 vehicles, 0 emplacements | gone for good: 1 vehicles, 0 emplacements
+    ok   possessed: only the man killed before is on the list
+    ok   a pilot's card and call-ins are left alone, also with the name of a living man ; a call-in who went down twice has one card
+record: battle 8: man mp/ig/warhammer/dk_crewman "z" (squad -) went down but lives, or is on the list twice - card taken off
+    ok   two call-ins, the second with the name of the first, whose body is gone: a card for each
+record: battle 8: hulls back in the army: 0 vehicles, 0 emplacements | gone for good: 1 vehicles, 0 emplacements
+    ok   a lost tank is on the list, whoever has its id now
+    ok   marks of an army with another number of squads do not count
+    ok   nor of one with another number of places
+record: battle 8: man mp/ig/warhammer/dk_crewman "" (squad -) went down but lives, or is on the list twice - card taken off
+    ok   call-ins without a name: the one with one id twice has one card, others, Terminators and those without an id one each
+record: battle 8: hulls back in the army: 0 vehicles, 0 emplacements | gone for good: 1 vehicles, 0 emplacements
+    ok   one Dreadnought is shot, the other one comes back under its id: the shot one is on the list
+record: battle 8: hulls back in the army: 0 vehicles, 0 emplacements | gone for good: 1 vehicles, 0 emplacements
+    ok   the same in a late look
+record: battle 8: man mp/ig/sniper "A" (squad sn) went down but lives, or is on the list twice - card taken off
+    ok   sniper A burns, B went down as A (another name and id in the battle) and comes home as he was there: A is on the list
+    ok   one of two tanks is lost, a third of the kind is captured: the first one's man is on the list
+record: battle 8: hulls back in the army: 0 vehicles, 0 emplacements | gone for good: 1 vehicles, 0 emplacements
+    ok   a tank of 3 battles is lost, one of the kind with a single battle is there: captured
+    ok   other men in a squad of that kind: not the army of before
+    ok   a place noted in an army with another number of squads does not count ; a call-in with a dead man's name is not him
+    ok   a look at the army in the battle: a man went over, and a tank that got the mark only now
+    ok   whoever is dead or not there keeps what he was
+    ok   taken back: the player's again
+    ok   the first id seen in a place counts, until the place is empty
+    ok   it turns again at once
+    ok   marked tanks, seen as the player's for a second, are the enemy's: boarded, whether the mark is of this battle or not
+    ok   a man of the army turned in one of them: that one turned with him
+    ok   it is taken back with him dead in it, then the enemy boards it: he says nothing more
+    ok   then it stays empty, whoever is there
+    ok   the player's number is the engine's, if it is somebody's
+    ok   another number of squads or places: the battle is over, nothing changes
+    ok   killed after the homecoming: he is in the army already, no loss
+    ok   it burns after that, nobody gets the kill: one card, the killer stays
+    ok   a vehicle that has its card needs no other, one that is not there none at all
+    ok   went down, was up again, went over
+    ok   killed as the player's after that: a loss ; a captured one that goes over loses its card at once, not somebody's who had its id before
+    ok   the battle is written: no card for the tank that went over
+    ok   the next battle: from the beginning
+    ok   also if the one before was left and nobody took its log away
+    ok   two battles later: the kill log is not that battle's, none was won
+    ok   two won ; one won and one lost: not known, nor attack or defence
+record: battle 3: man mp/ig/warhammer/ig_crewcommander "Hadrian Dyer" (squad chimera_ac_hkm_pintle) was put on the fallen by mistake - taken off
+record: battle 3: man mp/ig/warhammer/ig_pdf_sgt_lasgun "Roderick Hard" (squad squad_pdf_autogun(ig)) was put on the fallen by mistake - taken off
+record: battle 3: man mp/ig/warhammer/ig_pdf_autogun "Gaius Wolf" (squad squad_pdf_autogun(ig)) was put on the fallen by mistake - taken off
+record: battle 3: man mp/ig/warhammer/ig_pdf_autogun2 "Axel Vane" (squad squad_pdf_autogun(ig)) was put on the fallen by mistake - taken off
+record: battle 3: man mp/ig/warhammer/ig_pdf_autogun2 "Aldous Karski" (squad squad_pdf_autogun(ig)) was put on the fallen by mistake - taken off
+record: battle 3: man mp/ig/warhammer/ig_pdf_stubber "Hadrian Fletcher" (squad squad_pdf_autogun(ig)) was put on the fallen by mistake - taken off
+record: battle 3: man mp/ig/warhammer/ig_pdf_autogun2 "Edmund Cross" (squad squad_pdf_autogun(ig)) was put on the fallen by mistake - taken off
+record: battle 3: man mp/ig/warhammer/ig_pdf_autogun "Tobin Bray" (squad squad_pdf_autogun(ig)) was put on the fallen by mistake - taken off
+record: battle 3: man mp/ig/warhammer/ig_pdf_autogun "Sigrid Kane" (squad squad_pdf_autogun(ig)) was put on the fallen by mistake - taken off
+record: battle 3: man mp/ig/warhammer/ig_pdf_autogun "Justinian Snow" (squad squad_pdf_autogun(ig)) was put on the fallen by mistake - taken off
+record: battle 3: man mp/ig/warhammer/ig_pdf_autogun2 "Cormac Dravon" (squad squad_pdf_autogun(ig)) was put on the fallen by mistake - taken off
+    ok   a record written by 0.49 is put right: 18 men -> 7
+    ok   saved after that: not looked at again
+record: battle 3: man mp/ig/warhammer/ig_pdf_autogun "A" (squad p) was put on the fallen by mistake - taken off
+record: battle 3: man mp/ig/warhammer/ig_pdf_autogun "B" (squad p) was put on the fallen by mistake - taken off
+    ok   old records: who lived on goes off the list, who only has a new namesake stays
+      wrong: how 0, 6 squads, 20 units, 4 dead -> r 0, 5 cards of men (want 5), fm 5, 1 of vehicles (want 2), fv 1, 1 missing ; cards before 10, back 3
+        sq 0 pl 0 v:lander                   b0       802d |       8003 | -     0000 killed want 1
+        sq 0 pl 1 mp/sm/um_pilot             b0 i25   8036 | i25   8006 | -     0000 burned want 0
+        sq 1 pl 0 v:chimera                  b0       8000 |       8007 |       8007  want 0
+        sq 1 pl 1 mp/ig/crewcommander        b0 i7    804b | i59   804b | i59   804b  want 0
+        sq 1 pl 2 mp/ig/crewman              b0 i6    803f | i6    803f | i6    803f  want 0
+        sq 1 pl 3 mp/ig/crewman              b0 i11   8003 | i11   8008 | i11   8008  want 0
+        sq 2 pl 1 mp/dk/crewcommander        b3 d114  8030 | d15   8009 | d15   8009  want 0
+        sq 2 pl 3 mp/dk/crewman              b3 d20   805a | d10   805a | d10   805a  went down want 0
+        sq 2 pl 4 mp/dk/crewman              b0 d18   8015 | d26   800a | -     0000 killed went down want 1
+        sq 3 pl 0 v:lander                   b3       8054 |       8054 |       8054  want 0
+        sq 3 pl 1 mp/sm/um_pilot             b3 i4    8069 | i4    8069 | i4    8069  want 0
+        sq 4 home pl 0 v:chimera                  b0       8078 |       8078 |       8078  want 0
+        sq 4 home pl 1 mp/ig/crewcommander        b0 i21   801b | i21   801b | i21   801b  want 0
+        sq 4 home pl 2 mp/ig/crewman              b0 i5    8075 | i5    8075 | i5    8075  want 0
+        sq 4 home pl 3 mp/ig/crewman              b0 i14   8060 | i14   8060 | i14   8060  want 0
+        sq 5 pl 0 v:dk_tank                  b0       8066 |       8066 | -     0000 killed want 1
+        sq 5 pl 1 mp/dk/crewcommander        b0 d56   8099 | d56   8099 | d56   8099  want 0
+        sq 5 pl 2 mp/dk/crewman              b0 d76   8021 | d5    8021 | d5    8021  want 0
+        sq 5 pl 3 mp/dk/crewman              b0 d65   8042 | d65   8042 | -     0000 killed want 1
+        sq 5 pl 4 mp/dk/crewman              b0 d36   802a | d67   800b | d67   800b  want 0
+        card * h mp/dk/man                  c0    -          by mp/tg/z battles 0 mid 0
+        card * h mp/dk/man                  c1    -          by mp/tg/z battles 0 mid 0
+        card v dk_tank                          dk_tank    by k15.2 battles 0 mid 0
+        card h mp/dk/crewman              d65   dk_tank    by k18.2 battles 0 mid 0
+        card * h mp/ig/man                  c2    -          by mp/tg/z battles 0 mid 0
+        card h mp/dk/crewman              d18   dk_tank    by k8.2 battles 0 mid 0
+      wrong: how 0, 14 squads, 64 units, 19 dead -> r 4, 22 cards of men (want 22), fm 22, 2 of vehicles (want 3), fv 2, 1 missing ; cards before 25, back 4
+        sq 0 home pl 0 v:chimera                  b0       8015 |       8015 |       8015  want 0
+        sq 0 home pl 1 mp/ig/crewcommander        b0 i1    8003 | i1    8004 | i1    8004  want 0
+        sq 0 home pl 2 mp/ig/crewman              b0 i8    8012 | i30   8005 | i30   8005  want 0
+        sq 1 pl 0 v:mortar                   b3       8027 |       8007 | -     0000 killed want 1
+        sq 1 pl 2 mp/ig/man                  b3 i7    800c | i7    800c | -     0000 killed want 1
+        sq 2 home pl 1 mp/ig/crewcommander        b0 i2    8000 | i2    8009 | i2    8009  want 0
+        sq 2 home pl 2 mp/ig/crewman              b0 i33   805d | i33   805d | i33   805d  want 0
+        sq 2 home pl 3 mp/ig/crewman              b0 i46   804b | i46   804b | i46   804b  want 0
+        sq 3 pl 0 mp/dk/sgt                  b0 d60   8024 | d60   800b | d60   800b  want 0
+        sq 3 pl 1 mp/dk/man                  b0 d87   802d | d103  802d | d103  802d  want 0
+        sq 3 pl 2 mp/dk/man                  b0 d113  801b | d113  800d | -     0000 killed went down want 1
+        sq 3 pl 3 mp/dk/man                  b0 d57   8006 | d57   8010 | d57   8010  want 0
+        sq 3 pl 4 mp/dk/man                  b0 d110  8051 | d37   8051 | d37   8051  want 0
+        sq 3 pl 5 mp/dk/man                  b0 d95   806c | d50   806c | -     0000 burned want 1
+        sq 3 pl 6 mp/dk/man                  b0 d9    8093 | d9    8093 | -     0000 killed went down want 1
+        sq 3 pl 7 mp/dk/man                  b0 d79   808a | d89   808a | d89   808a  want 0
+        sq 3 pl 9 mp/dk/man                  b0 d76   8099 | d76   8099 | d76   8099  want 0
+        sq 3 pl 10 mp/dk/man                  b0 d25   80a2 | d25   80a2 | d25   80a2  want 0
+        sq 3 pl 11 mp/dk/mg                   b0 d11   800f | d46   8011 | d46   8011  want 0
+        sq 4 home pl 0 mp/ig/sgt                  b1 i37   8057 | i37   8057 | i37   8057  want 0
+        sq 4 home pl 1 mp/ig/man                  b1 i38   8096 | i38   8096 | i38   8096  want 0
+        sq 4 home pl 2 mp/ig/man                  b1 i4    8081 | i4    8081 | i4    8081  want 0
+        sq 4 home pl 4 mp/ig/man                  b0 i40   8042 | i40   8042 | i40   8042  want 0
+        sq 4 home pl 6 mp/ig/man                  b1 i49   8036 | i49   8036 | i49   8036  want 0
+        sq 4 home pl 7 mp/ig/mg                   b1 i55   8090 | i55   8090 | i55   8090  want 0
+        sq 4 home pl 8 mp/ig/medic                b1 i13   801e | i13   8016 | i13   8016  want 0
+        sq 5 pl 0 mp/dk/sgt                  b3 d10   8039 | d10   8039 | d10   8039  want 0
+        sq 5 pl 1 mp/dk/man                  b3 d114  803c | d114  803c | d114  803c  want 0
+        sq 5 pl 2 mp/dk/man                  b3 d90   8033 | d90   8033 | -     0000 killed want 1
+        sq 5 pl 3 mp/dk/man                  b3 d105  80d8 | d105  80d8 | -     0000 killed want 1
+        sq 5 pl 4 mp/dk/man                  b3 d5    80e7 | d5    80e7 | -     0000 burned want 1
+        sq 5 pl 5 mp/dk/man                  b3 d121  808d | d119  808d | d119  808d  want 0
+        sq 5 pl 7 mp/dk/man                  b0 d12   80b4 | d12   80b4 | -     0000 killed want 1
+        sq 5 pl 9 mp/dk/man                  b3 d115  8021 | d115  8021 | d115  8021  want 0
+        sq 5 pl 10 mp/dk/man                  b3 d62   807e | d62   807e | -     0000 killed want 1
+        sq 5 pl 11 mp/dk/mg                   b3 d69   804e | d69   804e | -     0000 killed want 1
+        sq 6 pl 0 v:chimera                  b0       80ab |       80ab |       80ab  want 0
+        sq 6 pl 1 mp/ig/crewcommander        b0 i66   80db | i66   80db | -     0000 killed want 1
+        sq 6 pl 3 mp/ig/crewman              b0 i50   80ba | i50   80ba | -     0000 killed want 1
+        sq 7 home pl 0 mp/ig/scout                b0 i79   811d | i79   811d | i79   811d  want 0
+        sq 8 pl 0 v:chimera                  b0       8072 |       8072 | -     0000 killed want 1
+        sq 8 pl 1 mp/ig/crewcommander        b0 i56   8087 | i56   8087 | -     0000 burned want 1
+        sq 8 pl 2 mp/ig/crewman              b0 i25   8108 | i25   8108 | -     0000 killed want 1
+        sq 8 pl 3 mp/ig/crewman              b0 i44   80f0 | i44   80f0 | -     0000 killed went down want 1
+        sq 9 pl 0 v:dk_tank                  b0       8075 |       8075 | -     0000 killed want 1
+        sq 9 pl 1 mp/dk/crewcommander        b0 d97   8030 | d83   8030 | d83   8030  want 0
+        sq 9 pl 2 mp/dk/crewman              b0 d78   8102 | d78   8102 | d78   8102  want 0
+        sq 9 pl 3 mp/dk/crewman              b0 d96   80c0 | d96   80c0 | d96   80c0  want 0
+        sq 10 pl 0 v:chimera                  b0       815f |       815f |       815f  want 0
+        sq 10 pl 3 mp/ig/crewman              b0 i17   811a | i17   811a | i17   811a  went down want 0
+        sq 11 pl 0 v:chimera                  b0       813b |       813b |       813b  want 0
+        sq 11 pl 1 mp/ig/crewcommander        b0 i78   80ff | i78   80ff | -     0000 burned want 1
+        sq 11 pl 2 mp/ig/crewman              b0 i89   806f | i89   806f | i89   806f  want 0
+        sq 11 pl 3 mp/ig/crewman              b0 i92   8009 | i92   8019 | i92   8019  want 0
+        sq 12 home pl 0 sm_terminator_sgt_1        b3       8018 |       801a |       801a  want 0
+        sq 12 home pl 1 sm_terminator_tactical_1   b3       8126 |       8126 |       8126  want 0
+        sq 12 home pl 2 sm_terminator_tactical_1   b3       8117 |       8117 |       8117  want 0
+        sq 12 home pl 3 sm_terminator_tactical_1   b2       8063 |       8063 |       8063  want 0
+        sq 12 home pl 4 sm_terminator_tactical_1   b3       817d |       817d |       817d  want 0
+        sq 13 home pl 0 v:dk_tank                  b0       8066 |       8066 |       8066  want 0
+        sq 13 home pl 1 mp/dk/crewcommander        b0 d116  81a7 | d116  81a7 | d116  81a7  want 0
+        sq 13 home pl 2 mp/dk/crewman              b0 d17   80de | d75   80de | d75   80de  want 0
+        sq 13 home pl 3 mp/dk/crewman              b0 d107  8150 | d53   8150 | d53   8150  want 0
+        sq 13 home pl 4 mp/dk/crewman              b0 d109  80a8 | d109  80a8 | d109  80a8  want 0
+        card * h mp/dk/man                  c0    -          by mp/tg/z battles 0 mid 0
+        card * h mp/ig/man                  c1    -          by mp/tg/z battles 0 mid 0
+        card * h mp/ig/man                  c2    -          by mp/tg/z battles 0 mid 0
+        card * h mp/dk/man                  c3    -          by mp/tg/z battles 0 mid 0
+        card * h mp/dk/man                  c4    -          by mp/tg/z battles 0 mid 0
+        card h mp/dk/man                  d113  squad_dk   by k10.2 battles 0 mid 0
+        card h mp/dk/man                  d9    squad_dk   by k14.2 battles 0 mid 0
+        card h mp/dk/man                  d90   squad_dk   by k28.2 battles 3 mid 0
+        card h mp/dk/man                  d105  squad_dk   by k29.2 battles 3 mid 0
+        card h mp/dk/man                  d12   squad_dk   by k32.2 battles 0 mid 0
+        card h mp/dk/man                  d62   squad_dk   by k34.2 battles 3 mid 0
+        card h mp/dk/mg                   d69   squad_dk   by k35.2 battles 3 mid 0
+        card h mp/ig/crewcommander        i66   chimera    by k37.2 battles 0 mid 0
+        card h mp/ig/crewman              i50   chimera    by k38.2 battles 0 mid 0
+        card v chimera                          chimera    by k40.2 battles 0 mid 0
+        card h mp/ig/crewman              i25   chimera    by k42.2 battles 0 mid 0
+        card h mp/ig/crewman              i44   chimera    by k43.2 battles 0 mid 0
+        card v dk_tank                          dk_tank    by k44.2 battles 0 mid 0
+        card * h mp/dk/man                  c5    -          by mp/tg/z battles 0 mid 0
+        card h mp/ig/man                  i7    mortar     by k4.2 battles 3 mid 0
+        card h mp/dk/man                  d95   squad_dk   by - battles 0 mid 0
+        card h mp/dk/man                  d5    squad_dk   by - battles 3 mid 0
+        card h mp/ig/crewcommander        i56   chimera    by - battles 0 mid 0
+        card h mp/ig/crewcommander        i78   chimera    by - battles 0 mid 0
+      20000 battles, places not known, read as it was loaded: 160874 men killed, 65687 dead without a killer, 31208 went down and live, 18756 went down before they died, 51427 call-ins, 7999 vehicles whose hull came back, 0 possessed, 3585 captured ; 122218 new ids, 127605 new names ; 235532 cards matched by the name ; 18 battles wrong ; 2304 squads nobody could know again by an id or a name, in 1653 battles that may matter, 24 of them wrong
+    ok   made-up battles without places (not one the game can give): 98 of 100 exact
+      20000 battles, places known, read as it was loaded: 161528 men killed, 65512 dead without a killer, 30533 went down and live, 19139 went down before they died, 51655 call-ins, 7503 vehicles whose hull came back, 3094 possessed, 3772 captured ; 124693 new ids, 128850 new names ; 0 cards matched by the name ; 0 battles wrong ; 298 squads nobody could know again by an id or a name, in 464 battles that may matter, 0 of them wrong
+    ok   made-up battles: every dead man once, his name, squad, battles and killer; every hull
+      20000 battles, places not known, first look after RESUPPLY: 160795 men killed, 65887 dead without a killer, 31976 went down and live, 18820 went down before they died, 51731 call-ins, 7863 vehicles whose hull came back, 0 possessed, 3792 captured ; 124209 new ids, 128213 new names ; 236477 cards matched by the name ; 0 battles wrong ; 2374 squads nobody could know again by an id or a name, in 1719 battles that may matter, 51 of them wrong ; 42 late looks not exact
+    ok   first look after RESUPPLY, no places: 98 of 100 exact
+      20000 battles, places known, first look after RESUPPLY: 160361 men killed, 65129 dead without a killer, 30526 went down and live, 18911 went down before they died, 52005 call-ins, 7474 vehicles whose hull came back, 3065 possessed, 3835 captured ; 123683 new ids, 129075 new names ; 0 cards matched by the name ; 0 battles wrong ; 293 squads nobody could know again by an id or a name, in 454 battles that may matter, 2 of them wrong ; 9 late looks not exact
+    ok   first look after RESUPPLY: 1999 of 2000 exact
+      1907 ms for the battles, 0 ms for one army of 1020 men
+    ok   the largest army
+    ok   pilots are never lost
+  army check OK
 unit caps: line "Bad=x" not understood (wanted <pool>=<cap>,<limit>,<unit set entries>; cap and limit 0-999, not both 0) - ignored
 unit caps: line "Zero=0,0,a" not understood (wanted <pool>=<cap>,<limit>,<unit set entries>; cap and limit 0-999, not both 0) - ignored
 unit caps: line "Neg=-1,2,a" not understood (wanted <pool>=<cap>,<limit>,<unit set entries>; cap and limit 0-999, not both 0) - ignored
@@ -43,6 +267,558 @@ unit caps: units_test.set line 4: ig_knight_paladin(ig) is in the ini pool Knigh
   unit caps mod rows (0.25): pools from rows, ini wins OK | card text OK / OK / OK / OK
   unit caps mod rows (0.25): switched-on mods from game.log OK
 ALL OK
+page test (GEM UnitHistory 0.52): cases
+  ok   a campaign opens: its army is known at once
+  ok   one shot, one burned: both are on the list the moment the page is back
+  ok   the page opens again: nothing changes
+  ok   a look 50 ms before the army is there: it is read as it comes all the same
+  ok   RESUPPLY and on to the next battle at once: 2 and 2 dead, also with the names and ids of the dead men
+  ok   an old record is put right as the page opens
+  ok   and written
+  ok   an old record is opened, the game is closed before it is put right
+  ok   the next time: the living man is off the list
+  ok   and written
+  ok   an older save is loaded: its last battle is off the record
+  ok   fought again: other dead
+  ok   a battle that is left and loaded again: its dead do not count
+  ok   nor in the next battle
+  ok   another campaign with as many battles is loaded after a battle: it does not get the dead
+  ok   and the first one again
+       (battle 3: 1 men, 1 vehicles on the list)
+  ok   a battle of one campaign, the last army seen was another one's: only the kill log counts
+  ok   the event of a page of another kind does nothing
+  ok   the list has the name he had in the army, not the one of the battle
+  ok   in the file too
+  ok   a page that is loading has no army yet: not believed
+  ok   a lost vehicle of the last session is in the army: off the list
+  ok   a man has its id: it stays on the list
+  ok   nobody comes back: all 14 men are on the list
+  ok   the first purchase has their ids and names: the list stays
+  ok   and the next battle is right
+  ok   the same once more
+  ok   the first purchase has their ids and names: the list stays
+  ok   and the next battle is right
+  ok   nobody comes back: 14 men and the Chimera
+  ok   the first purchase has their ids and names: the list stays
+  ok   and the next battle is right
+  ok   a possessed Chimera and its crew are no loss, a call-in is one, a hull that is back is none
+  ok   a call-in goes down twice, another one with his name is killed: two cards
+  ok   the battle before keeps its two
+  ok   the page opens again: the same
+  ok   the Chimera and its crew are gone, a captured tank has its id: they are on the list
+  ok   two Chimeras change their ids for the battle: the one that was shot is on the list, not the other
+  ok   of two Terminator squads one burns, nobody has a name: told by the ids of the battle
+  ok   a relic gives a free Chimera as the page comes back: the lost one and its crew stay on the list
+  ok   and it is in the army for the next battle
+  ok   the same with the other dll's hook around this one
+  ok   and it is in the army for the next battle
+  ok   the same with two clicks on the page
+  ok   a squad bought 90 ms later too
+  ok   and START at once: the dead are right
+  ok   a man comes 120 ms after another click (double click on a card): he is in the army
+  ok   a squad bought 90 ms later too
+  ok   and START at once: the dead are right
+  ok   a squad comes 20 ms after a look: looked at again at once
+  ok   nothing came: no look
+  ok   a squad came that no look has seen: no army check, the kill log alone counts
+  ok   a battle
+  ok   a battle is left, an older save loaded: the next battle has its own dead only
+  ok   a new campaign with the old name begins with an empty record
+  ok   and its first battle is right
+  ok   a battle, another campaign, back
+  ok   the battle after it is right
+  ok   a battle on file
+  ok   another program has the record's file: nothing is written
+  ok   then it is free: the record is there
+  ok   the same when it could be written
+  ok   then it is free: the record is there
+  ok   it is not free until a battle later: that one is on the record too
+  ok   the drive is full: the old file stays whole, nothing lies about
+  ok   there is room again: the battle is written
+  ok   a captured tank gets the id of the lost Chimera's wreck and is lost as well: two cards, each with its own enemy
+  ok   a captured tank is lost: one card
+  ok   knocked out twice, repaired and brought home: none
+  ok   knocked out twice and lost: one card, with the last one who did it
+  ok   one that is possessed: none
+  ok   knocked out, repaired, possessed and destroyed: none
+  ok   the same, and the game does not count it a second time: none
+  ok   nor when it has the player's tag again
+  ok   it is lost and nobody gets the kill, as a drop pod that is done: none
+  ok   the same, and the own Chimera is shot: that one only
+  ok   a Chimera with the tag of an earlier battle is lost like any other, the one possessed in this battle is not
+  ok   a tank turns and lives to the end: it is home again, with its crew
+  ok   knocked out and repaired, turned, destroyed by the player: no loss
+  ok   the same, and never knocked out before
+  ok   one of the crew went down and was bandaged, then it turned
+  ok   the same, and it lives
+  ok   it turns and burns out, nobody gets a kill
+  ok   it turns and sinks
+  ok   it turns and blows up at once
+  ok   one shot and one burned before it turns, dead in their seats: they are lost
+  ok   the same, his body is gone
+  ok   turned in an earlier battle and now again: no loss
+  ok   the same, and the first kill of the battle is the tank
+  ok   the same, destroyed as it turns, a moment after another kill
+  ok   the same, its crew first, the hull comes home
+  ok   the second time, after one was shot and one burned
+  ok   marked in an earlier battle, not turned: a man of its crew is shot
+  ok   the same: the tank is lost with two of its crew
+  ok   its crew is shot, the enemy boards it, the player destroys it: lost, and a kill for him
+  ok   the same with the marks of an earlier battle
+  ok   and it burns out in the enemy's hands
+  ok   and the enemy has it to the end: it comes home
+  ok   one of its crew turns in the Chimera, then the enemy boards it, the player destroys it: lost
+  ok   the same in a moment, and the Chimera is no loss
+  ok   turned, its crew shot, taken back and lost
+  ok   taken back and burned out
+  ok   knocked out by the player, taken back, sunk
+  ok   taken back and brought home
+  ok   taken back, then the enemy boards it, the player destroys it
+  ok   one of the crew was not in it when it turned: he is shot later
+  ok   a passenger turns with it
+  ok   a captured tank with a crew from another squad turns
+  ok   the same, and it did that in an earlier battle, too
+  ok   and its crew is shot before it burns out
+  ok   shot before they have the player's tag
+  ok   the same, marked in an earlier battle
+  ok   burned before they have it
+  ok   marked in an earlier battle and sent in late
+  ok   and not sent in at all
+  ok   two who turned shoot an ally's men: no kills of the player's
+  ok   marks of an earlier battle, its crew is shot, the enemy boards it, the player destroys it, all within a second
+  ok   own fire knocks it out, it is repaired, turns and burns out within a second
+  ok   it burns out, nobody gets the kill: lost
+  ok   own fire destroys it, and a man: both are lost, and no kill
+  ok   own fire knocks it out, it is repaired and comes home
+  ok   own fire knocks it out, it is repaired and shot: the game counts it once, nobody knows by whom
+  ok   knocked out by the enemy, repaired, burned out: he has it
+  ok   it sinks
+  ok   it sinks, and the game does not count it
+  ok   the same, knocked out before
+  ok   a drop pod, its men are out: lost for the game, no loss
+  ok   a moment before the next kill
+  ok   the gun of an armed one is shot: lost
+  ok   a Cyclops blows itself up: no loss
+  ok   and its wreck stays
+  ok   it is shot: lost
+  ok   its crew blows it up
+  ok   a moment before the next kill
+  ok   by the tags alone: a tank turns and lives to the end: it is home again, with its crew
+  ok   by the tags alone: knocked out and repaired, turned, destroyed by the player: no loss
+  ok   by the tags alone: the same, and never knocked out before
+  ok   by the tags alone: one of the crew went down and was bandaged, then it turned
+  ok   by the tags alone: the same, and it lives
+  ok   by the tags alone: it turns and burns out, nobody gets a kill
+  ok   by the tags alone: it turns and sinks
+  ok   by the tags alone: one shot and one burned before it turns, dead in their seats: they are lost
+  ok   by the tags alone: the same, his body is gone
+  ok   by the tags alone: marked in an earlier battle, not turned: a man of its crew is shot
+  ok   by the tags alone: the same: the tank is lost with two of its crew
+  ok   by the tags alone: its crew is shot, the enemy boards it, the player destroys it: lost, and a kill for him
+  ok   by the tags alone: the same with the marks of an earlier battle
+  ok   by the tags alone: and it burns out in the enemy's hands
+  ok   by the tags alone: and the enemy has it to the end: it comes home
+  ok   by the tags alone: one of its crew turns in the Chimera, then the enemy boards it, the player destroys it: lost
+  ok   by the tags alone: taken back and brought home
+  ok   by the tags alone: one of the crew was not in it when it turned: he is shot later
+  ok   by the tags alone: a passenger turns with it
+  ok   by the tags alone: a captured tank with a crew from another squad turns
+  ok   by the tags alone: shot before they have the player's tag
+  ok   by the tags alone: the same, marked in an earlier battle
+  ok   by the tags alone: burned before they have it
+  ok   by the tags alone: marked in an earlier battle and sent in late
+  ok   by the tags alone: and not sent in at all
+  ok   by the tags alone: marks of an earlier battle, its crew is shot, the enemy boards it, the player destroys it, all within a second
+  ok   by the tags alone: it burns out, nobody gets the kill: lost
+  ok   by the tags alone: own fire destroys it, and a man: both are lost, and no kill
+  ok   by the tags alone: own fire knocks it out, it is repaired and comes home
+  ok   by the tags alone: own fire knocks it out, it is repaired and shot: the game counts it once, nobody knows by whom
+  ok   by the tags alone: knocked out by the enemy, repaired, burned out: he has it
+  ok   by the tags alone: it sinks
+  ok   by the tags alone: it sinks, and the game does not count it
+  ok   by the tags alone: the same, knocked out before
+  ok   by the tags alone: a drop pod, its men are out: lost for the game, no loss
+  ok   by the tags alone: a moment before the next kill
+  ok   by the tags alone: the gun of an armed one is shot: lost
+  ok   by the tags alone: a Cyclops blows itself up: no loss
+  ok   by the tags alone: and its wreck stays
+  ok   by the tags alone: it is shot: lost
+  ok   by the tags alone: its crew blows it up
+  ok   by the tags alone: a moment before the next kill
+  ok   the kill comes before the count: the killer stays
+  ok   a unit is deleted on the page (dismissed): no battle begins
+  ok   an enemy is lost before anybody of the army is on the map: the ids of the battle are read later
+  ok   and the battle is right
+  ok   a captured tank is shot a moment after a look that found nobody, then it turns: no loss
+  ok   a man and the Chimera are shot after the homecoming: they are in the army, and the ids of the battle still count
+  ok   a man and the Chimera are shot after the homecoming: they are in the army, and the ids of the battle still count
+  ok   a call-in without a name goes down twice, another one once: a card for each
+  ok   a captured tank is lost, a captured Chimera gets the id of its wreck and comes home: the tank is on the list
+  ok   its wreck is deleted, a captured one of its kind gets the id and comes home as a squad like it: the own one is lost
+  ok   the Chimera and its crew are shot, the hull comes home: no loss
+  ok   all of them shot, one has another name in the battle: his name in the army is in the file
+  ok   a captured tank is lost, the next kill is a captured Chimera with the id of its wreck: both are on the list
+  ok   the game ends before the army of a battle is there: the next day the list is right
+  ok   it ends there twice
+  ok   another campaign is opened instead
+  ok   the next day an older save is loaded: nothing of that battle is left
+  ok   the next day another program has the record as the campaign opens, the first click is RESUPPLY
+  ok   another program has the record's file until the first battle is over: both battles are right, the one that was left is not in them
+  ok   the file can not be replaced, another campaign is opened: the battle is there all the same
+  ok   the same, the game is closed
+  ok   the new file is not whole: the old one counts
+  ok   three battles fought on another PC, two of them won: the result of the last one is not known
+  ok   both won, both lost: known
+  ok   the drive is full as a hero is bought: written later, he counts when he has fallen
+  ok   the same, another campaign is opened before that
+  ok   another program has the purchase file, the game is closed: the same
+  ok   another program has the purchase file as the campaign opens: read as soon as it can be, he still counts
+  ok   the engine turns the flag round as a battle ends: the first was an attack, the second a defence
+  ok   in the file too
+  ok   battles written up to 0.50 had it the wrong way round: put right by the ground, and once only
+  ok   an engine without the flag: by the ground
+  ok   an engine without the event: the army is known after a look
+  ok   the check comes later: his name in the army is in the file too
+  ok   the check waits until the army stands still
+  ok   then it is as right, a first look without all units is replaced
+  ok   other events, the start of a load and other pages do nothing
+  ok   a new campaign without a unit
+  ok   its first purchase
+  ok   its first battle
+  ok   ArmyCheck=0: only the kill log
+  ok   Record=0: nothing
+  ok   LostVehicles=0: only with a kill, as before 0.52
+  ok   LostVehicles=1: a vehicle that burned out is on the list
+  ok   names switched off: the one who went down and lives is still told from the dead
+the record's file in use for long
+  ok   in use as the campaign opens: battle 3, free after it, then RESUPPLY
+  ok     the same, in use until the page has loaded again (a battle that was left)
+  ok     the same, free exactly as it loads again
+  ok   the game ended before the army came, then in use: free after it, then RESUPPLY
+  ok     the same, in use until the page has loaded again
+  ok     the same, free exactly as it loads again
+  ok   in use as the campaign opens, free as the page loads again, before the army is there
+  ok   the game ended before the army came, then in use: free as the page loads again, before the army is there
+  ok   in use over one battle: this one and the next are right
+  ok   in use over two battles: the last one is right
+  ok   back while it is in use, the next battle is begun and left, free before the page is back
+  ok     the same, free after it
+  ok     no next battle
+  ok   back while it is in use, another campaign is opened, free by then
+  ok     the same, and a battle of that one
+  ok     no other campaign
+  ok   a new campaign with the name of an old one, whose file is in use until after its first battle
+  ok     the same, free in the battle
+  ok     never in use
+  ok   the old file could not be replaced, and at the next start the new one is in use
+  ok     nothing in use then
+  ok   the game ended as a record was written for the first time: the new file is empty
+  ok     it is half there
+  ok     half a new file beside a whole old one
+  ok   the game ended before the army came, opened again
+  ok   the game ended before the army came, opened again (veterans)
+  ok     RESUPPLY on another PC between
+  ok     RESUPPLY on another PC between (veterans)
+  ok     only opened on another PC between
+  ok     only opened on another PC between (veterans)
+  ok   the game ended before the army came: a dreadnought is lost, the one at home has nothing new
+  ok   the game ended before the army came: a dreadnought is lost, the one at home has a new id and a new name
+  ok   the game ended before the army came: a sniper is lost, the one at home has nothing new
+  ok   the game ended before the army came: a sniper is lost, the one at home has a new id and a new name
+  ok   the game ended before the army came: a sniper is lost, the one at home has a new id
+  ok   the game ended before the army came: a sniper is lost, the one at home has a new id and a new name
+  ok   the game ended before the army came: a sniper is lost, the one at home has a new name
+  ok   the game ended before the army came: a sniper is lost, the one at home has a new id and a new name
+  ok   an older save, and the battle is fought again
+  ok     and nobody waits for the army of the older save
+  ok   in use from the first time on: an older save, and the battle is fought again
+  ok     and nobody waits for the army of the older save
+  ok   a Windows user folder with letters of another alphabet: Plain
+  ok   a Windows user folder with letters of another alphabet: u umlaut
+  ok   a Windows user folder with letters of another alphabet: Cyrillic
+  ok   a Windows user folder with letters of another alphabet: Polish l
+  ok   a Windows user folder with letters of another alphabet: Chinese
+  ok   the ini reads as with the ANSI calls, a section longer than the buffer is cut the same
+  ok   a path in UTF-8, and one in the system's code page
+  ok   a campaign opens: its army is known at once
+  ok   one shot, one burned: both are on the list the moment the page is back
+  ok   the page opens again: nothing changes
+  ok   a look 50 ms before the army is there: it is read as it comes all the same
+  ok   RESUPPLY and on to the next battle at once: 2 and 2 dead, also with the names and ids of the dead men
+  ok   an old record is put right as the page opens
+  ok   and written
+  ok   an old record is opened, the game is closed before it is put right
+  ok   the next time: the living man is off the list
+  ok   and written
+  ok   an older save is loaded: its last battle is off the record
+  ok   fought again: other dead
+  ok   a battle that is left and loaded again: its dead do not count
+  ok   nor in the next battle
+  ok   another campaign with as many battles is loaded after a battle: it does not get the dead
+  ok   and the first one again
+       (battle 3: 1 men, 1 vehicles on the list)
+  ok   a battle of one campaign, the last army seen was another one's: only the kill log counts
+  ok   the event of a page of another kind does nothing
+  ok   the list has the name he had in the army, not the one of the battle
+  ok   in the file too
+  ok   a page that is loading has no army yet: not believed
+  ok   a lost vehicle of the last session is in the army: off the list
+  ok   a man has its id: it stays on the list
+  ok   nobody comes back: all 14 men are on the list
+  ok   the first purchase has their ids and names: the list stays
+  ok   and the next battle is right
+  ok   the same once more
+  ok   the first purchase has their ids and names: the list stays
+  ok   and the next battle is right
+  ok   nobody comes back: 14 men and the Chimera
+  ok   the first purchase has their ids and names: the list stays
+  ok   and the next battle is right
+  ok   a possessed Chimera and its crew are no loss, a call-in is one, a hull that is back is none
+  ok   a call-in goes down twice, another one with his name is killed: two cards
+  ok   the battle before keeps its two
+  ok   the page opens again: the same
+  ok   the Chimera and its crew are gone, a captured tank has its id: they are on the list
+  ok   two Chimeras change their ids for the battle: the one that was shot is on the list, not the other
+  ok   of two Terminator squads one burns, nobody has a name: told by the ids of the battle
+  ok   a relic gives a free Chimera as the page comes back: the lost one and its crew stay on the list
+  ok   and it is in the army for the next battle
+  ok   the same with the other dll's hook around this one
+  ok   and it is in the army for the next battle
+  ok   the same with two clicks on the page
+  ok   a squad bought 90 ms later too
+  ok   and START at once: the dead are right
+  ok   a man comes 120 ms after another click (double click on a card): he is in the army
+  ok   a squad bought 90 ms later too
+  ok   and START at once: the dead are right
+  ok   a squad comes 20 ms after a look: looked at again at once
+  ok   nothing came: no look
+  ok   a squad came that no look has seen: no army check, the kill log alone counts
+  ok   a battle
+  ok   a battle is left, an older save loaded: the next battle has its own dead only
+  ok   a new campaign with the old name begins with an empty record
+  ok   and its first battle is right
+  ok   a battle, another campaign, back
+  ok   the battle after it is right
+  ok   a battle on file
+  ok   another program has the record's file: nothing is written
+  ok   then it is free: the record is there
+  ok   the same when it could be written
+  ok   then it is free: the record is there
+  ok   it is not free until a battle later: that one is on the record too
+  ok   the drive is full: the old file stays whole, nothing lies about
+  ok   there is room again: the battle is written
+  ok   a captured tank gets the id of the lost Chimera's wreck and is lost as well: two cards, each with its own enemy
+  ok   a captured tank is lost: one card
+  ok   knocked out twice, repaired and brought home: none
+  ok   knocked out twice and lost: one card, with the last one who did it
+  ok   one that is possessed: none
+  ok   knocked out, repaired, possessed and destroyed: none
+  ok   the same, and the game does not count it a second time: none
+  ok   nor when it has the player's tag again
+  ok   it is lost and nobody gets the kill, as a drop pod that is done: none
+  ok   the same, and the own Chimera is shot: that one only
+  ok   a Chimera with the tag of an earlier battle is lost like any other, the one possessed in this battle is not
+  ok   a tank turns and lives to the end: it is home again, with its crew
+  ok   knocked out and repaired, turned, destroyed by the player: no loss
+  ok   the same, and never knocked out before
+  ok   one of the crew went down and was bandaged, then it turned
+  ok   the same, and it lives
+  ok   it turns and burns out, nobody gets a kill
+  ok   it turns and sinks
+  ok   it turns and blows up at once
+  ok   one shot and one burned before it turns, dead in their seats: they are lost
+  ok   the same, his body is gone
+  ok   turned in an earlier battle and now again: no loss
+  ok   the same, and the first kill of the battle is the tank
+  ok   the same, destroyed as it turns, a moment after another kill
+  ok   the same, its crew first, the hull comes home
+  ok   the second time, after one was shot and one burned
+  ok   marked in an earlier battle, not turned: a man of its crew is shot
+  ok   the same: the tank is lost with two of its crew
+  ok   its crew is shot, the enemy boards it, the player destroys it: lost, and a kill for him
+  ok   the same with the marks of an earlier battle
+  ok   and it burns out in the enemy's hands
+  ok   and the enemy has it to the end: it comes home
+  ok   one of its crew turns in the Chimera, then the enemy boards it, the player destroys it: lost
+  ok   the same in a moment, and the Chimera is no loss
+  ok   turned, its crew shot, taken back and lost
+  ok   taken back and burned out
+  ok   knocked out by the player, taken back, sunk
+  ok   taken back and brought home
+  ok   taken back, then the enemy boards it, the player destroys it
+  ok   one of the crew was not in it when it turned: he is shot later
+  ok   a passenger turns with it
+  ok   a captured tank with a crew from another squad turns
+  ok   the same, and it did that in an earlier battle, too
+  ok   and its crew is shot before it burns out
+  ok   shot before they have the player's tag
+  ok   the same, marked in an earlier battle
+  ok   burned before they have it
+  ok   marked in an earlier battle and sent in late
+  ok   and not sent in at all
+  ok   two who turned shoot an ally's men: no kills of the player's
+  ok   marks of an earlier battle, its crew is shot, the enemy boards it, the player destroys it, all within a second
+  ok   own fire knocks it out, it is repaired, turns and burns out within a second
+  ok   it burns out, nobody gets the kill: lost
+  ok   own fire destroys it, and a man: both are lost, and no kill
+  ok   own fire knocks it out, it is repaired and comes home
+  ok   own fire knocks it out, it is repaired and shot: the game counts it once, nobody knows by whom
+  ok   knocked out by the enemy, repaired, burned out: he has it
+  ok   it sinks
+  ok   it sinks, and the game does not count it
+  ok   the same, knocked out before
+  ok   a drop pod, its men are out: lost for the game, no loss
+  ok   a moment before the next kill
+  ok   the gun of an armed one is shot: lost
+  ok   a Cyclops blows itself up: no loss
+  ok   and its wreck stays
+  ok   it is shot: lost
+  ok   its crew blows it up
+  ok   a moment before the next kill
+  ok   by the tags alone: a tank turns and lives to the end: it is home again, with its crew
+  ok   by the tags alone: knocked out and repaired, turned, destroyed by the player: no loss
+  ok   by the tags alone: the same, and never knocked out before
+  ok   by the tags alone: one of the crew went down and was bandaged, then it turned
+  ok   by the tags alone: the same, and it lives
+  ok   by the tags alone: it turns and burns out, nobody gets a kill
+  ok   by the tags alone: it turns and sinks
+  ok   by the tags alone: one shot and one burned before it turns, dead in their seats: they are lost
+  ok   by the tags alone: the same, his body is gone
+  ok   by the tags alone: marked in an earlier battle, not turned: a man of its crew is shot
+  ok   by the tags alone: the same: the tank is lost with two of its crew
+  ok   by the tags alone: its crew is shot, the enemy boards it, the player destroys it: lost, and a kill for him
+  ok   by the tags alone: the same with the marks of an earlier battle
+  ok   by the tags alone: and it burns out in the enemy's hands
+  ok   by the tags alone: and the enemy has it to the end: it comes home
+  ok   by the tags alone: one of its crew turns in the Chimera, then the enemy boards it, the player destroys it: lost
+  ok   by the tags alone: taken back and brought home
+  ok   by the tags alone: one of the crew was not in it when it turned: he is shot later
+  ok   by the tags alone: a passenger turns with it
+  ok   by the tags alone: a captured tank with a crew from another squad turns
+  ok   by the tags alone: shot before they have the player's tag
+  ok   by the tags alone: the same, marked in an earlier battle
+  ok   by the tags alone: burned before they have it
+  ok   by the tags alone: marked in an earlier battle and sent in late
+  ok   by the tags alone: and not sent in at all
+  ok   by the tags alone: marks of an earlier battle, its crew is shot, the enemy boards it, the player destroys it, all within a second
+  ok   by the tags alone: it burns out, nobody gets the kill: lost
+  ok   by the tags alone: own fire destroys it, and a man: both are lost, and no kill
+  ok   by the tags alone: own fire knocks it out, it is repaired and comes home
+  ok   by the tags alone: own fire knocks it out, it is repaired and shot: the game counts it once, nobody knows by whom
+  ok   by the tags alone: knocked out by the enemy, repaired, burned out: he has it
+  ok   by the tags alone: it sinks
+  ok   by the tags alone: it sinks, and the game does not count it
+  ok   by the tags alone: the same, knocked out before
+  ok   by the tags alone: a drop pod, its men are out: lost for the game, no loss
+  ok   by the tags alone: a moment before the next kill
+  ok   by the tags alone: the gun of an armed one is shot: lost
+  ok   by the tags alone: a Cyclops blows itself up: no loss
+  ok   by the tags alone: and its wreck stays
+  ok   by the tags alone: it is shot: lost
+  ok   by the tags alone: its crew blows it up
+  ok   by the tags alone: a moment before the next kill
+  ok   the kill comes before the count: the killer stays
+  ok   a unit is deleted on the page (dismissed): no battle begins
+  ok   an enemy is lost before anybody of the army is on the map: the ids of the battle are read later
+  ok   and the battle is right
+  ok   a captured tank is shot a moment after a look that found nobody, then it turns: no loss
+  ok   a man and the Chimera are shot after the homecoming: they are in the army, and the ids of the battle still count
+  ok   a man and the Chimera are shot after the homecoming: they are in the army, and the ids of the battle still count
+  ok   a call-in without a name goes down twice, another one once: a card for each
+  ok   a captured tank is lost, a captured Chimera gets the id of its wreck and comes home: the tank is on the list
+  ok   its wreck is deleted, a captured one of its kind gets the id and comes home as a squad like it: the own one is lost
+  ok   the Chimera and its crew are shot, the hull comes home: no loss
+  ok   all of them shot, one has another name in the battle: his name in the army is in the file
+  ok   a captured tank is lost, the next kill is a captured Chimera with the id of its wreck: both are on the list
+  ok   the game ends before the army of a battle is there: the next day the list is right
+  ok   it ends there twice
+  ok   another campaign is opened instead
+  ok   the next day an older save is loaded: nothing of that battle is left
+  ok   the next day another program has the record as the campaign opens, the first click is RESUPPLY
+  ok   another program has the record's file until the first battle is over: both battles are right, the one that was left is not in them
+  ok   the file can not be replaced, another campaign is opened: the battle is there all the same
+  ok   the same, the game is closed
+  ok   the new file is not whole: the old one counts
+  ok   three battles fought on another PC, two of them won: the result of the last one is not known
+  ok   both won, both lost: known
+  ok   the drive is full as a hero is bought: written later, he counts when he has fallen
+  ok   the same, another campaign is opened before that
+  ok   another program has the purchase file, the game is closed: the same
+  ok   another program has the purchase file as the campaign opens: read as soon as it can be, he still counts
+  ok   the engine turns the flag round as a battle ends: the first was an attack, the second a defence
+  ok   in the file too
+  ok   battles written up to 0.50 had it the wrong way round: put right by the ground, and once only
+  ok   an engine without the flag: by the ground
+  ok   an engine without the event: the army is known after a look
+  ok   the check comes later: his name in the army is in the file too
+  ok   the check waits until the army stands still
+  ok   then it is as right, a first look without all units is replaced
+  ok   other events, the start of a load and other pages do nothing
+  ok   a new campaign without a unit
+  ok   its first purchase
+  ok   its first battle
+  ok   ArmyCheck=0: only the kill log
+  ok   Record=0: nothing
+  ok   LostVehicles=0: only with a kill, as before 0.52
+  ok   LostVehicles=1: a vehicle that burned out is on the list
+  ok   names switched off: the one who went down and lives is still told from the dead
+the record's file in use for long
+  ok   in use as the campaign opens: battle 3, free after it, then RESUPPLY
+  ok     the same, in use until the page has loaded again (a battle that was left)
+  ok     the same, free exactly as it loads again
+  ok   the game ended before the army came, then in use: free after it, then RESUPPLY
+  ok     the same, in use until the page has loaded again
+  ok     the same, free exactly as it loads again
+  ok   in use as the campaign opens, free as the page loads again, before the army is there
+  ok   the game ended before the army came, then in use: free as the page loads again, before the army is there
+  ok   in use over one battle: this one and the next are right
+  ok   in use over two battles: the last one is right
+  ok   back while it is in use, the next battle is begun and left, free before the page is back
+  ok     the same, free after it
+  ok     no next battle
+  ok   back while it is in use, another campaign is opened, free by then
+  ok     the same, and a battle of that one
+  ok     no other campaign
+  ok   a new campaign with the name of an old one, whose file is in use until after its first battle
+  ok     the same, free in the battle
+  ok     never in use
+  ok   the old file could not be replaced, and at the next start the new one is in use
+  ok     nothing in use then
+  ok   the game ended as a record was written for the first time: the new file is empty
+  ok     it is half there
+  ok     half a new file beside a whole old one
+  ok   the game ended before the army came, opened again
+  ok   the game ended before the army came, opened again (veterans)
+  ok     RESUPPLY on another PC between
+  ok     RESUPPLY on another PC between (veterans)
+  ok     only opened on another PC between
+  ok     only opened on another PC between (veterans)
+  ok   the game ended before the army came: a dreadnought is lost, the one at home has nothing new
+  ok   the game ended before the army came: a dreadnought is lost, the one at home has a new id and a new name
+  ok   the game ended before the army came: a sniper is lost, the one at home has nothing new
+  ok   the game ended before the army came: a sniper is lost, the one at home has a new id and a new name
+  ok   the game ended before the army came: a sniper is lost, the one at home has a new id
+  ok   the game ended before the army came: a sniper is lost, the one at home has a new id and a new name
+  ok   the game ended before the army came: a sniper is lost, the one at home has a new name
+  ok   the game ended before the army came: a sniper is lost, the one at home has a new id and a new name
+  ok   an older save, and the battle is fought again
+  ok     and nobody waits for the army of the older save
+  ok   in use from the first time on: an older save, and the battle is fought again
+  ok     and nobody waits for the army of the older save
+  ok   a Windows user folder with letters of another alphabet: Plain
+  ok   a Windows user folder with letters of another alphabet: u umlaut
+  ok   a Windows user folder with letters of another alphabet: Cyrillic
+  ok   a Windows user folder with letters of another alphabet: Polish l
+  ok   a Windows user folder with letters of another alphabet: Chinese
+  ok   the ini reads as with the ANSI calls, a section longer than the buffer is cut the same
+  ok   a path in UTF-8, and one in the system's code page
+  600 campaigns, 4953 battles: 22143 shot, 9067 burned, 3938 went down and live, 1043 hulls came back, 5406 squads lost as a whole, 224 whole armies, 295 captured (116 more lost), 1724 call-ins ; 32933 cards ; 1265 restarts, 1751 times RESUPPLY, 4248 squads bought, 636 free ones, 447 battles left (173 for an older save), 244 times the drive was full, 340 times the file was in use, 464 times the game ended before the army was there, 1636 times somebody was shot after the homecoming
+  520 vehicles turned on the player (44 not for the first time): 103 lived to the end, 202 hulls came home without a crew, 100 taken back (70 of them lost) ; 120 of a crew were outside, 98 dead in their seats, 182 men of other squads (32 as its only crew) ; 265 boarded by the enemy (104 destroyed)
+  vehicles lost or turned and gone, and nobody had the kill: 219 burned or by own fire, 203 sunk, 425 not counted by the game, 211 blown up by their crew ; 779 drop pods and 794 Cyclops used up
+  ok   everybody came home under his id of the battle
+  ok   the record of every battle against the truth (at most 1 in 5000: where nobody can tell)
+       0 of 600 campaigns with a wrong battle
+page test OK (542 checks, 0 wrong)
 D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms.exe timestamp 6AFC6D57
   ui 1 squads 1 panels 1 tags 1 stats 1 kill 1 cost 1 loc 1
   vtables: view 102F6E0 fbtn 10396B8 stext 105E568 vetp 102D650 stagep 102D978 pup 102D328 panels 102CC10 102FC60 102C0B8 102C390 102C668 squads 102E9E8
@@ -67,6 +843,9 @@ D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_
   cost: Tag 564F30 ConfigLookup D50D20 ~Tag 565010 GetCost D50820
   price line (0.48) found: buy card unit +2E8 unit CP total +3C0
   soldier name (0.19) found: GetName 99ADE0 name id 1398 delete DA1E38
+  dead flag (0.51) found: body 578 life 18 flags 174
+  loss counter (0.52) found: A75450 slot 4, player 8, unit in the event 10, owner DA8, relation A65410, the player's number 14AEF38, seat 1C0 560
+  loss counter with another dll's hook in its slot, or at its entry: found
   picture classes: plain yes, resizeable yes, clickable yes, breed / human no: ok
   clickable picture: click handler (slot 46) sends notify 7: ok
   picture button (0.34): found | class 102F3B0 click AD7660 SetResource 119230
@@ -270,7 +1049,6 @@ record: battle 25: hulls back in the army: 1 vehicles, 1 emplacements | gone for
   Terminators and Ogryns counted as men (0.44) OK
   soldier name in the record (0.19) OK
   battle back before the army (0.15): waits for it OK | empty army after 15 s OK | next battle OK | hook data kept OK | other campaign's dropped OK / OK
-  army check (0.45): lost men added once OK | wrong ids add nothing, all back adds nothing OK | pilots never lost OK
 unit caps: line "Bad=x" not understood (wanted <pool>=<cap>,<limit>,<unit set entries>; cap and limit 0-999, not both 0) - ignored
 unit caps: line "Zero=0,0,a" not understood (wanted <pool>=<cap>,<limit>,<unit set entries>; cap and limit 0-999, not both 0) - ignored
 unit caps: line "Neg=-1,2,a" not understood (wanted <pool>=<cap>,<limit>,<unit set entries>; cap and limit 0-999, not both 0) - ignored

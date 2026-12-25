@@ -417,3 +417,19 @@ Alex: "add the world column to the combat log".
 - 0.48: price line on the army page: MP + CP of the selected buy card (locked cards too), top right of the preview's 3D
   view. Ini `PriceLine`, `PricePanel`, `PriceMp`, `PriceCp`; strip `unit_cost` in MultiplayerLibraryView.xml (copy in
   `_indomitus_DLL_researchtree\mod_side`). Offline ALL OK.
+
+## 0.50 to 0.52 (Dec 22-23 2026): who fell, done right
+**Faults of 0.45 to 0.48**: the army check knew men by id and name, but the engine deals new ids and sometimes new names on the
+way into a battle, so living men went on the fallen (18 listed for 7 dead in the first battle looked at). The crew of a possessed
+vehicle counted as the player's dead, and attack / defence was the wrong way round.
+- 0.51: a man is lost when his place in his squad is empty after the battle (the engine keeps the order of squads and places). The
+  army is read as the engine hands it back, before any click on the page. Attack / defence is right, old records are put right
+  once. A record file that another program holds open is left alone and tried again, never overwritten.
+- 0.52: vehicles nobody gets the kill for (own fire, fire, water, blown up by the crew) are listed too, from the game's own loss
+  counter (slot 4 of `Scene::Stats::eCasualtyProcessor`). Whose side a unit is on comes from its owner, not from the tag `_user`.
+  Spent drop pods and Cyclops that blew themselves up are no loss. Record and ini also work when the Windows user name has
+  letters outside the PC's code page (`uh_wide.h`); before, the record was never written there.
+- Ini: `LostVehicles`, `UsedUpTag`, `UsedUp`; `AsMen` is longer (Cataphractii, Bloodcrushers, Bloodletters count as men). Ship dll + ini together.
+- **Load order**: after GEM Fauna, which hooks the same slot and expects engine code in it. The launcher loads by name, so it is.
+- Tests: `build.bat test` = self test + `uh_page_test.exe` (the dll's own source between a made-up engine and clock, 542 checks,
+  random campaigns), then the finders on the three exes. Output: `test_expected.txt`.

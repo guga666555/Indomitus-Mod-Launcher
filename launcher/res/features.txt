@@ -145,6 +145,7 @@ summary=New weapon behaviours switched on by tags in the weapon and ammo files.
 - `lock_on` on the weapon with `atgm` on its ammo: fire-and-forget missiles that keep tracking the target that was under the sight when they left.
 - `drift_<N>` on the weapon: its rounds veer off their line with a steady sideways pull.
 - `turn_<N>` and `lock_lead` on a `lock_on` weapon: its missiles turn at N degrees a second and aim at where a moving target will be; an attack order locks the ordered target even when the sight line misses it, and a lock follows the target's body, not its map position (WeaponScript 1.1.5).
+- A lock goes for the unit under the crosshair (direct control) or the ordered unit, also when the launcher's own line is blocked or runs beside it.
 - A `lock_on` weapon that also carries the tag `lock_air` is for aircraft only: a missile whose lock is the ground or a unit without the tag `air_vehicle` / `valkyrie` explodes in flight 0.1 s after launch and the firing unit gets the script event `lock_air_refused` (1.1.8, ini keys AirLockTag, AirTags, AirFuseMs).
 
 [gem_bombbay]
@@ -401,6 +402,7 @@ summary=Conquest: a combat log for your army. Every battle, every unit's kills a
 - Battle log: one row per battle with its world, the result, whether you attacked or defended, your losses, your kills and the most expensive kill.
 - The Fallen: every man and vehicle you lost, with his name, his kills, the battles he fought and what killed him. Sort by newest, kills or battles.
 - Squads: pick any squad on the page to see its battles fought, infantry and vehicle kills and its most expensive kill, with unit portraits.
+- Vehicles lost without an enemy kill (own fire, fire, water, blown up by the crew) are on the list too.
 - A vehicle whose hull you get back after the battle is not counted as lost. Ammo crates, trailers, off-map strike units and possessed vehicles are not counted as units or losses.
 - Two page sizes, so it fits a 1080p window.
 - Works in the game only; it does nothing in the editor or on a hosted server.
