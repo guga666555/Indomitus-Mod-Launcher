@@ -255,6 +255,9 @@
  *
  * 0.38 (no new patch; Alex, Dec 24 2026: ammo cache "1500,2000,3000"): AmmoAPMid = the pay at half of CacheLateGame.
  *
+ * 0.39, the result screen names what the battle won (Alex, Dec 25 2026): hk_finish notes a paid cache or a claimed relic; the Update
+ *   slot of eGUI_GameResult writes it into StaticText cl_battle_prize of GameResult.xml. Without the class or the text: no line.
+ *
  * Build: build.bat    Offline test: build.bat test <binaries\x64>
  */
 #define WIN32_LEAN_AND_MEAN
@@ -266,7 +269,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define CL_VERSION "0.38"
+#define CL_VERSION "0.39"
 #define CL_VERNUM  310
 #define CL_SECT    "CampaignLink"
 #define CL_LINKS   "Links"
@@ -3748,8 +3751,19 @@ static uint8_t *live_ses(void)
     return NULL;
 }
 
+/* 0.39: what the last battle won, for the result screen; kind is written last */
+static struct { volatile LONG kind; int pay; char e[RL_NAME]; ULONGLONG at; } g_prize;
+static void prize_note(int cond, int pay, int relic, const char *e)
+{
+    InterlockedExchange(&g_prize.kind, CD_NONE);
+    g_prize.pay = pay; g_prize.at = GetTickCount64();
+    snprintf(g_prize.e, sizeof g_prize.e, "%s", relic && e ? e : "");
+    if (relic || pay > 0) InterlockedExchange(&g_prize.kind, relic ? CD_RELIC : cond);
+}
+
 static void *hk_load(uint8_t *research, uint8_t *army, uint8_t *list)
 {
+    InterlockedExchange(&g_prize.kind, CD_NONE);
     void *r = orig_load(research, army, list);
     if (!cfg_enabled || !army) return r;
     uint8_t *ses = army - S_ARMY;
@@ -3809,8 +3823,10 @@ static void *hk_finish(uint8_t *ses, int won)
     if (cfg_enabled && ses) sup_reap(ses, "the battle");
     if (cfg_enabled && cfg_apply && ses) { g_inhook = 1; do_apply(ses, won & 0xFF); g_inhook = 0; }
     if (cfg_enabled && cfg_gar && g_gar_on && ses) gar_award(ses, won & 0xFF, games, reward, pt);
-    if (cfg_enabled && ses) cd_award(ses, won & 0xFF, cond, pt, games);                /* 0.19: a supply cache pays once */
-    if (cfg_enabled && ses) { g_inhook = 1; rl_award(ses, won & 0xFF, cond, pt, *(int32_t *)(ses + S_GAMES), rle); g_inhook = 0; }   /* 0.24 */
+    int pay = 0, claimed = 0;                                   /* 0.39 */
+    if (cfg_enabled && ses) pay = cd_award(ses, won & 0xFF, cond, pt, games);                /* 0.19: a supply cache pays once */
+    if (cfg_enabled && ses) { g_inhook = 1; claimed = rl_award(ses, won & 0xFF, cond, pt, *(int32_t *)(ses + S_GAMES), rle); g_inhook = 0; }   /* 0.24 */
+    prize_note(cond, pay, claimed, rle);
     if (cfg_enabled && ses) fo_note(ses, games, won & 0xFF, pt);
 #ifdef CL_GW
     if (cfg_enabled && ses && gw_army[0]) gw_report(gw_army, won & 0xFF, gw_diff, gw_att, games, gw_key);
@@ -4601,6 +4617,20 @@ static void cd_text(int cd, char *out, size_t cap)
     else return;
     const char *n = strstr(t, "{n}");
     if (n) snprintf(out, cap, "%.*s%d%s", (int)(n - t), t, cd == CD_AMMO ? cache_ap(g_gs_games) : cache_mp(g_gs_games), n + 3);
+    else snprintf(out, cap, "%s", t);
+}
+/* 0.39: the result screen's line ("" = nothing won) */
+static void prize_text(int kind, char *out, size_t cap)
+{
+    char t[200], v[200];
+    out[0] = 0;
+    if (kind == CD_CACHE) L("won_cache", "Supply Cache Captured: +{n} MP", t, sizeof t);
+    else if (kind == CD_AMMO) L("won_ammo", "Ammo Cache Captured: +{n} AP", t, sizeof t);
+    else if (kind == CD_RELIC) L("won_relic", "STC Recovered: {u}", t, sizeof t);
+    else return;
+    if (kind == CD_RELIC) unit_label(g_prize.e, v, sizeof v); else snprintf(v, sizeof v, "%d", g_prize.pay);
+    const char *m = strstr(t, kind == CD_RELIC ? "{u}" : "{n}");
+    if (m) snprintf(out, cap, "%.*s%s%s", (int)(m - t), t, v, m + 3);
     else snprintf(out, cap, "%s", t);
 }
 /* 0.24: the condition line of a shown world, relics included ("STC PRESENT: {u}" since 0.24c, {u} = the unit's display name) */
@@ -5711,6 +5741,24 @@ static DWORD WINAPI view_hook_later(LPVOID unused)
     } else logf_("relics: campaign page hooked after %s", GetModuleHandleA("gem_conquestui.dll") ? "GEM ConquestUI" : "20 s (no GEM ConquestUI)");
     return 0;
 }
+/* 0.39: the result screen (eGUI_GameResult, views/GameResult.xml) */
+#define PRIZE_MS 600000u                                        /* older = that screen was never opened */
+static void **V_RESULT;
+static AnyFn o_resUpdate;
+static void *hk_res_update(void *view, void *a2, void *a3, void *a4)
+{
+    void *r = o_resUpdate(view, a2, a3, a4);
+    int k = (int)g_prize.kind;
+    if (k == CD_NONE || !cfg_enabled || !view || VT(view) != V_RESULT) return r;
+    if (GetTickCount64() - g_prize.at > PRIZE_MS) { InterlockedExchange(&g_prize.kind, CD_NONE); return r; }
+    char t[400];
+    prize_text(k, t, sizeof t);
+    int ok = t[0] && ui_text(view, "cl_battle_prize", t);
+    if (ok) ui_visible(ui_child(view, "cl_battle_prize"), 1);
+    InterlockedExchange(&g_prize.kind, CD_NONE);
+    if (cfg_log) logf_("result screen: \"%s\" %s", t, ok ? "shown" : "NOT shown: no text cl_battle_prize in the layout");
+    return r;
+}
 /* both slots or none; each original is stored before its slot is swapped */
 static const char *patch_ui(void)
 {
@@ -5718,6 +5766,15 @@ static const char *patch_ui(void)
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (!vt_set(V_MAP, SL_SHOW, (void *)hk_map_show)) return "the map's show slot is not writable";
     if (!vt_set(V_MAP, SL_NOTIFY, (void *)hk_map_notify)) { vt_set(V_MAP, SL_SHOW, (void *)o_mapShow); return "the map's Notify slot is not writable"; }
+    /* 0.39: optional */
+    V_RESULT = find_vtable_rtti(".?AVeGUI_GameResult@GUI2@@");
+    if (V_RESULT && (V_RESULT[SL_FINDCHILD] != V_MAP[SL_FINDCHILD] || !in_text(V_RESULT[SL_VUPDATE]))) V_RESULT = NULL;
+    if (V_RESULT) {
+        o_resUpdate = (AnyFn)V_RESULT[SL_VUPDATE];
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        if (!vt_set(V_RESULT, SL_VUPDATE, (void *)hk_res_update)) V_RESULT = NULL;
+    }
+    logf_("result screen: %s", V_RESULT ? "hooked (cache / STC won)" : "class not recognised: no line for a cache or STC won");
     /* 0.24d: the campaign page; optional (without it the free squad still comes on the map screen) */
     if (!(V_VIEW = find_vtable_rtti(".?AVeGUI_DynamicCampaignView@GUI2@@")) || !V_VIEW[SL_VBIND] || !V_VIEW[SL_VUPDATE])
         logf_("relics: the campaign page class is not found: free squads come on the map screen only");
@@ -8081,6 +8138,20 @@ int main(int argc, char **argv)
                 c1 &= f2i(res[0] - m0) == 100 + 300 && cd_taken("point_3_1", 9);
                 m0 = res[0]; *(int32_t *)(t_ses + S_GAMES) = 7; hk_finish(t_ses, 1);
                 c1 &= f2i(res[0] - m0) == 100;
+                {   /* 0.39 */
+                    char pz[400]; int p1 = g_prize.kind == CD_NONE;                 /* the second win paid nothing */
+                    prize_note(CD_CACHE, 650, 0, "x"); prize_text((int)g_prize.kind, pz, sizeof pz); p1 &= !strcmp(pz, "Supply Cache Captured: +650 MP");
+                    prize_note(CD_AMMO, 2000, 0, ""); prize_text((int)g_prize.kind, pz, sizeof pz); p1 &= !strcmp(pz, "Ammo Cache Captured: +2000 AP");
+                    const char *tl = t_label; t_label = NULL;
+                    prize_note(CD_RELIC, 0, 1, "some_unit"); prize_text((int)g_prize.kind, pz, sizeof pz); p1 &= !strcmp(pz, "STC Recovered: some_unit");
+                    t_label = tl;
+                    prize_note(CD_RELIC, 0, 0, "some_unit"); p1 &= g_prize.kind == CD_NONE;
+                    prize_note(CD_FORT, 0, 0, ""); p1 &= g_prize.kind == CD_NONE;
+                    g_gs.ncu = 0; *(int32_t *)(t_ses + S_GAMES) = 7; hk_finish(t_ses, 0); p1 &= g_prize.kind == CD_NONE;
+                    hk_finish(t_ses, 1); p1 &= g_prize.kind == CD_CACHE && g_prize.pay == 300;
+                    hk_finish(t_ses, 1); p1 &= g_prize.kind == CD_NONE;
+                    ok(p1, "0.39: the result screen's line: cache, ammo and STC when won, nothing on a loss, a second win or a fortified world");
+                }
                 ok(c1, "supply cache: a lost battle leaves it, the first won battle pays CacheMP 300 (+ the engine's 100), a second win nothing");
                 t_gar_fresh(); gar_ensure(t_ses);
                 t_nvar = 0; gv("@cl:sync");

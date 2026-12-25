@@ -1,4 +1,6 @@
-# GEM CampaignLink 0.38
+# GEM CampaignLink 0.39
+
+0.39 (Dec 25 2026): the result screen names what the battle won: supply cache, ammo cache or relic (STC). It fills the text `cl_battle_prize` of the mod's `views\GameResult.xml` (keys `gem_cl_won_cache`, `gem_cl_won_ammo`, `gem_cl_won_relic`); without that text field nothing is shown. No new ini keys. Offline tests ALL OK, **not run in game**.
 
 0.36 to 0.38 (Dec 24 2026), `[Conditions]`. Offline tests ALL OK, **not run in game**.
 - 0.36: the supply cache pays `CacheMP=300` at the start, rising in steps of 50 to `CacheMPLate=1000` at `CacheLateGame=20` played games.

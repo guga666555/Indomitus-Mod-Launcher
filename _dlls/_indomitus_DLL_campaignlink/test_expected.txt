@@ -305,6 +305,7 @@ names: 2 shown name(s) for world type forge
   Conditions=0: none                                                             OK
   battle start: cl_cond 1 on a fortified world                                   OK
   battle start: cl_cond 2 on a supply cache                                      OK
+  0.39: the result screen's line: cache, ammo and STC when won, nothing on a loss, a second win or a fortified world OK
   supply cache: a lost battle leaves it, the first won battle pays CacheMP 300 (+ the engine's 100), a second win nothing OK
   the taken cache is kept in the store: after a reload cl_cond is 0 on that world OK
   the condition's line on the map                                                OK
@@ -372,4 +373,4 @@ the last battle's campaign session is gone: no campaign values outside a campaig
   Storms=0: no storm                                                             OK
 ALL OK
 src\gem_campaignlink.ini: Lanes=1 | short 16 lanes / 10 points normal 21 lanes / 14 points long 24 lanes / 18 points verylong 33 lanes / 22 points unlimited 18 lanes / 12 points  OK
-  Worlds: Shuffle=1 Planets=1 Names=1 | types: agri 15 maps / 48 names forge 10 maps / 48 names hive 10 maps / 48 names | short 10 points in 7 systems normal 14 points in 9 systems long 18 points in 9 systems verylong 22 points in 9 systems unlimited 12 points in 4 systems | Storms=1 Chance=12 2-3 battles FirstBattle=2 Gap=2 | Conditions=1 Chance=20 Fortified=1 SupplyCache=1 CacheMP=300  OK
+  Worlds: Shuffle=1 Planets=1 Names=1 | types: agri 15 maps / 48 names forge 10 maps / 48 names hive 10 maps / 48 names | short 10 points in 7 systems normal 14 points in 9 systems long 18 points in 9 systems verylong 22 points in 9 systems unlimited 12 points in 4 systems | Storms=1 Chance=12 2-3 battles FirstBattle=2 Gap=2 | Conditions=1 Chance=20 Fortified=1 SupplyCache=1 CacheMP=300 CacheMPLate=1000 CacheLateGame=20 AmmoChance=10 AmmoAP=1500 AmmoAPMid=2000 AmmoAPLate=3000  OK

@@ -393,6 +393,7 @@ summary=Conquest: the campaign and the battle can read and change each other.
 - 0.28: after loading an older campaign save, relics and supply caches won later than that save can be won again.
 - 0.35: a relic squad is no longer given a second time after the game is restarted or a save is loaded again; two campaigns with the same name no longer wipe each other's scouted worlds and relics; opening an older save no longer loses warp storms and invasion warnings.
 - 0.38: supply caches pay more as the campaign goes on (300 to 1000 manpower). New: ammo caches, on about one world in twelve, pay 1500 to 3000 ammo for the first battle you win there. About one world in seven holds a relic.
+- 0.39: the screen after a battle says when you won a supply cache, an ammo cache or a relic. Needs the new mod version.
 
 [gem_unithistory]
 name=UnitHistory
