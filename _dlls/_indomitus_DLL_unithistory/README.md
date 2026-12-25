@@ -429,7 +429,7 @@ vehicle counted as the player's dead, and attack / defence was the wrong way rou
   counter (slot 4 of `Scene::Stats::eCasualtyProcessor`). Whose side a unit is on comes from its owner, not from the tag `_user`.
   Spent drop pods and Cyclops that blew themselves up are no loss. Record and ini also work when the Windows user name has
   letters outside the PC's code page (`uh_wide.h`); before, the record was never written there.
-- Ini: `LostVehicles`, `UsedUpTag`, `UsedUp`; `AsMen` is longer (Cataphractii, Bloodcrushers, Bloodletters count as men). Ship dll + ini together.
+- Ini: `LostVehicles`, `UsedUpTag`, `UsedUp`; `AsMen` is longer (Cataphractii, Chaos Terminators, Possessed, Bloodcrushers, Bloodletters count as men). Ship dll + ini together.
 - **Load order**: after GEM Fauna, which hooks the same slot and expects engine code in it. The launcher loads by name, so it is.
 - Tests: `build.bat test` = self test + `uh_page_test.exe` (the dll's own source between a made-up engine and clock, 542 checks,
   random campaigns), then the finders on the three exes. Output: `test_expected.txt`.
