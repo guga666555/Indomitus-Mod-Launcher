@@ -52,6 +52,8 @@ FINAL = {
              ("IgnoreTargetTags", "no_target,forcefield"), ("MaxPerTarget", "5"), ("TargetWindowMs", "6000"), ("UnitRetryMs", "1000"),
              ("Follow", "1"), ("FollowDistance", "300"), ("Log", "1")],          # gem_melee 0.1.31
     "FaunaMelee": [("Enabled", "1"), ("Prop", "fauna_main"), ("DrawExtra", "60")],   # gem_melee 0.1.32
+    "Stare": [("Enabled", "1"), ("StareMs", "1000"), ("StepUnits", "32"), ("MaxSteps", "4"), ("RestMs", "4000"),
+              ("BusyTags", "sc_request_tag_fight_attack"), ("Vehicles", "1"), ("VehicleStareMs", "1500"), ("ClearUnits", "14")],   # gem_melee 0.1.49
     "MeleeStance": [("Enabled", "1"), ("Log", "1"), ("SkipLinked", "1"), ("DrawFromBelt", "1"), ("SkipDirectControl", "1"),
                     ("SkipTags", "tp_jetpack,hidden,melee_disabled,disable_melee,valkyrie,sensor_off"),
                     ("IgnoreTargetTags", "hidden,melee_disabled,valkyrie,sensor_off,air_vehicle"), ("DiagManual", "0"), ("HookTiming", "1"),
@@ -59,7 +61,7 @@ FINAL = {
                     ("AutoMeleeTag", "melee_infantry,melee_auto"), ("AutoMeleeAI", "1"),
                     ("MeleeAmmoTags", "melee_light,melee_heavy,medium_inf_melee_target,medium_veh_melee_target,heavy_veh_melee_target"),
                     ("DrawOnToggle", "1"), ("DrawCooldownMs", "3000"), ("DrawButton", "melee_toggle")],
-    "Charge": [("Enabled", "1"), ("Tag", "has_melee_weapon"), ("MeleeInHand", "1"), ("PlayerUnits", "1"), ("CooldownMs", "2000"),
+    "Charge": [("Enabled", "1"), ("Tag", "has_melee_weapon"), ("MeleeInHand", "1"), ("WeaponAttack", "1"), ("PlayerUnits", "1"), ("CooldownMs", "2000"),
                ("RetargetMs", "1500"), ("RefreshMs", "400"), ("SwitchRatio", "0.6"), ("ProgressUnits", "10"), ("CloseDistance", "200"),
                ("RunMode", "2"), ("MoveRefreshUnits", "40"), ("MoveRefreshFraction", "0.4"), ("MoveRefreshMaxUnits", "200"), ("Lead", "1"), ("LeadSeconds", "3"),
                ("LeadKeep", "0.5"), ("LeadRunSpeed", "120"), ("LeadMaxFraction", "0.5"), ("Smooth", "1"), ("SmoothMs", "600"),
@@ -98,6 +100,9 @@ FINAL = {
                    ("moving_speed_mps", "1.0"), ("chase_always", "1"), ("chase_run_mode", "2"),
                    ("hold_ranged_in_melee", "1"), ("hold_ranged_reach_factor", "1.0"), ("hull_melee", "1"), ("hull_melee_min_facing", "-2"),
                    ("aimer_reach", "1"),
+                   ("infantry_hull_reach_m", "1.25"),
+                   ("infantry_wide_prop", "mech_knight"),
+                   ("infantry_wide_reach_m", "4.75"),
                    ("swing_infantry", "1"),
                    ("swing_infantry_min_facing", "0.8"),
                    ("hull_melee_front_deg", "60"),
@@ -105,6 +110,7 @@ FINAL = {
                    ("hull_melee_clear_fire_line", "0"),
                    ("swing_trace", "0"),
                    ("swing_trace_anim_tag", "melee_sync_anm_is_playing"),
+                   ("player_charge_max_m", "0"), ("player_charge_melee_only", "1"), ("player_charge_diag", "300"),
                    ("chassis_halt", "1"), ("chassis_halt_tags", "chassis_halt"),
                    ("smooth_repath", "1"), ("weapon_priority", "1"),
                    ("prop_prioritize_melee", "ai_prioritize_melee"), ("prop_prioritize_ranged", "ai_prioritize_ranged")],
@@ -140,6 +146,10 @@ ADDED = {
         "control = user, the {if user_control} test); every AI-controlled human may melee: the fight-range auto-draw ([AutoDraw], 5 m)",
         "puts its melee weapon in hand and a melee weapon in hand lets it charge ([Charge]). [Zerg] (the 80 m charge) still needs its",
         "own Tag. 0 = every unit needs a stance or an AutoMeleeTag tag (0.1.24). The code default is 0: keep this key.",
+    ])],
+    ("charge", "meleeinhand"): [("WeaponAttack", [
+        "0.1.41-g8: 1 = a unit that holds its melee weapon gets the attack order on an enemy human (it strikes with the",
+        "weapon, as against vehicles and fauna), 0 = eFight, the engine's hand fight (the blow; one pair at a time)",
     ])],
     ("charge", "moverefreshfraction"): [("MoveRefreshMaxUnits", [
         "gem_melee 0.1.1 (port edit S23; Alex, Nov 21 2026: a stance marine sent in from far kept running to where the enemy had been):",
@@ -209,7 +219,13 @@ ADDED = {
         "    a target built from cylinders or spheres - carnifex, hormagaunt - had no hull at all). Parts tagged no_target and the",
         "    [PenFilter] SkipVolumes parts (ram, select) do not count. A weapon without an aimer bone measures from the unit's origin.",
         "0 = the unit's origin to the nearest box / polyhedron centre, as 0.1.34.",
-    ]), ("swing_infantry", [
+    ]), ("infantry_hull_reach_m", [
+        "gem_melee 0.1.49 (Alex, Dec 22 2026): infantry this close to a vehicle's hull (metres) has it in melee range; the engine measures to",
+        "the vehicle's centre. Needs hull_melee=1. 0 = off. Simulation: every multiplayer peer needs the same value.",
+    ]), ("infantry_wide_prop", [
+        "gem_melee 0.1.49 (Alex, Dec 22 2026): a walker with this def prop keeps infantry outside a no-walk circle wider than its legs (Knight:",
+        "radius 80 units = 4 m): infantry this close to its CENTRE (metres) has it in melee range. Empty prop or 0 = off. Same value on every peer.",
+    ]), ("infantry_wide_reach_m", []), ("swing_infantry", [
         "gem_melee 0.1.34-g1 (Gustavo: \"try to melee immediately when in range\"): 1 = against an INFANTRY target the aim status of a",
         "melee weapon is answered 'settled' too, when the target is inside the weapon's range (aimer to the target's origin), the",
         "weapon is ready and the target lies in front of the unit: it swings without waiting for the engine's aim to settle. The",
@@ -247,6 +263,18 @@ ADDED = {
     ]), ("swing_trace_anim_tag", [
         "gem_melee 0.1.34-g3: an entity tag the swing lines report as on / off at each of the three samples - the tag the mod's",
         "fauna scripts set when the melee animation starts. Read for the log only. Empty = not looked at.",
+    ]), ("player_charge_max_m", [
+        "gem_melee 0.1.41-g5 (Gustavo, Dec 18 2026: \"the fauna melee units in user_control do not chase targets even when in free",
+        "move mode\"). The player charge (0.1.40): the engine's own approach is for AI units only, so a human player's melee unit",
+        "that is not on hold position (free move or area mode) and runs no order of its own gets an approach order to its target",
+        "from the dll. player_charge_max_m = farthest target it goes after, in metres; 0 = any target the unit has (its sight",
+        "decides). 0.1.40 / 0.1.41 used 50, fixed.",
+    ]), ("player_charge_melee_only", [
+        "1 = a melee-only unit (no ranged weapon) charges even without the ai_prioritize_melee prop / tag (genestealers,",
+        "hormagaunts). 0 = only melee-priority units, as 0.1.40 / 0.1.41. Units in ranged stance (melee_hold) never charge.",
+    ]), ("player_charge_diag", [
+        "lines per process of 'player charge refused:' - a player's melee unit with a target out of reach that got no charge, and",
+        "why (hold position, its own order runs, an AI order runs, too far, ...), at most one per unit per 3 s. 0 = no such lines.",
     ]), ("chassis_halt", [
         "gem_melee 0.1.28 (Alex, Dec 1 2026: \"vehicles doing melee actions that disable their chassis still slide forwards with",
         "inertia\"): 1 = a tracked-chassis walker (dreadnought, Knight, stalk tank) whose chassis is switched off ({chassis_work 0})",
@@ -404,7 +432,7 @@ SECTION_NOTES = {
 }
 
 HEADER = [
-    "GEM Melee 0.1.48 settings: gem_melee.dll = GEM MeleeStance 0.7.42 (stance) + GEM MeleeChase 0.5.4 (chase) + GEM PenFilter 0.1.1",
+    "GEM Melee 0.1.49 settings: gem_melee.dll = GEM MeleeStance 0.7.42 (stance) + GEM MeleeChase 0.5.4 (chase) + GEM PenFilter 0.1.1",
     # Keep the release header verbatim for byte parity with 0.1.43.
     "(0.1.34-g1 .. g4, Dec 11-13 2026: sixteen keys added by hand in [meleechase] - lead_intercept.., chase_moving, moving_speed_mps,",
     " aimer_reach, swing_infantry.., hull_melee_front_deg, hull_melee_turn_first_deg, hull_melee_clear_fire_line, swing_trace.. - they are",
@@ -556,6 +584,22 @@ EXPECT_CODE_KEYS = {"stance": 80, "chase": 28, "pen": 19}
 
 
 # ------------------------------------------------------------------------------------------------------------- reading
+STARE_HEAD = ["[Stare]"]
+STARE_KEYS = [
+    ("Enabled", ["gem_melee 0.1.49 (Alex, Dec 21 2026): 1 = a unit with its melee weapon in hand that stands still for StareMs at an enemy",
+                 "it fights, with no swing, is sent to a point StepUnits from him, further round him each time."]),
+    ("StareMs", []),
+    ("StepUnits", ["distance from the enemy it steps to, world units (20 = 1 m; 20..45)"]),
+    ("MaxSteps", ["steps in a row without a swing; then the nearest other enemy within 8 m, or (none, or the player ordered this one) RestMs of rest"]),
+    ("RestMs", []),
+    ("BusyTags", ["entity tags a unit carries while its swing animation runs (at most 2): never interrupted"]),
+    ("Vehicles", ["1 = the same for a stance unit that attacks a vehicle: still for VehicleStareMs with no swing, it steps in to ClearUnits from",
+                  "the hull, then round it to where the blade reaches, and gets the attack order again."]),
+    ("VehicleStareMs", []),
+    ("ClearUnits", []),
+]
+
+
 def read_lines(path):
     with open(path, "rb") as f:
         data = f.read()
@@ -674,7 +718,17 @@ def build():
         if not port_reads("FaunaMelee", k):
             errors.append(f"[FaunaMelee] {k}: no read of it in stance.c")
         lines += ["; " + n for n in notes] + [f"{k}={want[1]}"]
-    for sec in ("core", "link", "jump", "faunamelee"):
+    lines.append("")
+    lines += STARE_HEAD                                           # gem_melee 0.1.49
+    for k, notes in STARE_KEYS:
+        want = fm["stare"].get(k.lower())
+        if want is None or want[0] != k:
+            errors.append(f"STARE_KEYS key {k}: not in the 5.1 table [Stare] (or spelt differently)")
+            continue
+        if not port_reads("Stare", k):
+            errors.append(f"[Stare] {k}: no read of it in stance.c")
+        lines += ["; " + n for n in notes] + [f"{k}={want[1]}"]
+    for sec in ("core", "link", "jump", "faunamelee", "stare"):
         for k in fm[sec]:
             used.add((sec, k))
     lines.append("")

@@ -1,4 +1,25 @@
-# GEM Melee 0.1.44
+# GEM Melee 0.1.49
+
+0.1.49 (Dec 21-22 2026, Alex; on 0.1.48): melee units that ran in and then stood at the enemy.
+- `[Stare]` (stance.c): the engine's hand fight walks to 45 units and asks for a blow; when it gets none (someone else on the ray,
+  angle, reach) it orders the same walk again for ever. A stance unit with its melee weapon in hand that stands still for StareMs
+  at the enemy it fights, with no swing, is sent to a point StepUnits from him, further round each time, then gets the fight order
+  again. After MaxSteps: the nearest other enemy within 8 m, or RestMs of rest. Never while a tag of BusyTags is on.
+- `[Stare] Vehicles`: the same at a vehicle: in to the hull first, then round it to where the blade reaches.
+- The close order of `[Charge] WeaponAttack=1` (g8) is given from 100 units instead of 200: until then the run follows the enemy.
+- `[meleechase] infantry_hull_reach_m` (melee.c): the engine measures infantry to a vehicle's CENTRE, a blade reaches 66 units, so a
+  man at a tank's hull was often out of range. Infantry this close to the hull outline counts as in range (weapon selection,
+  range, the shot's range test). Not against aircraft, not for parts more than 2 m above his feet. Needs `hull_melee=1`.
+- `[meleechase] infantry_wide_prop` / `infantry_wide_reach_m`: a walker with this def prop (the Knights: `mech_knight`) has a no-walk
+  circle wider than its legs; infantry this close to its centre counts as in range. 4.75 m = the mod's circle (radius 80 units) + 15
+  units; change the two together.
+- Simulation change: every multiplayer peer and the server need the same dll and ini.
+- Log lines: `stare:`, `stare vehicle:`, `hb stare:`, `hb stare vehicle:`, `infantry ... at the hull`.
+- New test `tools\build.py inf-hull`. `tools\qc_reference.py` (build.py imports it) was missing in the repo. `tools\make_ini.py` knows the
+  g5 / g8 keys now, so its check passes again.
+In game: editor only (Alex, Dec 22 2026), marines against infantry, tanks and a Knight. NOT tested: multiplayer, a full battle with bots.
+
+0.1.45 to 0.1.48 (Dec 21 2026): `[ShieldMelee] Enabled=1`, forcefield wearers melee and are meleed; `BlowProbe` (log only, off).
 
 0.1.44 (Dec 20 2026): merge of Guga's 0.1.41-g5 .. g8 (player charge for units under user control, the g6-g8 melee weapon /
 blow rules) and Alex's 0.1.42 / 0.1.43 (QC of Dec 16-17), both made from 0.1.41-g4. Everything of both is in; where the two

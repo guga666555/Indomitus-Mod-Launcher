@@ -1,4 +1,4 @@
-# GEM Guidance 1.1.8 — fire-and-forget lock-on + drift
+# GEM Guidance 1.1.25 — fire-and-forget lock-on + drift
 
 Module `gem_guidance.c` of **`gem_weaponscript.dll`**; settings in the `[guidance]` section of `gem_weaponscript.ini`. Shared code: `..\common\gem_common.h`. Launcher integration / install: `..\README.md`.
 
@@ -86,12 +86,13 @@ weapon is not under direct control, the lock is the entity the weapon was ordere
 
 - weapon target record `weapon+0xC8`: `+8` int type (1 = entity), `+0x18` entity*; target mode `weapon+0x208`
   (1 = direct control: the cursor point, no entity);
-- offset = aim point - entity position, zero when the aim point is over 600 units from the entity;
+- offset = aim point - entity position, zero when the aim point is over 600 units from the entity (1.1.25: only with
+  `LockIntended=0`, see there: against a driving unit the aim point lies ahead of it, and the round kept that distance);
 - found by pattern in the shooter's range gate (`cmp [rcx+8],1 / mov rax,[rcx+18h] / add rax,74h`; 1.069: game
   exe+0x82C229, editor exe+0x6A7089, server exe+0x63EDB9). Not found = the 1.1.3 behaviour, with the log line
   `weapon target record not found`.
 
-A direct-control shot still needs the crosshair on a hit volume. Log: `lock: <class> (order target) ...`.
+Until 1.1.22 a direct-control shot needed the LAUNCHER's line on a hit volume, see 1.1.23. Log: `lock: <class> (order target) ...`.
 
 ## 1.1.5: the lock follows the target's volumes
 
@@ -161,6 +162,51 @@ without the fire sequence `air-only lock-on warning OFF` and the fuse still work
 Mod use: `{on "lock_air_refused" {Damage_Report "basis" "<f(impact)><c(RED)>Incorrect lock-on target"}}` in the
 vehicle interaction block. A `lock_air` weapon on a unit without such a handler just gets no message.
 
+## 1.1.23 - 1.1.25: the unit under the crosshair (`LockIntended`)
+
+The engine finds the lock with a ray along the launcher's REAL barrel. A launcher fixed to the hull lags behind the
+crosshair, and the ray stops at whatever stands in between: the missile was then locked on a tree, on a bare point beside
+the tank, or on the wrong unit. Now, when that ray has met something else than the wanted unit:
+
+- **ordered shot** (weapon target record type 1 or 3): the ordered unit is locked, at the gunner's own aim point if that
+  lies on it, else in its middle;
+- **direct control** (mode 1, record type 2 = the exact point under the crosshair, no unit in it): the unit is looked up
+  there with the engine's own segment query (three lines through the point, both ways; up to four more looks a little
+  behind and below it, for a unit that has driven on; a prop in front of the unit wins). The crosshair on the ground, a
+  prop or a man: as before 1.1.23 (really so since 1.1.25).
+- Another unit on the launcher's line keeps the lock when the shot was ordered, when the crosshair is more than 10 degrees
+  off, or when it is the aircraft of a `lock_air` weapon.
+- The ray has met the wanted unit itself: nothing changes, byte for byte.
+
+1.1.24: the crosshair says WHICH unit. The spot under it is mostly the near edge of the unit (the camera looks down from
+the side; on a Chimera that is the thin side plate), and a missile of a `drift_1` launcher is up to 24 units off at 69 m:
+the fourth live shot of 1.1.23 flew past the tank. So at launch the round takes the first of three points that nothing covers on the
+straight line from the muzzle (ground counts): the middle of the unit, deep inside the part under the crosshair (a turret
+behind a wall), the very spot. Bench, one plated tank on open ground, shots that had no lock before: hits 58 % -> 99.6 % up to
+50 m, 54 % -> 90 % at 50-100 m, 48 % -> 68 % at 100-150 m, 38 % -> 49 % beyond.
+
+1.1.25, from the review of the two before it:
+
+- The crosshair on a man (Terminator, Ogryn, daemon; his shield and gun too) who stood up to 1.3 m beside a vehicle locked the
+  vehicle, the own ones included, because the sight ray and with it the look-up skip men. Now they are looked up as well
+  and the nearer one counts. A crewman or passenger still means his vehicle.
+- The crosshair on the ground up to 1.3 m beside a vehicle locked it. A point on the terrain now has to be on the vehicle
+  itself; the wide search is only for a point that hangs in the air because the vehicle drove on.
+- An ordered or AI shot at a unit that drives across: the launcher aims ahead of it, its ray meets nothing, and since 1.1.4 the
+  round kept that distance for its whole flight and passed in front (flight model: 74 / 177 / 251 units off at 100 m and
+  15 / 30 / 45 km/h). Now it steers at the unit (0 / 15 / 103).
+- Our own lines treat a wall as solid at its openings: the engine's search for the far side of an opening has no end check.
+
+Log: `crosshair: x y z, on a unit (...)` / `on a man` / `on a prop` / `on the ground` / `on no unit`, `lock: <class> (under the crosshair) ... (N hit
+records, first type T; the sight line met <class | nothing>, aim point x y z)`, `lock: steers at the middle of it | the part
+under the crosshair | the spot under the crosshair, x y z`.
+
+Engine facts used: weapon+0xC8 target record (+8 type 0 none / 1 entity / 2 point / 3 entity + volume, +0xC point, +0x18
+entity), weapon+0x208 mode, aimer+0x60 cached aim point, flags of the sight ray 0x106E02 (no terrain, no men), segment query
+(`_notes\rules\dll_dev.md`), the prop test behind "no men" (prop `creature`). Five patterns must be found (flags of the sight
+ray, unit test, volume test, the test for men, the one for openings), else
+`lock on the wanted unit OFF` in the log and the 1.1.22 behaviour.
+
 ## How it works
 
 Hooks:
@@ -202,6 +248,7 @@ Finders: `Bullet::Launch` via the `Invalid bullet velocity - %g` assert; `Bullet
 | `TurnMax` | 720 | 720 | largest N accepted in `turn_N` (deg/s; a bigger N is cut to this) |
 | `LeadMaxMs` | 3000 | 3000 | `lock_lead` looks at most this far ahead (ms) |
 | `SeekerCone` | 90 | 90 | a turn_N / lock_lead round whose aim point is more than this many degrees off its nose stops steering (0 = never) |
+| `LockIntended` | 1 | 1 | 1.1.23: lock the unit under the crosshair / the ordered unit when the sight ray met something else; 0 = always the first thing on that ray |
 | `AirLockTag` | lock_air | lock_air | 1.1.6: weapon tag for an air-only `lock_on` weapon |
 | `AirTags` | air_vehicle,valkyrie | air_vehicle,valkyrie | entity tags that count as aircraft (comma list, at most 8) |
 | `AirFuseMs` | 100 | 250 | an `AirLockTag` round locked on anything else blows up this long after launch (1.1.6: 1000) |

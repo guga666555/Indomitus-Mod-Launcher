@@ -56,8 +56,10 @@
 #include <stdarg.h>
 #include <time.h>
 #include <ctype.h>
+#include <io.h>
+#include "uh_wide.h"
 
-#define UH_VERSION "0.48"
+#define UH_VERSION "0.52"
 #define UH_NAME    "GEM UnitHistory"
 #define UH_SECT    "UnitHistory"
 
@@ -77,10 +79,14 @@ static char cfg_posstag[32] = "possessed";      /* 0.18: vehicle tag set by dcg/
 static char cfg_posscrew[32] = "possessed_talk"; /* 0.18: tag the possession handler puts on the crew */
 static char cfg_notemp[300] = NOTEMP_DEF;       /* 0.17: carry the emplacement tag but are supply, not guns: counted as vehicles */
 static char cfg_spawners[600] = SPAWNERS_DEF;   /* 0.16: unit set entries / defs that are call-ins, not vehicles ("*" = any run of characters) */
-#define ASMEN_DEF "sm_terminator_*,gk_terminator_*,ig_ogryn_*,bp_ogryn_*,plague_ogryn"
+#define ASMEN_DEF "sm_terminator_*,gk_terminator_*,ig_ogryn_*,bp_ogryn_*,plague_ogryn,bloodcrusher,bloodletter,bloodletter_elite"
 #define NOTLOST_DEF "*pilot*"
 static char cfg_notlost[300] = NOTLOST_DEF;     /* 0.45: men the game takes off by script (pilots leave with their aircraft): never lost by the army check */
 static int  cfg_armycheck = 1;                  /* 0.45: men gone from the army after a battle are lost, kill log or not */
+static int  cfg_lostveh = 1;                    /* 0.52: a vehicle of the army the game counts as lost is lost, also when nobody gets the kill */
+#define USEDUP_DEF "*cyclops*"
+static char cfg_usedtag[32] = "pod_spent";       /* 0.52: tag of a unit that has used itself up (a drop pod whose men are out): the game counts it as lost, it is only a loss if somebody gets the kill */
+static char cfg_usedup[300] = USEDUP_DEF;        /* 0.52: the same by name: they blow themselves up */
 static char cfg_asmen[300] = ASMEN_DEF;         /* 0.44: vehicle-class defs that are men on the log (Terminators, Ogryns), whatever squad they ride in */
 static char cfg_button[48] = "btn_unit_history", cfg_panel[48] = "unit_history", cfg_main[48] = "cm_main";
 
@@ -328,8 +334,8 @@ typedef void *(*SquadPicFn)(void *unused, void *outPath, const void *entry);
 typedef void  (*SelectPortraitFn)(void *view, void *portrait, int select);
 typedef void  (*ShowSquadFn)(void *inspector, const int32_t *squadId);
 
-enum { SL_VISCHANGED = 5, SL_VIEW_UPDATE = 20, SL_SETTEXT = 25, SL_NOTIFY = 34, SL_FINDCHILD = 60, SL_BIND = 69, SL_PANEL_DROP = 72 };
-enum { EV_ID = 0x08 };
+enum { SL_EVENT = 1, SL_VISCHANGED = 5, SL_VIEW_UPDATE = 20, SL_SETTEXT = 25, SL_NOTIFY = 34, SL_FINDCHILD = 60, SL_BIND = 69, SL_PANEL_DROP = 72 };
+enum { EV_ID = 0x08, EV_VALUE = 0x38, EV_ARMY = 0x101F };    /* 0.51: event 0x101F, value 1: the army has been loaded */
 enum { NOTIFY_ON_CLICK = 7 };
 enum { O_DLG_FLAGS = 0x48 };                            /* fixed: the visibility pattern hard-codes it */
 enum { ENT_ACTOR = 2, ENT_HUMAN = 4, ENT_VEHICLE = 8 }; /* entity flag byte */
@@ -444,6 +450,15 @@ static SquadPicFn     g_squadPic;
 
 static int g_okGuide;
 static uint32_t O_DLG_UP;                                /* 0.38: a dialog's parent */
+static int g_okEvent;                                   /* 0.51 */
+static int g_okDead; static uint32_t O_ENT_BODY, O_BODY_LIFE, O_LIFE_FLAGS;                   /* 0.51: a man's dead flag */
+/* 0.52: the game's own count of the losses, whose unit somebody is and what he sits in (find_count) */
+typedef int (*RelationFn)(const uint8_t *a, const uint8_t *b);               /* of two player numbers: 1 = enemies, 2 = the same or allies, 0 = nothing */
+static int g_okCount, g_countSlot; static void **V_COUNT; static uint8_t *g_countFn; static RelationFn g_relation; static const uint8_t *g_localNo;
+static uint32_t O_EV_UNIT, O_OWNER, O_CNT_PLAYER, O_LINK_FLAGS, O_LINK;
+enum { SL_COUNT = 4, EV_LOST = 3, EV_LEFT = 6, PLAYERS = 18, O_LINK_TO = 8 };
+/* 0.52: the player's number, -1 = not known. On the page all units are player 0's, in a battle those that were sent in are the player's own: 2, the enemy is 1, player 0 is neutral. The engine's "local player" */
+static int my_no(void) { int n = g_okCount ? *(const volatile uint8_t *)g_localNo : 0; return n && n < PLAYERS ? n : -1; }
 static int g_okUi, g_okPanels, g_okSquads, g_okTags, g_okStats, g_okKill, g_okCost, g_okMember, g_okSession, g_okRec, g_okFields;
 static int g_okPics, g_okKids, g_okBreedPic;
 
@@ -870,6 +885,45 @@ static const char *find_pname(void)
     O_HUMAN_NAMEID = o; g_humanName = (HumanNameFn)f; g_opDelete = (OpDeleteFn)del; g_okPName = 1;
     return NULL;
 }
+/* 0.51: is a man dead, as the homecoming asks it of every man of the army (exe+0x106C5F): mov rcx,[man+BODY] ; mov rax,[rcx+LIFE] ; test byte [rax+FLAGS],1 = dead ;
+   bit 2 = down */
+static const char *find_dead(void)
+{
+    g_okDead = 0;
+    uint8_t *p = sig_unique("48 8B 88 ?? ?? 00 00 48 8B 41 ?? 48 85 C0 74 ?? F6 80 ?? ?? 00 00 01 75 ?? 8B 80 ?? ?? 00 00 C1 E8 02 A8 01", "dead flag");
+    if (!p) return "not recognised";
+    uint32_t b = rd32(p + 3), f = rd32(p + 18);
+    if (b < 0x100 || b >= 0x4000 || p[10] > 0x78 || f < 0x20 || f >= 0x1000 || f != rd32(p + 27)) return "offsets not plausible";
+    O_ENT_BODY = b; O_BODY_LIFE = p[10]; O_LIFE_FLAGS = f; g_okDead = 1;
+    return NULL;
+}
+
+/* 0.52: the game counts its losses in Scene::Stats::eCasualtyProcessor, one for each of the players 0 to 17, and every one of them gets every event of a battle (exe+0xA75450). Event 3 = a unit is
+   lost, whoever did it: a man or a monster dies (eVitalityExtender::Die), a vehicle's hull breaks, burns or sinks ({stat_notify break} in vehicle-main.inc, once for a vehicle) ; event 6 = its crew
+   has blown it up ({stat_notify leave}). The function compares the owner of the unit with its player, and two players with each other. What a man sits in is read as the homecoming reads it
+   (exe+0x106DDC). All of that or nothing of it */
+static const char *find_count(void)
+{
+    g_okCount = 0;
+    if (!(V_COUNT = find_vtable_rtti(".?AVeCasualtyProcessor@Stats@Scene@@"))) return "class not found";
+    uint8_t *p = sig_unique("8B 02 48 8B DA 48 8B F9 83 F8 03 0F 85 ?? ?? ?? ?? 48 8B 72 ?? 48 8D 4C 24 20 48 81 C2 ?? ?? 00 00 E8", "loss counter");
+    if (!p) return "function not recognised";
+    uint8_t *f = p - 15, *a = scan(f, 0x130, "0F B6 8E ?? ?? 00 00 3A C1 74", NULL), *b = scan(f, 0x130, "0F B6 86 ?? ?? 00 00 38 47 ?? 75 04 FF 44 2F 0C", NULL);
+    uint8_t *c = scan(f, 0x130, "E8 ?? ?? ?? ?? 83 F8 01 75", NULL), *r = c ? rel32_target(c, 1, 5) : NULL;
+    if (!a || !b || rd32(a + 3) != rd32(b + 3) || rd32(a + 3) < 0x100 || rd32(a + 3) >= 0x4000 || b[9] > 0x40) return "owner of a unit not recognised";
+    if (!fn_is(r, "0F B6 01 44 0F B6 02 41 3A C0 75 ?? B8 02 00 00 00 C3", "relation of two players")) return "relation of two players not recognised";
+    int slot = -1;                                                        /* another dll's hook (GEM Fauna) may be in the slot */
+    for (int i = 0; i < 8 && slot < 0; i++) if (V_COUNT[i] == (void *)f) slot = i;
+    if (slot < 0 && !in_text(V_COUNT[SL_COUNT])) slot = SL_COUNT;
+    if (slot < 0) return "the function is not in its class";
+    uint8_t *l = sig_unique("41 8B 87 ?? ?? 00 00 C1 E8 1C A8 01 74 ?? 49 8B 87 ?? ?? 00 00 48 8B 48 08 F6 41 ?? 08 74", "what a man sits in");
+    if (!l || l[27] != O_ENT_FLAGS || rd32(l + 3) < 0x40 || rd32(l + 17) < 0x100) return "what a man sits in not recognised";
+    uint8_t *n = sig_unique("0F B6 05 ?? ?? ?? ?? 88 01 48 8B C1 C3", "the player's number"); const uint8_t *no = n ? rel32_target(n, 3, 7) : NULL;
+    if (!no || !in_data(no)) return "the player's number not recognised";
+    O_EV_UNIT = p[20]; O_OWNER = rd32(a + 3); O_CNT_PLAYER = b[9]; O_LINK_FLAGS = rd32(l + 3); O_LINK = rd32(l + 17);
+    g_countFn = f; g_countSlot = slot; g_relation = (RelationFn)r; g_localNo = no; g_okCount = 1;
+    return NULL;
+}
 
 static const char *find_pics(void)
 {
@@ -1039,6 +1093,11 @@ static int find_all(uint8_t *base)
     if (g_okSession) { if ((e = find_attack())) logf_("attack / defence: %s (the battle log then shows no mission type)", e); else g_okAttack = 1; }
     if (g_okSquads) { if ((e = find_rec())) logf_("squad records: %s (the page then shows no squad names / slots)", e); else g_okRec = 1; }
     if ((e = find_pics())) logf_("pictures: %s (the page then shows no portraits or flags)", e); else g_okPics = 1;
+    {   /* 0.51: the view's Event: cmp dword [rdx+8],101F ... cmp dword [rdx+38],1. Another dll's hook may be in the slot */
+        uint8_t *ev = g_okUi ? sig_unique("40 57 48 83 EC 20 81 7A 08 1F 10 00 00 48 8B F9 74 ?? 48 83 C4 20 5F E9 ?? ?? ?? ?? 83 7A 38 01 0F 85", "campaign view event") : NULL;
+        g_okEvent = ev && ((uint8_t *)V_VIEW[SL_EVENT] == ev || !in_text(V_VIEW[SL_EVENT]));
+        if (!g_okEvent) logf_("campaign view event: not recognised (the army check waits until the army stands still)");
+    }
     if ((e = find_panels())) logf_("campaign panels: %s (the panel then follows the selection only on page events)", e); else g_okPanels = 1;
     if ((e = find_tags())) logf_("entity tags: %s", e); else g_okTags = 1;
     if ((e = find_kill())) logf_("kill credit: %s", e); else g_okKill = 1;
@@ -1049,6 +1108,8 @@ static int find_all(uint8_t *base)
     g_okRpCost = 0;                                     /* 0.48 */
     if (g_okCost) { if ((e = find_rpcost())) logf_("unit price line: %s (the army page then shows no price for the selected card)", e); else g_okRpCost = 1; }
     if ((e = find_pname())) logf_("soldier names: %s (the fallen are then shown without their own name)", e);
+    if ((e = find_dead())) logf_("dead flag: %s (a man who died in his seat before his vehicle was possessed is then not on the list)", e);
+    if ((e = find_count())) logf_("loss counter: %s (a vehicle lost without a kill is then listed when its wreck is seen, and only the tags say who went over to the enemy)", e);   /* 0.52 */
     return 1;
 }
 
@@ -1118,14 +1179,19 @@ static void hist_tag(Hist *h, const char *t, size_t n)
 
 static int container_ok(const uint8_t *c) { return *(const uint8_t *const *)(c + TC_SELF_A) == c && *(const uint8_t *const *)(c + TC_SELF_B) == c; }
 
+static int container_range(const uint8_t *c, const uint8_t **b, const uint8_t **e)       /* 0 = not readable */
+{
+    if (!container_ok(c)) return 0;
+    *b = *(uint8_t *const *)(c + TC_VEC_BEG); *e = *(uint8_t *const *)(c + TC_VEC_END);
+    return *b && *e >= *b && (size_t)(*e - *b) <= 4096 * TAG_SIZE && (size_t)(*e - *b) % TAG_SIZE == 0;
+}
 /* walks a TagContainer; *has (optional) = it holds the tag `want` */
 static void container_hist(const uint8_t *c, Hist *h, const char *want, int *has)
 {
+    const uint8_t *b, *e;
     if (h) memset(h, 0, sizeof *h);
     if (has) *has = 0;
-    if (!container_ok(c)) return;
-    const uint8_t *b = *(uint8_t *const *)(c + TC_VEC_BEG), *e = *(uint8_t *const *)(c + TC_VEC_END);
-    if (!b || e < b || (size_t)(e - b) > 4096 * TAG_SIZE || (size_t)(e - b) % TAG_SIZE) return;
+    if (!container_range(c, &b, &e)) return;
     size_t wl = want ? strlen(want) : 0;
     for (const uint8_t *t = b; t < e; t += TAG_SIZE) {
         const MsString *s = (const MsString *)(t + TAG_STR);
@@ -1142,6 +1208,20 @@ static int has_tag(const uint8_t *unit, const char *tag)
     int has = 0;
     if (g_okTags && unit && tag[0]) container_hist(unit + o_tags, NULL, tag, &has);
     return has;
+}
+
+/* 0.51: whose unit is it, by its tags, in one walk */
+enum { TG_USER = 1, TG_POSS = 2, TG_CREW = 4, TG_WRECK = 8, TG_SUNK = 16, TG_USED = 32, TG_MARKS = 6 };   /* the player's, a possessed vehicle, one of its crew, destroyed ; 0.52: burning or sunk, never brought home (the homecoming empties its place, exe+0x106CA5) ; has used itself up */
+static int side_tags(const uint8_t *unit)
+{
+    const char *const w[6] = { cfg_usertag, cfg_posstag, cfg_posscrew, "destroyed", "no_scavenge", cfg_usedtag };
+    const uint8_t *b, *e; int r = 0;
+    if (!g_okTags || !unit || !container_range(unit + o_tags, &b, &e)) return 0;
+    for (const uint8_t *t = b; t < e; t += TAG_SIZE) {
+        const MsString *s = (const MsString *)(t + TAG_STR); const char *x = ms_text(s, 200);
+        for (int i = 0; x && s->size && i < 6; i++) if (s->size == strlen(w[i]) && !memcmp(x, w[i], s->size)) r |= 1 << i;
+    }
+    return r;
 }
 
 static size_t tag_count(const uint8_t *c) { return (size_t)(*(uint8_t *const *)(c + TC_VEC_END) - *(uint8_t *const *)(c + TC_VEC_BEG)) / TAG_SIZE; }
@@ -1241,21 +1321,29 @@ static const char *lore(const char *text);
 /* 0.5: battle record. The engine keeps no history, so the dll keeps one file per campaign */
 /* ------------------------------------------------------------------------------------ */
 #define MAX_BAT  256
-#define MAX_FALL 1024
-#define ACC_FALL 160
+#define MAX_FALL 8192                                        /* 0.51: was 1024: a long campaign lost its first dead */
+#define ACC_FALL 1024                                        /* 0.51: was 160 */
+#define SQD_MAX  1024                                        /* squads in an army */
+#define PLC_MAX  8192                                        /* the places in them */
+#define NOBODY   0xFFFFFFFFu                                 /* a place with nobody in it */
+#define EMPTIED  0xFFFFFFFEu                                 /* 0.51: a place the engine has emptied in the battle */
 #define WORLD_MAX_ 48
 typedef struct { int n, won, check, men0, men1, veh0, veh1, kinf, kveh, ground0, ground1, bestCost; char bestType; char bestName[NAME_MAX_]; long long at;
                  char world[WORLD_MAX_]; int fm, fv, fe; char kind; } Battle;   /* 0.23: kind = 'a' the user attacked, 'd' defended, 0 not known */
 /* 0.10: the world it was fought on ("" = not known); 0.16: men / vehicles / emplacements lost by the kill log (-1 = not on file: count the f lines) */
 #define PNAME_MAX_ 64                                        /* 0.19: a soldier's own name ("" = not known) */
+typedef struct { short sq, pl, nsq; uint32_t id; int no; short np; } Seat;   /* 0.51: place in the army: number of the squad in the list, place in it ; squads in the list, 0 = not known ; the id in the battle ; no = the place in the list of all places, np = the places of his squad (kill hook only) */
 typedef struct { int n, kills, battles; char type, ktype; char name[NAME_MAX_], killer[NAME_MAX_];
-                 char squad[NAME_MAX_], pic[64], pname[PNAME_MAX_]; uint32_t mid; } Fallen;   /* 0.21: mid = a lost vehicle's member id in its squad while the army has not been looked at since (0 = settled) */
-/* 0.6: squad = unit set entry of his squad, pic = his breed's portrait name ("-" = not known) */
+                 char squad[NAME_MAX_], pic[64], pname[PNAME_MAX_]; uint32_t mid; Seat seat; } Fallen;   /* 0.21: mid = a lost vehicle's member id in its squad while the army has not been looked at since (0 = settled) */
+/* 0.6: squad = unit set entry of his squad, pic = his breed's portrait name ("-" = not known) ; 0.51: seat = as the kill hook saw it, not in the file */
 typedef struct { int valid, games, won, men, veh, ground, points, kinf, kveh; char name[UH_CAMP_MAX];
                  int squads, unres, emp; char kind; } Snap;      /* 0.23: kind = 'a' / 'd' from the session's attacking flag, 0 not known */
 /* Snap: the army and campaign as last seen on the page; 0.15: squads, and members listed whose unit is not there (yet); neither is kept in the file */
 typedef struct { int calls, kinf, kveh, bestCost; char bestType; char bestName[NAME_MAX_]; int nf; Fallen f[ACC_FALL];
-                 char owner[UH_CAMP_MAX]; int lm, lv, le; } Acc;                      /* collected by the kill hook during a battle; 0.15: owner = the campaign it was fought in */
+                 char owner[UH_CAMP_MAX]; int games, lm, lv, le;      /* collected by the kill hook during a battle; 0.15: owner = the campaign it was fought in ; 0.51: games = the battles fought before it */
+                 int nsq, npl; char off[PLC_MAX]; uint32_t bid[PLC_MAX];      /* 0.51: the army of nsq squads with npl places: off = who stood in this place went over to the enemy (possessed) ; bid = his id in the battle, NOBODY = not known, EMPTIED */
+                 char via[PLC_MAX], mark[PLC_MAX], done[PLC_MAX]; uint32_t seen[PLC_MAX]; } Acc;   /* 0.52: via = a man of the army
+                     turned in this vehicle ; mark = it has the possessed tag while it is the player's: 1 since seen, 2 = for a second and more: from an earlier time ; done = it has its card, or never needs one */
 
 static Battle g_bat[MAX_BAT];   static int g_nbat;
 static Fallen g_fall[MAX_FALL]; static int g_nfall;
@@ -1310,21 +1398,36 @@ static void fall_push(const Fallen *f)
     if (g_nfall == MAX_FALL) { memmove(g_fall, g_fall + 1, sizeof g_fall[0] * (MAX_FALL - 1)); g_nfall--; }
     g_fall[g_nfall++] = *f;
 }
-/* the campaign's record: battles, the fallen and the army as last seen; an unreadable line is skipped */
-static void store_load(const char *campaign)
+/* 0.51: what a battle was, by the ground: a victory that takes some was an attack, a defeat that costs some a defence. For the battles written up
+   to 0.50: they had it the wrong way round (observe_core), 17 of 17 in the records of Dec 22 2026 */
+static char kind_by_ground(const Battle *b)
 {
-    char line[512];
-    g_nbat = g_nfall = 0; memset(&g_last, 0, sizeof g_last);
+    if (b->won < 0 || (b->ground0 <= 0 && b->ground1 <= 0)) return 0;
+    return b->won ? (b->ground1 > b->ground0 ? 'a' : 'd') : b->ground1 < b->ground0 ? 'd' : 'a';
+}
+/* the campaign's record: battles, the fallen and the army as last seen; an unreadable line is skipped.
+   0 = the file is there but can not be read now (0.51: it was taken for a new campaign, and the next write took all of it away) */
+static int g_rdOf;                                                        /* 0.51: the battle whose army had not been seen yet when the record was written, 0 = none (pend_line) */
+static void pend_line(const char *line);
+static void pend_save(FILE *f, const char *campaign);
+static int g_recOld;                                                      /* 0.50: the record was written by 0.45 to 0.49 (cards_fix) */
+static int store_load(const char *campaign)
+{
+    char line[512]; int ver = 0, major = 0;
+    g_nbat = g_nfall = g_recOld = g_rdOf = 0; memset(&g_last, 0, sizeof g_last);
     FILE *f = uh_store_open(g_storeDir, campaign);
-    if (!f) return;
+    if (!f) return !uh_store_there(g_storeDir, campaign);
     while (fgets(line, sizeof line, f)) {
         Battle b; Fallen fl; Snap sn; char wtok[WORLD_MAX_];
         memset(&b, 0, sizeof b); memset(&fl, 0, sizeof fl); memset(&sn, 0, sizeof sn); wtok[0] = 0; b.fm = b.fv = b.fe = -1;
-        if (line[0] == 's' && sscanf(line, "s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d", &sn.games, &sn.won, &sn.men, &sn.veh, &sn.ground, &sn.points, &sn.kinf, &sn.kveh) == 8) {
+        if (line[0] == 'v' && sscanf(line, "v\t%*d\t" UH_NAME " %d.%d", &major, &ver) == 2) { if (major) ver = 1000; g_recOld = ver >= 45 && ver <= 49; }
+        else if (line[0] == 'o' && line[1] == '\t') g_recOld = 1;          /* 0.51 */
+        else if (line[0] == 's' && sscanf(line, "s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d", &sn.games, &sn.won, &sn.men, &sn.veh, &sn.ground, &sn.points, &sn.kinf, &sn.kveh) == 8) {
             sn.valid = 1; strncpy(sn.name, campaign, sizeof sn.name - 1); g_last = sn;
         } else if (line[0] == 'b' && sscanf(line, "b\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%lld\t%d\t%c\t%95s\t%47s\t%d\t%d\t%d\t%c", &b.n, &b.won, &b.check, &b.men0, &b.men1, &b.veh0,
                    &b.veh1, &b.kinf, &b.kveh, &b.ground0, &b.ground1, &b.at, &b.bestCost, &b.bestType, b.bestName, wtok, &b.fm, &b.fv, &b.fe, &b.kind) >= 15) {
             if (b.kind != 'a' && b.kind != 'd') b.kind = 0;                /* lines up to 0.22 end after the losses */
+            if (ver < 51) b.kind = kind_by_ground(&b);                    /* 0.51 */
             world_untok(wtok, b.world);                                   /* lines up to 0.9 end after the best kill, up to 0.15 after the world */
             if (b.fm < 0 || b.fv < 0 || b.fe < 0) b.fm = b.fv = b.fe = -1;
             bat_push(&b);
@@ -1336,9 +1439,12 @@ static void store_load(const char *campaign)
                 pname_untok(ptok, fl.pname);
                 fall_push(&fl);
             }
-        }
+        } else pend_line(line);
     }
+    int bad = ferror(f);
     fclose(f);
+    if (bad) { g_nbat = g_nfall = g_recOld = g_rdOf = 0; memset(&g_last, 0, sizeof g_last); }
+    return !bad;
 }
 static int store_save(const char *campaign)
 {
@@ -1348,7 +1454,8 @@ static int store_save(const char *campaign)
     snprintf(tmp, sizeof tmp, "%s.new", path);
     FILE *f = fopen(tmp, "w");
     if (!f) return 0;
-    fprintf(f, "v\t1\t" UH_NAME " " UH_VERSION " battle record: s = the army as last seen, b = a battle, f = a man or vehicle lost\n");
+    fprintf(f, "v\t1\t" UH_NAME " %s battle record: s = the army as last seen, b = a battle, f = a man or vehicle lost\n", UH_VERSION);
+    if (g_recOld) fputs("o\tthe fallen are from an older version and still to be looked at\n", f);   /* 0.51: cards_fix is still to come */
     fprintf(f, "s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", g_last.games, g_last.won, g_last.men, g_last.veh, g_last.ground, g_last.points, g_last.kinf, g_last.kveh);
     for (int i = 0; i < g_nbat; i++) {
         const Battle *b = &g_bat[i];
@@ -1369,20 +1476,18 @@ static int store_save(const char *campaign)
         if (fl->mid) fprintf(f, "\t%x", fl->mid);                        /* 0.21: only while the hull check is still to come */
         fputc('\n', f);
     }
-    int ok = !ferror(f);
-    fclose(f);
-    if (ok) ok = MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING) != 0;
-    return ok;
+    pend_save(f, campaign);
+    return uh_store_close(f, tmp, path);
 }
 
 /* kill hook side. 0.15: what it collects belongs to the campaign open when the battle began; data left from another one is dropped here,
    not when the page looks at a campaign (that look threw a whole battle's losses away: the page comes back from a battle with an
-   empty session first) */
+   empty session first). 0.51: and to the battle after so many */
 static void acc_begin(void)                                               /* g_accLock held */
 {
-    if (g_acc.calls && !strcmp(g_acc.owner, g_storeName)) return;
+    if (g_acc.calls && g_acc.games == g_last.games && !strcmp(g_acc.owner, g_storeName)) return;
     memset(&g_acc, 0, sizeof g_acc);
-    memcpy(g_acc.owner, g_storeName, sizeof g_acc.owner);
+    memcpy(g_acc.owner, g_storeName, sizeof g_acc.owner); g_acc.games = g_last.games;
 }
 static void acc_kill(char type, int cost, const char *name)
 {
@@ -1393,15 +1498,82 @@ static void acc_kill(char type, int cost, const char *name)
     if (cost > g_acc.bestCost) { g_acc.bestCost = cost; g_acc.bestType = type; strncpy(g_acc.bestName, name, NAME_MAX_ - 1); g_acc.bestName[NAME_MAX_ - 1] = 0; }
     LeaveCriticalSection(&g_accLock);
 }
+/* 0.51: a look at the army in the battle: under which id everybody is there (a place that is empty once stays empty: the engine empties a
+   place as the unit is deleted: nobody comes home there, and somebody else can have the id one day), and who went over to the enemy. side: 0 = the player's, 1 = went over, 2 = nobody can say (he is
+   dead, or not there): as it was ; 0.52, when the owners are known (side_by_owner): 3 = a vehicle of the player's with the possessed tag, 4 = one with it that is the enemy's, 5 = the same, and it had
+   the tag before the battle. The tag stays for good, so it can be from an earlier time, and then it is not enough: it turned if a man of the army turned in it, else the enemy has boarded it.
+   hull = the place of the vehicle where the man of this place sits and has turned, -1 = none, NULL = the owners are not known.
+   Another number of squads or places: the battle is over (the homecoming gives a captured vehicle a squad of its own), nothing changes any more */
+static void acc_look(int nsq, int npl, const uint32_t *id, const char *side, const short *hull, uint32_t now)
+{
+    EnterCriticalSection(&g_accLock);
+    acc_begin();
+    g_acc.calls++;
+    if (!g_acc.nsq) { g_acc.nsq = nsq; g_acc.npl = npl; memset(g_acc.off, 0, sizeof g_acc.off); memset(g_acc.bid, 0xFF, sizeof g_acc.bid); }
+    if (g_acc.nsq == nsq && g_acc.npl == npl) {
+        for (int i = 0; i < npl; i++) { if (side[i] < 2) g_acc.off[i] = side[i]; if (g_acc.bid[i] == NOBODY) g_acc.bid[i] = id[i]; else if (id[i] == NOBODY) g_acc.bid[i] = EMPTIED; }
+        for (int i = 0; i < npl; i++) if (hull && hull[i] >= 0) {         /* 0.52 */
+            char *m = &g_acc.mark[i];
+            if (side[hull[i]] != 3) { if (*m != 2) g_acc.via[hull[i]] = 1; }
+            else if (!*m) { *m = 1; g_acc.seen[i] = now; } else if (now - g_acc.seen[i] >= 1000) *m = 2;       /* the vehicle was taken back, he is dead in it: he says nothing more */
+        }
+        for (int i = 0; i < npl; i++) {
+            char *m = &g_acc.mark[i];
+            if (side[i] == 0) g_acc.via[i] = *m = 0;
+            else if (side[i] == 3) { g_acc.off[i] = g_acc.via[i] = 0; if (!*m) { *m = 1; g_acc.seen[i] = now; } else if (now - g_acc.seen[i] >= 1000) *m = 2; }
+            else if (side[i] > 3) g_acc.off[i] = g_acc.via[i] || (side[i] == 4 && *m != 2);
+        }
+    }
+    LeaveCriticalSection(&g_accLock);
+}
+static void acc_over(const Seat *s, const char *name)
+{
+    EnterCriticalSection(&g_accLock);
+    if (s->nsq && s->nsq == g_acc.nsq && s->no < g_acc.npl) g_acc.off[s->no] = 1;      /* his card goes with that when the battle is written (observe_core) */
+    for (int i = g_acc.nf - 1; i >= 0 && !s->nsq && s->id; i--) {         /* a captured vehicle has no place: by its id */
+        Fallen *f = &g_acc.f[i];
+        if (f->seat.nsq || f->seat.id != s->id || strcmp(f->name, name)) continue;
+        if (f->type == 'v') g_acc.lv--; else if (f->type == 'e') g_acc.le--; else g_acc.lm--;
+        memmove(f, f + 1, sizeof *f * (size_t)(--g_acc.nf - i));
+    }
+    LeaveCriticalSection(&g_accLock);
+}
+static int acc_is_over(const Seat *s)                                     /* 0.52: as the last look has it */
+{
+    EnterCriticalSection(&g_accLock);
+    int r = s->nsq && s->nsq == g_acc.nsq && s->no < g_acc.npl && g_acc.off[s->no];
+    LeaveCriticalSection(&g_accLock);
+    return r;
+}
+static int acc_done(int no, int set)                                      /* 0.52: this vehicle needs no card: it has one, went over, is a call-in */
+{
+    EnterCriticalSection(&g_accLock);
+    int r = no >= g_acc.npl || g_acc.done[no] || g_acc.off[no];
+    if (set && no < g_acc.npl) g_acc.done[no] = 1;
+    LeaveCriticalSection(&g_accLock);
+    return r;
+}
 static void acc_seen(void) { EnterCriticalSection(&g_accLock); acc_begin(); g_acc.calls++; LeaveCriticalSection(&g_accLock); }
-static void acc_fallen_n(char type, const char *name, int kills, int battles, char ktype, const char *killer, const char *squad, const char *pic, const char *pname, uint32_t mid)
+static void acc_fallen_n(char type, const char *name, int kills, int battles, char ktype, const char *killer, const char *squad, const char *pic, const char *pname, uint32_t mid, const Seat *seat)
 {
     EnterCriticalSection(&g_accLock);
     acc_begin();
     g_acc.calls++;
     if (type == 'h') mid = 0;
-    for (int i = 0; mid && i < g_acc.nf; i++)                             /* 0.21: one hull is one loss, however often it is killed in a battle */
-        if (g_acc.f[i].mid == mid) { LeaveCriticalSection(&g_accLock); return; }
+    static const Seat none;
+    if (!seat) seat = &none;
+    if (seat->nsq && g_acc.nsq && seat->nsq != g_acc.nsq) { LeaveCriticalSection(&g_accLock); return; }     /* 0.51: the battle is over (acc_look): he is home already */
+    if (seat->nsq && seat->no < g_acc.npl) { g_acc.off[seat->no] = 0; g_acc.done[seat->no] = 1; }      /* 0.51: he is a loss, so he is the player's */
+    /* 0.21: one hull is one loss, however often it is killed in a battle ; 0.51: by the last one, as with the men ; the same one = the same place and id,
+       in no squad the same id and breed: a captured one can have the id of a wreck that is gone (after 60000 steps of the simulation, some 20 minutes,
+       the engine gives it again) */
+    for (int i = 0; mid && i < g_acc.nf; i++)
+        if (g_acc.f[i].mid == mid && !g_acc.f[i].seat.nsq == !seat->nsq && g_acc.f[i].seat.sq == seat->sq && g_acc.f[i].seat.pl == seat->pl && (seat->nsq || !strcmp(g_acc.f[i].name, name))) {
+            Fallen *f = &g_acc.f[i];
+            if (ktype != '-') { f->kills = kills; f->ktype = ktype; memset(f->killer, 0, sizeof f->killer); strncpy(f->killer, killer, NAME_MAX_ - 1); }      /* 0.52: a loss without a killer says nothing new */
+            LeaveCriticalSection(&g_accLock);
+            return;
+        }
     if (type == 'v') g_acc.lv++; else if (type == 'e') g_acc.le++; else g_acc.lm++;                         /* 0.16: counted past the cap of the cards */
     if (g_acc.nf < ACC_FALL) {
         Fallen *f = &g_acc.f[g_acc.nf++];
@@ -1409,18 +1581,29 @@ static void acc_fallen_n(char type, const char *name, int kills, int battles, ch
         f->type = type; f->kills = kills; f->battles = battles; f->ktype = ktype;
         strncpy(f->name, name, NAME_MAX_ - 1); strncpy(f->killer, killer, NAME_MAX_ - 1);
         strncpy(f->squad, squad, NAME_MAX_ - 1); strncpy(f->pic, pic, sizeof f->pic - 1); strncpy(f->pname, pname, sizeof f->pname - 1);
-        f->mid = mid;
+        f->mid = mid; f->seat = *seat;                                    /* 0.51 */
     }
     LeaveCriticalSection(&g_accLock);
 }
 static void acc_fallen(char type, const char *name, int kills, int battles, char ktype, const char *killer, const char *squad, const char *pic)
 {
-    acc_fallen_n(type, name, kills, battles, ktype, killer, squad, pic, "", 0);
+    acc_fallen_n(type, name, kills, battles, ktype, killer, squad, pic, "", 0, NULL);
 }
 
 /* the page side: compares the army / campaign now with the last look. Returns 0 = nothing new, 1 = the record changed,
    3 = a battle was added, 4 = kill hook data of a battle left without a result was dropped (page bound again, same battle count).
    atBind: the page was just (re)bound. */
+static int g_nOff, g_nBid; static char g_off[PLC_MAX]; static uint32_t g_bid[PLC_MAX];   /* 0.51: Acc's nsq, npl, off and bid of the last battle, for the army check */
+static int acc_drop(const char *campaign)                                 /* 1 = there was something of this campaign */
+{
+    int any;
+    EnterCriticalSection(&g_accLock);
+    any = g_acc.calls && !strcmp(g_acc.owner, campaign);
+    if (any) memset(&g_acc, 0, sizeof g_acc);
+    LeaveCriticalSection(&g_accLock);
+    return any;
+}
+static Acc g_hAcc;                                                        /* the kill log of the battle that came back while the record could not be read: the next battle empties g_acc */
 static int observe_core(const Snap *cur, long long now, int atBind)
 {
     int ch = 0;
@@ -1430,33 +1613,44 @@ static int observe_core(const Snap *cur, long long now, int atBind)
         for (int i = 0; i < g_nbat; i++) if (g_bat[i].n <= cur->games) g_bat[k++] = g_bat[i];
         g_nbat = k; k = 0;
         for (int i = 0; i < g_nfall; i++) if (g_fall[i].n <= cur->games) g_fall[k++] = g_fall[i];
-        g_nfall = k; ch = 1;
+        g_nfall = k; ch = acc_drop(cur->name) ? 5 : 1;                    /* 0.51: a battle that was left before it: its dead were on the next one's list */
     } else if (cur->games > g_last.games) {
         static Acc a;                                                     /* page side only (one thread) */
-        EnterCriticalSection(&g_accLock); a = g_acc; memset(&g_acc, 0, sizeof g_acc); LeaveCriticalSection(&g_accLock);
-        if (strcmp(a.owner, cur->name)) memset(&a, 0, sizeof a);          /* 0.15: collected in another campaign */
+        if (g_hAcc.calls && g_hAcc.games == cur->games - 1 && !strcmp(g_hAcc.owner, cur->name)) { a = g_hAcc; g_hAcc.calls = 0; acc_drop(cur->name); }
+        else { EnterCriticalSection(&g_accLock); a = g_acc; memset(&g_acc, 0, sizeof g_acc); LeaveCriticalSection(&g_accLock); }
+        if (strcmp(a.owner, cur->name) || a.games != cur->games - 1) memset(&a, 0, sizeof a);          /* 0.15: collected in another campaign ; 0.51: in another battle */
+        g_nOff = a.nsq; memcpy(g_off, a.off, sizeof g_off); g_nBid = a.npl; memcpy(g_bid, a.bid, sizeof g_bid);
         Battle b; memset(&b, 0, sizeof b);
-        b.n = cur->games; b.won = cur->won > g_last.won; b.at = now; b.kind = cur->kind;
+        int gap = cur->games - g_last.games, w = cur->won - g_last.won;   /* 0.51: the record can be battles behind (the saves are in the Steam cloud, it is on this PC) */
+        b.n = cur->games; b.won = w <= 0 ? 0 : w >= gap ? 1 : -1; b.at = now;     /* -1 = some of them won, some lost: not known */
         b.men0 = g_last.men; b.men1 = cur->men; b.veh0 = g_last.veh; b.veh1 = cur->veh; b.ground0 = g_last.ground; b.ground1 = cur->ground;
         b.check = a.calls ? 2 : 4;                                        /* 2 = seen live by the kill hook, 4 = worked out from the counters */
         b.kinf = a.calls ? a.kinf : (cur->kinf > g_last.kinf ? cur->kinf - g_last.kinf : 0);
         b.kveh = a.calls ? a.kveh : (cur->kveh > g_last.kveh ? cur->kveh - g_last.kveh : 0);
         b.bestCost = a.bestCost; b.bestType = a.bestType; memcpy(b.bestName, a.bestName, NAME_MAX_);
-        b.fm = a.lm; b.fv = a.lv; b.fe = a.le;                                         /* 0.16: the losses are the kill log's, nothing else */
+        b.fm = a.lm; b.fv = a.lv; b.fe = a.le;                                         /* who was seen to be lost ; the army check comes after it */
+        /* 0.51: as a battle ends the engine counts it and turns the flag round (exe+0xF87C1): what the page reads now is the next one's */
+        b.kind = cur->kind == 'a' ? 'd' : cur->kind == 'd' ? 'a' : kind_by_ground(&b);
+        for (int i = 0; i < a.nf; i++) {
+            Fallen *f = &a.f[i];
+            if (f->seat.nsq && f->seat.nsq == a.nsq && f->seat.no < a.npl && a.off[f->seat.no]) {     /* 0.51: he went down, was up again and then went over to the enemy: a loss after that takes the mark off */
+                if (f->type == 'v') b.fv--; else if (f->type == 'e') b.fe--; else b.fm--;
+                continue;
+            }
+            f->n = b.n; fall_push(f);
+        }
         bat_push(&b);
-        for (int i = 0; i < a.nf; i++) { a.f[i].n = b.n; fall_push(&a.f[i]); }
         ch = 3;
-    } else if (atBind) {
-        EnterCriticalSection(&g_accLock); if (g_acc.calls && !strcmp(g_acc.owner, cur->name)) { memset(&g_acc, 0, sizeof g_acc); ch = 4; } LeaveCriticalSection(&g_accLock);
-    }
+    } else if (atBind && acc_drop(cur->name)) ch = 4;
     if (!(ch & 1) && (cur->won != g_last.won || cur->men != g_last.men || cur->veh != g_last.veh || cur->ground != g_last.ground || cur->points != g_last.points ||
                       cur->kinf != g_last.kinf || cur->kveh != g_last.kveh)) ch |= 1;
     g_last = *cur; g_last.valid = 1;
     return ch;
 }
-/* 0.16 (Alex, Dec 10 2026): a loss is a death in the kill log. A unit the army no longer has and the log does not hold was deleted
+/* 0.16 (Alex, Dec 10 2026): a loss is a death seen in the battle. A unit the army no longer has and nobody saw die was deleted
    by script (a call-in used up, an aircraft back at base) and is no loss: the army's size before / after is not compared any more
-   (it also read wrong: the game refills the army on the way back). Battles written before 0.16 count their f lines. */
+   (it also read wrong: the game refills the army on the way back). 0.45: men who are gone are lost (army check) ; 0.52: a vehicle needs
+   no killer, only the game's word that it is lost. Battles written before 0.16 count their f lines. */
 static void lost_in(const Battle *b, int *men, int *veh, int *emp)
 {
     if (b->fm >= 0 && b->fv >= 0 && b->fe >= 0) { *men = b->fm; *veh = b->fv; *emp = b->fe; return; }
@@ -1472,37 +1666,234 @@ static void lost_total(int *men, int *veh, int *emp)
     for (int i = 0; i < g_nbat; i++) { int m, v, e; lost_in(&g_bat[i], &m, &v, &e); *men += m; *veh += v; *emp += e; }
 }
 
-/* 0.45 (Alex, Dec 19 2026: "IF THEY DIED, THEY GO ON"): a man who was in the army before a battle and is in no squad after it is lost,
-   also when the kill hook did not see him die (no killing unit: fire, the world; left behind in a retreat). Men only: vehicles keep the
-   hull check. Seen Dec 19 2026: a Terminator Apothecary, a Tactical Terminator and a Stormtrooper (world burn) died, the kill log held none. */
+/* 0.45 (Alex, Dec 19 2026: "IF THEY DIED, THEY GO ON"): a man who was in the army before a battle and is not in it after it is lost,
+   also when the kill hook did not see him die (fire, the world and the own side give no kill credit; left behind in a retreat). Men only:
+   a vehicle needs the game's word that it is lost (0.52, before that a kill), and its hull must be gone (0.21). Seen Dec 19 2026: a Terminator Apothecary, a Tactical Terminator and a
+   Stormtrooper (world burn) died, the kill log held none.
+   0.51: who is gone is read off the places. The engine keeps the order of the squads and every unit's place in its squad: the place of a dead
+   man is empty, a squad lost as a whole is not in the list, captured vehicles come at the end (exe+0x106B60, 0x107690, 0x108FB0 ; the same in
+   the saves of 5 battles, Dec 22 2026). Ids and names do not tell who somebody is (0.45 to 0.49 went by the id, 0.50 by the name): when a battle
+   starts, a unit whose id the map has already gets another one, often one that somebody else had on the page (22 of 116 there, 2 of the 13 vehicles),
+   and a man another name if one of his nation there has it ; and the new men of RESUPPLY often get the ids and names of the dead. On the way home
+   nobody's id changes (109 of 109): so the kill log notes the ids of all places in the battle, and the place of everybody who goes down, and the
+   army is read the moment the engine has loaded it, before any click (hk_view_event). */
 #define PRE_MAX 1024
-typedef struct { uint32_t id; int kills, battles; char name[NAME_MAX_], squad[NAME_MAX_], pic[64], pname[PNAME_MAX_]; } PreMan;
-static PreMan g_pre[PRE_MAX]; static int g_npre, g_preGames = -1; static char g_preCamp[UH_CAMP_MAX];
+typedef struct { uint32_t id; int kills, battles, sq; char name[NAME_MAX_], squad[NAME_MAX_], pic[64], pname[PNAME_MAX_]; } PreMan;   /* sq = his squad's number in the list */
+typedef struct { uint32_t id; int battles; short man; char kind, off; } Plc;   /* a place in a squad: NOBODY = empty ; man = his number in the list of men, -1 = none the check knows ; kind 'h' a man, 'v' anything else, 0 = the unit is not there ; off = it, or he, has a mark of possession */
+typedef struct { char unit[NAME_MAX_]; int p0, np; } Sqd;                 /* the unit set entry's own name ; its places in the list of places */
+typedef struct { int men, sq, pl; PreMan m[PRE_MAX]; Sqd s[SQD_MAX]; Plc p[PLC_MAX]; } Army;
+static Army g_pre, g_aft;                                                 /* before the battle ; as it came back */
+static int g_preGames = -1; static char g_preCamp[UH_CAMP_MAX];
 static int not_lost(const char *name) { return in_list(cfg_notlost, name); }
-static int pre_has(const uint32_t *now, int nnow, uint32_t id) { for (int k = 0; k < nnow; k++) if (now[k] == id) return 1; return 0; }
-/* now = member ids in the army after battle b. Returns the cards added; -1 = no man of before is there (ids read wrong): nothing added */
-static int army_lost_core(Battle *b, const uint32_t *now, int nnow)
+
+/* how much says that squad j of the army now is squad i of before, place by place, for everybody who is there now. The id of the battle is as good as
+   proof, both ways (after RESUPPLY only for somebody with a battle more) ; without it (no kill in the battle: nobody looked) it is the odds: the
+   page's id is kept by 8 of 10, a name by 19 of 20. In a place that was emptied in the battle nobody can be.
+   card = the number + 1 of a place's card in the kill log, 0 = none ; it has the id of the battle, too.
+   SQ_BAD = it can not be: another kind, a man of another breed in a man's place. Much less for somebody in an empty place or a battle count that
+   does not go on (only when no new men can be there: !refill): a hull without a crew never outweighs that, so it is a captured one */
+#define SQ_BAD (-32000)
+#define SQ_ODD 10000
+static int has_men(const Army *n, int j) { int r = 0; for (int k = 0; k < n->s[j].np; k++) r |= n->p[n->s[j].p0 + k].kind == 'h'; return r; }
+static int sq_proof(const Army *a, int i, const Army *n, int j, int refill, const short *card)
 {
-    static unsigned char used[MAX_FALL];
-    int matched = 0, miss = 0, added = 0, nf0 = g_nfall;
-    for (int i = 0; i < g_npre; i++) { if (pre_has(now, nnow, g_pre[i].id)) matched++; else miss++; }
-    if (!miss) return 0;
-    if (!matched) return -1;
-    memset(used, 0, sizeof used);
-    for (int i = 0; i < g_npre; i++) {
-        const PreMan *p = &g_pre[i];
-        if (pre_has(now, nnow, p->id)) continue;
-        int seen = 0;                                                     /* the kill hook has him: one card each */
-        for (int k = 0; k < nf0 && !seen; k++)
-            if (!used[k] && g_fall[k].n == b->n && g_fall[k].type == 'h' && !strcmp(g_fall[k].name, p->name) && !strcmp(g_fall[k].squad, p->squad)) used[k] = seen = 1;
-        if (seen) continue;
+    const Sqd *s = &a->s[i], *t = &n->s[j]; int r = 0, odd = 0, ids = g_nOff == a->sq && g_nBid == a->pl;
+    if (s->np != t->np || strcmp(s->unit, t->unit)) return SQ_BAD;
+    for (int k = 0; k < s->np; k++) {
+        const Plc *p = &a->p[s->p0 + k], *q = &n->p[t->p0 + k]; int d = card[s->p0 + k];
+        if (q->id == NOBODY) continue;
+        if (p->id == NOBODY) { odd |= !refill; continue; }
+        if (p->kind && q->kind && p->kind != q->kind) return SQ_BAD;
+        uint32_t bid = refill && q->battles != p->battles + 1 ? NOBODY : ids && g_bid[s->p0 + k] != NOBODY ? g_bid[s->p0 + k] : d ? g_fall[d - 1].seat.id : NOBODY;
+        r += bid != NOBODY ? (bid == q->id ? 60 : -60) : p->id == q->id ? 9 : -5;
+        odd |= !refill && q->kind && (q->battles < p->battles || q->battles > p->battles + 1);
+        if (p->man < 0 || q->man < 0) continue;
+        const PreMan *x = &a->m[p->man], *y = &n->m[q->man];
+        if (strcmp(x->name, y->name)) return SQ_BAD;
+        if (x->pname[0] && y->pname[0]) r += !strcmp(x->pname, y->pname) ? 11 : -10;
+    }
+    return (r > 5000 ? 5000 : r < -5000 ? -5000 : r) - (odd ? SQ_ODD : 0);
+}
+/* to[i] = the squad of now that squad i of before is (-1 = lost as a whole), of[j] the other way round (-1 = new). The order is kept, so of all ways
+   to pair the two lists in order it is the one with the most squads with men that have a partner (nobody else can have men), and of these the
+   one for which most says ; a hull without a crew is more likely one of before than a captured one (SQ_HULL). v[i][j] = the best for the squads
+   from i and from j on */
+#define SQ_HULL 14
+static void sq_match(const Army *a, const Army *n, int refill, const short *card, short *to, short *of)
+{
+    static short pf[SQD_MAX][SQD_MAX]; static unsigned char way[SQD_MAX][SQD_MAX]; static long long v[2][SQD_MAX + 1]; static char men[SQD_MAX];
+    for (int i = 0; i < a->sq; i++) to[i] = -1;
+    for (int j = 0; j < n->sq; j++) { of[j] = -1; men[j] = (char)has_men(n, j); }
+    memset(v, 0, sizeof v);
+    for (int i = a->sq - 1; i >= 0; i--) {
+        long long *w = v[i & 1], *u = v[~i & 1];
+        for (int j = n->sq - 1; j >= 0; j--) {
+            int p = pf[i][j] = (short)sq_proof(a, i, n, j, refill, card);
+            w[j] = u[j]; way[i][j] = 1;
+            if (w[j + 1] > w[j]) { w[j] = w[j + 1]; way[i][j] = 2; }
+            long long m = u[j + 1] + (men[j] ? 1LL << 42 : SQ_HULL) + p;
+            if (p != SQ_BAD && m >= w[j]) { w[j] = m; way[i][j] = 0; }
+        }
+    }
+    for (int i = 0, j = 0; i < a->sq && j < n->sq; ) {
+        if (!way[i][j]) { to[i] = (short)j; of[j] = (short)i; }
+        int k = way[i][j]; i += k != 2; j += k != 1;
+    }
+    for (int j = 0; j < n->sq; j++) {                                     /* men who are known, but not where the order has them: not seen so far */
+        int hit = -1;
+        for (int i = 0; men[j] && of[j] < 0 && i < a->sq; i++) if (to[i] < 0 && pf[i][j] > 8 && (hit < 0 || pf[i][j] > pf[hit][j])) hit = i;
+        if (hit >= 0) { to[hit] = (short)j; of[j] = (short)hit; }
+    }
+}
+/* the place in the army of before that the kill log noted for this card, -1 = not known */
+static int seat_of(const Army *a, const Fallen *f)
+{
+    if (!f->seat.nsq || f->seat.nsq != a->sq || f->seat.sq >= a->sq || f->seat.pl >= a->s[f->seat.sq].np) return -1;
+    int k = a->s[f->seat.sq].p0 + f->seat.pl; const Plc *p = &a->p[k];
+    if (p->id == NOBODY || p->kind != (f->type == 'h' ? 'h' : 'v')) return -1;
+    return p->man >= 0 && strcmp(a->m[p->man].name, f->name) ? -1 : k;
+}
+
+/* the army before battle b (g_pre) against the army that came back (g_aft). Afterwards every man of before whose place is empty has one card,
+   under the name he had in the army, and nobody else of the army has one: lost men the kill log does not hold get a card, cards of men who live
+   (they went down and were bandaged) and second cards of one man go (*back). Cards of men who were in no squad (call-ins) stay. Who went over to the
+   enemy (g_off) is no loss. A lost vehicle's member id becomes the one its place has now (hulls_core).
+   refill = the army was not read as it was loaded, new men may stand in the places of the dead: a battle count never falls, and in a squad that
+   was in the battle everybody who lives has one more. *byname = cards without a place, matched by the name.
+   Returns the cards added; -1 = this is not the army of before: nothing changed */
+static int g_idSame, g_idOther, g_over;                                   /* 0.51: for the log: who came home under his id of the battle, and who under another one or to an emptied place (nobody, by all that is known) ; who went over to the enemy and did not come home */
+static int army_lost_core(Battle *b, int refill, int *back, int *byname)
+{
+    static short to[SQD_MAX], of[SQD_MAX], his[PRE_MAX], card[MAX_FALL]; static int now[PRE_MAX]; static uint32_t at[PLC_MAX]; static unsigned char gone[MAX_FALL], had[PLC_MAX]; static short dead[PLC_MAX];
+    const Army *a = &g_pre, *n = &g_aft; const int marks = g_nOff == a->sq && g_nBid == a->pl;
+    int nc = 0, known = 0, strange = 0, added = 0, cards = 0, m = 0;
+    *back = *byname = 0;
+    memset(dead, 0, sizeof dead);                                         /* the places the kill log has a card for */
+    for (int k = 0; k < g_nfall; k++) if (g_fall[k].n == b->n) { int st = seat_of(a, &g_fall[k]); if (st >= 0) dead[st] = (short)(k + 1); }
+    sq_match(a, n, refill, dead, to, of);
+    for (int j = 0; j < n->sq; j++) {
+        int men = 0;
+        for (int k = 0; k < n->s[j].np; k++) men |= n->p[n->s[j].p0 + k].man >= 0;
+        if (men) { if (of[j] >= 0) known++; else strange++; }
+    }
+    if (strange && !known) return -1;
+    g_idSame = g_idOther = g_over = 0;
+    for (int i = 0; i < a->sq && marks; i++) for (int k = 0; to[i] >= 0 && k < a->s[i].np; k++) {
+        uint32_t x = g_bid[a->s[i].p0 + k], y = n->p[n->s[to[i]].p0 + k].id;
+        if (x != NOBODY && y != NOBODY) { if (x == y) g_idSame++; else g_idOther++; }
+    }
+    for (int i = 0; i < a->sq; i++) {                                     /* at: the id at his place now, NOBODY = gone ; now: his number in the army now, -1 = there, his unit not, -2 = gone, -3 = went over to the enemy */
+        const Sqd *s = &a->s[i]; const Plc *p = &a->p[s->p0], *q = to[i] >= 0 ? &n->p[n->s[to[i]].p0] : NULL; int fought = 0;
+        for (int k = 0; q && refill && k < s->np; k++) fought |= dead[s->p0 + k] || (p[k].id != NOBODY && q[k].id != NOBODY && q[k].kind && q[k].battles == p[k].battles + 1);
+        for (int k = 0; k < s->np; k++) {
+            uint32_t id = q && p[k].id != NOBODY ? q[k].id : NOBODY;
+            if (id != NOBODY && refill && q[k].kind && (q[k].battles < p[k].battles || (fought && q[k].battles != p[k].battles + 1))) id = NOBODY;
+            at[s->p0 + k] = id;
+            int over = id == NOBODY && p[k].id != NOBODY && marks && g_off[s->p0 + k];
+            g_over += over;
+            if (p[k].man >= 0) now[p[k].man] = over ? -3 : id == NOBODY ? -2 : q[k].man;
+        }
+    }
+    memset(gone, 0, sizeof gone); memset(had, 0, sizeof had);
+    for (int i = 0; i < a->men; i++) his[i] = -1;
+    for (int k = 0; k < g_nfall; k++) {
+        if (g_fall[k].n != b->n) continue;
+        if (g_fall[k].type == 'h') { card[nc++] = (short)k; continue; }
+        int st = g_fall[k].mid ? seat_of(a, &g_fall[k]) : -1;
+        if (st >= 0) g_fall[k].mid = at[st];
+    }
+    int over = b->fm - nc;                                                /* the kill log counts past the cap of its cards */
+    for (int c = nc - 1; c >= 0; c--) {                                   /* whose card is it? By the place: he lives, or he went down before and this is not his last card - or it is his */
+        int st = seat_of(a, &g_fall[card[c]]);
+        if (st < 0) { *byname += strcmp(g_fall[card[c]].squad, "-") != 0; continue; }
+        if (at[st] != NOBODY || had[st]) gone[card[c]] = 1;
+        else if (a->p[st].man >= 0) his[a->p[st].man] = card[c];
+        had[st] = 1; card[c] = -1;
+    }
+    /* without a place: 0 a second card of one man (his name and his id), 1 a dead man's name and squad, 2 the name of a man who
+       was in the battle and lives, 3 a dead man's name, 4 his breed, squad and battles, 5 breed and squad, 6 breed and battles, 7 his breed */
+    for (int step = 0; step < 8; step++)
+        for (int c = 0; c < nc; c++) {
+            if (card[c] < 0) continue;
+            const Fallen *f = &g_fall[card[c]]; int hit = -1, off = 0, in = strcmp(f->squad, "-") != 0;
+            if (step && !in) continue;                                    /* in no squad: a call-in */
+            if (step == 0) {
+                /* by the id if it is known: a body is deleted and its name is free again, the next man of a call-in gets it ; and a man without a name
+                   (his nation's list was used up) went down twice as well. Terminators and daemons go down once */
+                for (int d = c + 1; d < nc && (f->pname[0] || (f->seat.id && !is_asman(f->name))) && !off; d++) {
+                    const Fallen *g = card[d] >= 0 ? &g_fall[card[d]] : NULL;
+                    off = g && !strcmp(f->pname, g->pname) && !strcmp(f->name, g->name) && in == (strcmp(g->squad, "-") != 0)
+                       && ((f->pname[0] && (!f->seat.id || !g->seat.id)) || f->seat.id == g->seat.id);
+                }
+            } else for (int i = 0; i < a->men && hit < 0 && !off; i++) {
+                const PreMan *p = &a->m[i];
+                if (strcmp(p->name, f->name)) continue;
+                if (step == 2) { off = in && now[i] >= 0 && f->pname[0] && !strcmp(f->pname, n->m[now[i]].pname) && n->m[now[i]].battles != p->battles; continue; }
+                if (now[i] != -2 || his[i] >= 0) continue;
+                int nm = f->pname[0] && !strcmp(f->pname, p->pname), sq = in && !strcmp(f->squad, p->squad), bt = in && f->battles == p->battles;
+                if (step == 1 ? nm && sq : step == 3 ? nm : step == 4 ? sq && bt : step == 5 ? sq : step == 6 ? bt : in) hit = i;
+            }
+            if (off) gone[card[c]] = 1;
+            if (hit >= 0) his[hit] = card[c];
+            if (off || hit >= 0) card[c] = -1;
+        }
+    for (int c = 0; c < nc; c++)                                          /* nobody of the army is missing for it: he lives */
+        if (card[c] >= 0 && strcmp(g_fall[card[c]].squad, "-") && !not_lost(g_fall[card[c]].name) && !is_spawner(g_fall[card[c]].name)) gone[card[c]] = 1;
+    for (int i = 0; i < a->men; i++)
+        if (his[i] >= 0) {
+            if (a->m[i].pname[0]) memcpy(g_fall[his[i]].pname, a->m[i].pname, PNAME_MAX_);
+            if (strcmp(a->m[i].squad, "-")) memcpy(g_fall[his[i]].squad, a->m[i].squad, NAME_MAX_);
+        }
+    for (int k = 0; k < g_nfall; k++) {
+        const Fallen *f = &g_fall[k];
+        if (gone[k]) {
+            VLOG(200, "record: battle %d: man %s \"%s\" (squad %s) went down but lives, or is on the list twice - card taken off", b->n, f->name, f->pname, f->squad);
+            (*back)++;
+            continue;
+        }
+        cards += f->n == b->n && f->type == 'h';
+        if (k != m) g_fall[m] = *f;
+        m++;
+    }
+    g_nfall = m;
+    for (int i = 0; i < a->men; i++) {
+        const PreMan *p = &a->m[i];
+        if (now[i] != -2 || his[i] >= 0) continue;
         Fallen fl; memset(&fl, 0, sizeof fl);
         fl.n = b->n; fl.type = 'h'; fl.kills = p->kills; fl.battles = p->battles; fl.ktype = '-'; strcpy(fl.killer, "-");
         memcpy(fl.name, p->name, NAME_MAX_); memcpy(fl.squad, p->squad, NAME_MAX_); memcpy(fl.pic, p->pic, sizeof fl.pic); memcpy(fl.pname, p->pname, PNAME_MAX_);
         fall_push(&fl); added++;
-        if (b->fm >= 0) b->fm++;
     }
+    if (b->fm >= 0) b->fm = cards + added + (over > added ? over - added : 0);
     return added;
+}
+/* 0.50: records written by 0.45 to 0.49 can hold living men and dead ones twice (see above). Once per such record: the army check's cards
+   (no killer) go if the man has a card with a killer from the same battle, or if a man of his name in the army now, or one who died later, has been
+   in more battles than were fought since: he was there, so he lived (0.51: a new man of his name can not have so many) */
+static int cards_fix(const PreMan *now, int nnow)
+{
+    int n = 0, out = 0;
+    for (int k = 0; k < g_nfall; k++) {
+        Fallen f = g_fall[k]; int bad = 0;
+        if (f.type == 'h' && f.ktype == '-' && f.pname[0]) {
+            for (int i = 0; i < nnow && !bad; i++)
+                bad = !strcmp(f.name, now[i].name) && !strcmp(f.pname, now[i].pname) && now[i].battles > f.battles && now[i].battles > g_last.games - f.n;
+            for (int i = 0; i < g_nfall && !bad; i++) {
+                const Fallen *o = &g_fall[i];
+                if (o->type != 'h' || strcmp(f.name, o->name) || strcmp(f.pname, o->pname)) continue;
+                bad = o->n == f.n ? o->ktype != '-' : o->n > f.n && o->battles > f.battles && o->battles >= o->n - f.n;
+            }
+        }
+        if (bad) {
+            VLOG(200, "record: battle %d: man %s \"%s\" (squad %s) was put on the fallen by mistake - taken off", f.n, f.name, f.pname, f.squad);
+            for (int i = 0; i < g_nbat; i++) if (g_bat[i].n == f.n && g_bat[i].fm > 0) g_bat[i].fm--;
+            out++;
+            continue;
+        }
+        g_fall[n++] = f;
+    }
+    g_nfall = n;
+    return out;
 }
 
 /* 0.21 (Alex, Dec 11 2026): a vehicle or emplacement the kill log holds whose hull is still in the army after the battle is no loss
@@ -1799,7 +2190,7 @@ static void breed_pic(const uint8_t *human, char *out, size_t cap)
     }
     memcpy(out, t, ms->size); out[ms->size] = 0;
 }
-static void squad_token_of(const uint8_t *unit, char *out, size_t cap, uint32_t *mid);
+static void squad_token_of(const uint8_t *unit, char *out, size_t cap, uint32_t *mid, Seat *seat);
 /* 0.19: the soldier's own name through the engine ("" when he has none): plain text, no control characters, cut at a whole character */
 static void soldier_name(const uint8_t *human, char *out, size_t cap)
 {
@@ -1825,7 +2216,69 @@ static void soldier_name(const uint8_t *human, char *out, size_t cap)
     }
     if (s.cap > 15 && s.cap < 0xFF0 && s.u.ptr && !IsBadReadPtr(s.u.ptr, 1)) g_opDelete((void *)s.u.ptr, s.cap + 1);
 }
-static int squad_possessed(const uint8_t *unit);
+static int side_of(const uint8_t *a, int sq, int pl, int nsq, int alive);
+static void squads_look(int now);
+/* 0.52: the number of its owner says whose unit it is: it is the enemy's from the moment somebody turns or a vehicle is boarded. me = the player's number */
+static int is_foe(const uint8_t *u, int me)
+{
+    uint8_t a = (uint8_t)me, b = U8(u, O_OWNER);
+    return b < PLAYERS && g_relation(&a, &b) == 1;
+}
+/* did this unit go over to the enemy ? (0.18, Alex, Dec 10 2026: a possessed vehicle and its crew are off the page: no loss; killing them is a kill like any other.) A vehicle of the army that is the
+   enemy's can have been boarded as well (dcg/user_error then takes the player's tag): a loss of his army, and his kill, too. The player's tag alone says nothing: the men who turned get it back
+   (0.52 ; dcg/players_units gives it to everybody who is not the computer's). look = the army is looked at first */
+static int went_over(const uint8_t *u, const Seat *s, int look)
+{
+    int t = side_tags(u), me = my_no();
+    if (s->nsq && look && (me < 0 || is_foe(u, me))) squads_look(1);
+    if (me < 0) return side_of(u, s->sq, s->pl, s->nsq, 0) == 1;
+    if (!is_foe(u, me)) return 0;
+    if (!s->nsq) return (t & TG_MARKS) != 0;                              /* in no squad: a captured one, else just an enemy */
+    return (U8(u, O_ENT_FLAGS) & ENT_HUMAN) || acc_is_over(s);            /* nothing else makes a man the enemy's */
+}
+/* one of the player's units went down: its card. killer NULL = nobody gets the kill, or not yet (0.52) */
+static void loss_card(const uint8_t *victim, const uint8_t *killer, char ty, const char *low, const char *sq, uint32_t mid, const Seat *seat, int battles, int foe)
+{
+    char kt = '-', kn[NAME_MAX_] = "-", pic[64];
+    if (killer) unit_token(killer, &kt, kn);
+    breed_pic(victim, pic, sizeof pic);
+    if (ty == 'v' && is_asman(low)) ty = 'h';                             /* 0.44: a Terminator is a man, also in a deep strike squad */
+    if (ty == 'h' && !killer) { if (seat->nsq) acc_done(seat->no, 1); return; }        /* 0.52: the army check finds the men */
+    if (ty == 'v' && (is_spawner(low) || is_spawner(sq))) {               /* 0.16: a call-in, not a vehicle */
+        acc_seen();
+        if (seat->nsq) acc_done(seat->no, 1);
+        VLOG(60, "loss: %s (squad %s) is a spawner - not counted", low, sq);
+        return;
+    }
+    if (ty == 'v' && has_tag(victim, cfg_emptag) && !not_emp(low) && !not_emp(sq)) ty = 'e';            /* 0.16: a gun, mortar or weapon stand; 0.17: not a crate / trailer */
+    const uint8_t *st = PTR(victim, O_STATS);
+    char pn[PNAME_MAX_]; pn[0] = 0;
+    if (ty == 'h' && (U8(victim, O_ENT_FLAGS) & ENT_HUMAN)) soldier_name(victim, pn, sizeof pn);       /* 0.44: never on a vehicle-class man */
+    acc_fallen_n(ty, low, st ? I32(st, STAT_INF) + I32(st, STAT_VEH) : 0, battles, kt, kn, sq, pic, pn, mid, seat);
+    VLOG(200, "loss: %s %s \"%s\" (squad %s, %d of %d, place %d, portrait %s%s), %s%s", ty == 'h' ? "man" : ty == 'e' ? "emplacement" : "vehicle", low, pn, sq,
+         seat->nsq ? seat->sq + 1 : 0, seat->nsq, seat->nsq ? seat->pl + 1 : 0, pic, foe ? ", in the enemy's hands" : "", killer ? "killed by " : "no kill so far", killer ? kn : "");
+}
+/* 0.52: a drop pod whose men are out and a Cyclops that blows itself up are lost for the game, too: they have done their job, that is no loss (0.16). It is one if somebody gets the kill: only an
+   enemy does, never the unit itself */
+static int used_up(const uint8_t *u, const char *low) { return (side_tags(u) & TG_USED) || in_list(cfg_usedup, low); }
+/* 0.52: a unit of the army is lost for the game, whoever did it: own fire, fire, water, its crew. The kill, if somebody gets it, comes right after that, in the same event (on_kill). In no squad: only
+   with a kill (0.16: a call-in that is done is lost for the game, too). The army check finds the men, here it is only noted who had turned. look = 0: from the look itself, a wreck or a burning or
+   sunk one that has no card */
+static void on_lost(const uint8_t *u, int look)
+{
+    char type, low[NAME_MAX_], sq[NAME_MAX_] = "-"; uint32_t mid = 0; Seat seat; Hist h;
+    if (!is_unit(u) || !(U8(u, O_ENT_FLAGS) & (ENT_HUMAN | ENT_VEHICLE)) || (VT(u) == V_HUMAN && !(side_tags(u) & TG_CREW))) return;
+    memset(&seat, 0, sizeof seat);
+    squad_token_of(u, sq, sizeof sq, &mid, &seat);
+    if (!seat.nsq) return;
+    unit_token(u, &type, low);
+    if (went_over(u, &seat, look)) { acc_over(&seat, low); VLOG(60, "possessed: %s %s is not counted as a loss", VT(u) == V_HUMAN ? "man" : "vehicle", low); return; }
+    if (VT(u) == V_HUMAN || !cfg_lostveh) return;
+    if (used_up(u, low)) { acc_done(seat.no, 1); VLOG(60, "loss: %s (squad %s) has used itself up - only a loss if somebody gets the kill", low, sq); return; }
+    int me = my_no();
+    container_hist(u + o_tags, &h, NULL, NULL);
+    loss_card(u, NULL, type, low, sq, mid, &seat, h.battles, me >= 0 && is_foe(u, me));
+}
 
 static void on_kill(uint8_t *killer, uint8_t *victim)
 {
@@ -1833,39 +2286,20 @@ static void on_kill(uint8_t *killer, uint8_t *victim)
     uint8_t vf = U8(victim, O_ENT_FLAGS);
     if (!(vf & (ENT_HUMAN | ENT_VEHICLE))) return;
     if (((vf & ENT_HUMAN) != 0) != (VT(victim) == V_HUMAN)) return;        /* flag and class must agree */
-    Hist h, vh; int mine = 0, own = 0;
+    Hist h, vh; int mine = 0, own = 0, over = 0;
     container_hist(killer + o_tags, &h, cfg_usertag, &mine);
     container_hist(victim + o_tags, &vh, cfg_usertag, &own);
-    VLOG(16, "kill credit: killer %s, victim %s %s", mine ? "player's" : "other", own ? "player's" : "other", (vf & ENT_HUMAN) ? "man" : "vehicle");
     char type, low[NAME_MAX_];
     unit_token(victim, &type, low);
-    /* 0.18 (Alex, Dec 10 2026): a possessed vehicle and its crew are off the page: no loss; killing them is a kill like any other */
-    if (own && cfg_posstag[0] && ((vf & ENT_VEHICLE) ? has_tag(victim, cfg_posstag) : (has_tag(victim, cfg_posscrew) || squad_possessed(victim)))) {
-        VLOG(60, "possessed: %s %s is not counted as a loss", (vf & ENT_HUMAN) ? "man" : "vehicle", low);
-        own = 0;
-    }
-    if (own) {                                                            /* one of the player's units went down */
-        if (cfg_record) {
-            char kt, kn[NAME_MAX_], sq[NAME_MAX_], pic[64];
-            unit_token(killer, &kt, kn);
-            breed_pic(victim, pic, sizeof pic);
-            uint32_t mid = 0;
-            squad_token_of(victim, sq, sizeof sq, &mid);
-            if (type == 'v' && is_asman(low)) type = 'h';                /* 0.44: a Terminator is a man, also in a deep strike squad */
-            if (type == 'v' && (is_spawner(low) || is_spawner(sq))) {     /* 0.16: a call-in, not a vehicle */
-                acc_seen();
-                VLOG(60, "loss: %s (squad %s) is a spawner - not counted", low, sq);
-                return;
-            }
-            if (type == 'v' && has_tag(victim, cfg_emptag) && !not_emp(low) && !not_emp(sq)) type = 'e';    /* 0.16: a gun, mortar or weapon stand; 0.17: not a crate / trailer */
-            const uint8_t *st = PTR(victim, O_STATS);
-            char pn[PNAME_MAX_]; pn[0] = 0;
-            if (type == 'h' && (vf & ENT_HUMAN)) soldier_name(victim, pn, sizeof pn);   /* 0.44: never on a vehicle-class man */
-            acc_fallen_n(type, low, st ? I32(st, STAT_INF) + I32(st, STAT_VEH) : 0, vh.battles, kt, kn, sq, pic, pn, mid);
-            VLOG(200, "loss: %s %s \"%s\" (squad %s, portrait %s), killed by %s", type == 'h' ? "man" : type == 'e' ? "emplacement" : "vehicle", low, pn, sq, pic, kn);
-        }
-        return;
-    }
+    char sq[NAME_MAX_] = "-"; uint32_t mid = 0; Seat seat; memset(&seat, 0, sizeof seat);
+    if (cfg_record) { squad_token_of(victim, sq, sizeof sq, &mid, &seat); over = went_over(victim, &seat, 1); }
+    int me = cfg_record ? my_no() : -1;                                   /* 0.52: whoever turned, or a vehicle that was just boarded, can have the player's tag */
+    if (over || (me >= 0 && is_foe(victim, me))) own = 0;
+    if (me >= 0 && is_foe(killer, me)) mine = 0;
+    VLOG(16, "kill credit: killer %s, victim %s %s", mine ? "player's" : "other", own ? "player's" : "other", (vf & ENT_HUMAN) ? "man" : "vehicle");
+    if (over) { acc_over(&seat, low); VLOG(60, "possessed: %s %s is not counted as a loss", (vf & ENT_HUMAN) ? "man" : "vehicle", low); }
+    else if (cfg_record && (own || seat.nsq)) loss_card(victim, killer, type, low, sq, mid, &seat, vh.battles, !own);
+    if (own) return;
     if (!mine) { if (cfg_record) acc_seen(); return; }                    /* not one of the player's units on the map */
     if (!strcmp(low, "-")) { if (cfg_record) acc_kill(type, 0, ""); return; }
     int cost = unit_cost(low);
@@ -1879,17 +2313,32 @@ static void on_kill(uint8_t *killer, uint8_t *victim)
         VLOG(200, "kill: unit %p best kill -> %s (%d), was %d", (void *)killer, low, cost, h.kcost);
 }
 
+/* 0.52: every event of a battle goes to the loss counters of all players, 0 first, and to nobody else before that. On the page all units are player 0's: only somebody else's loss opens a battle here.
+   Any other event is a clock: who went over to the enemy, or sank, is seen without another loss */
+static AnyFn o_count;
+static void *hk_count(void *self, void *ev, void *a3, void *a4)
+{
+    void *r = o_count(self, ev, a3, a4);
+    if (!self || !ev || U8(self, O_CNT_PLAYER) || !cfg_record) return r;
+    int kind = I32(ev, 0);
+    if (kind == EV_LOST || kind == EV_LEFT) {
+        const uint8_t *u = PTR(ev, O_EV_UNIT);
+        if (is_unit(u) && (g_acc.nsq || U8(u, O_OWNER))) { squads_look(0); on_lost(u, 1); }
+    } else if (g_acc.nsq) squads_look(0);
+    return r;
+}
+
 static AnyFn o_killActor, o_killHuman;
 static void *hk_kill_actor(void *killer, void *victim, void *a3, void *a4)
 {
     void *r = o_killActor(killer, victim, a3, a4);
-    if (killer && victim) on_kill(killer, victim);
+    if (killer && victim) { squads_look(0); on_kill(killer, victim); }
     return r;
 }
 static void *hk_kill_human(void *killer, void *victim, void *a3, void *a4)
 {
     void *r = o_killHuman(killer, victim, a3, a4);
-    if (killer && victim) on_kill(killer, victim);
+    if (killer && victim) { squads_look(0); on_kill(killer, victim); }
     return r;
 }
 #endif
@@ -1934,7 +2383,7 @@ static int bl_cmp(const void *a, const void *b)
     int x = *(const int *)a, y = *(const int *)b, d = 0;
     const Battle *p = &g_bat[x], *q = &g_bat[y];
     if (g_bsort == 1) return x - y;
-    if (g_bsort == 2) d = !!q->won - !!p->won;
+    if (g_bsort == 2) d = (q->won > 0) - (p->won > 0);
     if (g_bsort == 3) d = (p->kind == 'a' ? 0 : p->kind == 'd' ? 1 : 2) - (q->kind == 'a' ? 0 : q->kind == 'd' ? 1 : 2);
     if (g_bsort == 4) {
         if (!p->world[0] || !q->world[0]) d = !p->world[0] - !q->world[0];
@@ -2151,7 +2600,7 @@ static uint8_t *actor_by_id(const uint32_t *id)
 }
 
 /* 0.16: unit set entry name of a squad record ("-" when not readable) */
-static void rec_unit_name(const uint8_t *r, char *out, size_t cap)
+static void rec_entry_name(const uint8_t *r, char *out, size_t cap)
 {
     strcpy(out, "-");
     if (!g_okRec) return;
@@ -2161,50 +2610,118 @@ static void rec_unit_name(const uint8_t *r, char *out, size_t cap)
     const char *t = ms_text(ns, cap - 1);
     if (t && ns->size && !(ns->cap > 15 && IsBadReadPtr(t, ns->size + 1)) && !memchr(t, ' ', ns->size)) { memcpy(out, t, ns->size); out[ns->size] = 0; }
 }
-
-/* 0.6: unit set entry name of the squad that holds this unit ("-" when none does): the squads' member ids are looked up
-   one by one, as the inspector does */
-static void squad_token_of(const uint8_t *unit, char *out, size_t cap, uint32_t *mid)
+/* and as the page calls it */
+static void rec_unit_name(const uint8_t *r, char *out, size_t cap)
 {
-    strcpy(out, "-");
-    if (!g_okRec || !squads_ready()) return;
-    uint8_t *b = PTR(g_squads, SQ_VEC), *e = PTR(g_squads, SQ_VEC + 8);
-    if (!b || e < b || (size_t)(e - b) % O_REC_SIZE || (size_t)(e - b) / O_REC_SIZE > 4096) return;
-    for (uint8_t *r = b; r < e; r += O_REC_SIZE) {
-        uint32_t *mb, *me;
-        if (!members_of(r, &mb, &me)) continue;
-        for (uint32_t *id = mb; id < me; id++) {
-            if (*id == 0xFFFFFFFFu || (const uint8_t *)g_entityById(id) != unit) continue;
-            if (mid) *mid = *id;                                          /* 0.21 */
-            const uint8_t *u = PTR(r, O_REC_UNIT);
-            if (!u || IsBadReadPtr(u + O_UNIT_NAME, sizeof(MsString))) return;
-            const MsString *ns = (const MsString *)(u + O_UNIT_NAME);
-            const char *t = ms_text(ns, cap - 1);
-            if (t && ns->size && !(ns->cap > 15 && IsBadReadPtr(t, ns->size + 1)) && !memchr(t, ' ', ns->size)) { memcpy(out, t, ns->size); out[ns->size] = 0; }
-            return;
-        }
-    }
+    rec_entry_name(r, out, cap);
 }
 
-/* 0.18: is this man in a squad whose vehicle is possessed (the crew keep the player's tag for a while after the turn) */
-static int squad_possessed(const uint8_t *unit)
+/* 0.6: unit set entry name of the squad that holds this unit ("-" when none does): the squads' member ids are looked up
+   one by one, as the inspector does ; 0.21: its member id ; 0.51: its place ; and the id of a vehicle in no squad (captured): it is knocked out twice,
+   or repaired and brought home, like any other */
+#define O_ENT_ID 0xC0                                                     /* the engine's answer to the id is asked for every time */
+static int squads_range(uint8_t **b, uint8_t **e)
 {
-    if (!g_okRec || !g_okTags || !squads_ready()) return 0;
-    uint8_t *b = PTR(g_squads, SQ_VEC), *e = PTR(g_squads, SQ_VEC + 8);
-    if (!b || e < b || (size_t)(e - b) % O_REC_SIZE || (size_t)(e - b) / O_REC_SIZE > 4096) return 0;
+    if (!g_okRec || !squads_ready()) return 0;
+    *b = PTR(g_squads, SQ_VEC); *e = PTR(g_squads, SQ_VEC + 8);
+    return *b && *e >= *b && (size_t)(*e - *b) % O_REC_SIZE == 0 && (size_t)(*e - *b) / O_REC_SIZE <= 4096;
+}
+static void squad_token_of(const uint8_t *unit, char *out, size_t cap, uint32_t *mid, Seat *seat)
+{
+    uint8_t *b, *e, *rec = NULL; uint32_t *mb, *me, own = U32(unit, O_ENT_ID); int n = 0, no = 0;
+    strcpy(out, "-");
+    if (!squads_range(&b, &e)) return;
+    int known = own && own != NOBODY && (const uint8_t *)g_entityById(&own) == unit;      /* 0.51: asked for every unit that dies */
     for (uint8_t *r = b; r < e; r += O_REC_SIZE) {
-        uint32_t *mb, *me;
         if (!members_of(r, &mb, &me)) continue;
-        int in = 0;
-        for (uint32_t *id = mb; id < me && !in; id++) if (*id != 0xFFFFFFFFu && (const uint8_t *)g_entityById(id) == unit) in = 1;
-        if (!in) continue;
-        for (uint32_t *id = mb; id < me; id++) {
-            uint8_t *a = actor_by_id(id);
-            if (a && (U8(a, O_ENT_FLAGS) & ENT_VEHICLE) && has_tag(a, cfg_posstag)) return 1;
-        }
-        return 0;
+        for (uint32_t *id = mb; id < me && !rec; id++)
+            if (known ? *id == own : *id != NOBODY && (const uint8_t *)g_entityById(id) == unit) {
+                rec = r; *mid = *id; seat->sq = (short)n; seat->pl = (short)(id - mb); seat->np = (short)(me - mb); seat->no = no + seat->pl;
+            }
+        no += (int)(me - mb); n++;
     }
-    return 0;
+    if (!rec) { if (known) *mid = seat->id = own; return; }
+    if (n <= SQD_MAX) { seat->nsq = (short)n; seat->id = *mid; }
+    rec_unit_name(rec, out, cap);
+}
+
+/* 0.51: this vehicle of the army had the possessed tag before the battle: possessed in an earlier one and taken back, nothing takes the tag off */
+static int poss_old(int sq, int pl, int nsq) { return g_preGames >= 0 && nsq && nsq == g_pre.sq && pl < g_pre.s[sq].np && g_pre.p[g_pre.s[sq].p0 + pl].off; }
+static int unit_dead(const uint8_t *a, int tags)
+{
+    if (!(U8(a, O_ENT_FLAGS) & ENT_HUMAN)) return (tags & TG_WRECK) != 0;
+    const uint8_t *b = g_okDead ? PTR(a, O_ENT_BODY) : NULL, *l = b && !IsBadReadPtr(b, O_BODY_LIFE + 8) ? PTR(b, O_BODY_LIFE) : NULL;
+    return l && !IsBadReadPtr(l, O_LIFE_FLAGS + 4) && (U32(l, O_LIFE_FLAGS) & 1);
+}
+/* 0.51: on whose side is a unit of the army (acc_look has the answers). The possession handler ("possessed_vehicle" in 40k_vehicle_main.inc) marks the vehicle and everybody in it, passengers and the
+   dead in their seats, too, takes the player's tag off them and makes them the enemy's. The marks are never taken off, and whoever lives gets the player's tag back (dcg/players_units).
+   By the tags alone (0.52: only when the owners are not known): a mark that was not there before the battle ; alive = whoever is dead keeps what he was */
+static int side_of(const uint8_t *a, int sq, int pl, int nsq, int alive)
+{
+    int t = a ? side_tags(a) : 0;
+    if (!a || (alive && unit_dead(a, t))) return 2;
+    if (!(t & TG_MARKS)) return t & TG_USER ? 0 : 2;
+    return !poss_old(sq, pl, nsq);
+}
+/* 0.52: by the owner. Only a vehicle with a living crew turns: one that is destroyed and the enemy's with the tag had it when it was destroyed */
+static int side_by_owner(const uint8_t *u, int t, int me, int sq, int pl, int nsq)
+{
+    int foe = u && is_foe(u, me), man = u && ((U8(u, O_ENT_FLAGS) & ENT_HUMAN) || (t & TG_CREW));       /* or a Terminator who rode in it */
+    if (!u || (unit_dead(u, t) && (man || !foe || !(t & TG_POSS)))) return 2;
+    return man ? foe : !(t & TG_POSS) ? 0 : !foe ? 3 : poss_old(sq, pl, nsq) ? 5 : 4;                   /* nothing else makes a man the enemy's ; a vehicle without the tag: the player's, or boarded */
+}
+/* the vehicle a man sits in, NULL = none */
+static const uint8_t *sits_in(const uint8_t *u)
+{
+    const uint8_t *l = U32(u, O_LINK_FLAGS) >> 28 & 1 ? PTR(u, O_LINK) : NULL, *v = l ? PTR(l, O_LINK_TO) : NULL;
+    return v && is_unit(v) && (U8(v, O_ENT_FLAGS) & ENT_VEHICLE) ? v : NULL;
+}
+
+/* 0.51: the army in the battle, once a second (now = at once) */
+static void squads_look(int now)
+{
+    static ULONGLONG at; static char side[PLC_MAX]; static uint8_t tg[PLC_MAX]; static short sqn[PLC_MAX], hull[PLC_MAX]; static uint32_t ids[PLC_MAX]; static uint8_t *un[PLC_MAX];
+    ULONGLONG t = GetTickCount64(); uint8_t *b, *e; uint32_t *mb, *me; int all = 0, n = 0, np = 0, own[PLAYERS + 1] = { 0 }, in = !g_okCount, who = my_no(), r0 = -1;
+    if (!cfg_record || (!now && t - at < 1000) || !squads_range(&b, &e)) return;
+    at = t;
+    for (uint8_t *r = b; r < e; r += O_REC_SIZE) if (members_of(r, &mb, &me)) { all++; np += (int)(me - mb); }
+    if (!all || all > SQD_MAX || np > PLC_MAX) return;
+    np = 0;
+    for (uint8_t *r = b; r < e; r += O_REC_SIZE) {
+        if (!members_of(r, &mb, &me)) continue;
+        for (uint32_t *id = mb; id < me; id++, np++) {
+            uint8_t *u = un[np] = actor_by_id(id); tg[np] = (uint8_t)side_tags(u); ids[np] = *id; sqn[np] = (short)n; hull[np] = -1;
+            if (u && g_okCount) { int o = U8(u, O_OWNER); own[o < PLAYERS ? o : PLAYERS]++; in |= o > 0; }
+        }
+        n++;
+    }
+    if (!in) { if (!g_acc.nsq) at = 0; return; }                          /* 0.52: nobody is in the battle: the map is loading, or they are home already: all of them are player 0's ; somebody can be there a moment later */
+    for (int i = 0, p0 = 0; i < np; i++) {
+        if (i && sqn[i] != sqn[i - 1]) p0 = i;
+        side[i] = (char)(who < 0 ? side_of(un[i], sqn[i], i - p0, all, 1) : side_by_owner(un[i], tg[i], who, sqn[i], i - p0, all));
+        const uint8_t *car = who >= 0 && (tg[i] & TG_CREW) && is_foe(un[i], who) ? sits_in(un[i]) : NULL;      /* the dead in their seats, too: they turned with it */
+        for (int k = 0; car && k < np; k++) if (un[k] == car) hull[i] = (short)k;
+    }
+    if (g_okCount && !g_acc.nsq) {
+        char l[200] = ""; size_t o = 0;
+        for (int i = 0; i <= PLAYERS; i++) if (own[i] && o < sizeof l - 24) o += (size_t)snprintf(l + o, sizeof l - o, " %d of player %d", own[i], i);
+        if (who >= 0) { uint8_t a = (uint8_t)who, zero = 0; r0 = g_relation(&a, &zero); }
+        VLOG(20, "battle: first look at the army: %d squads, %d places, units by owner:%s ; the player is %d (relation to player 0: %d)", all, np, l, who, r0);
+    }
+    acc_look(all, np, ids, side, who < 0 ? NULL : hull, (uint32_t)t);
+    EnterCriticalSection(&g_accLock);
+    for (int i = g_acc.nf - 1; i >= 0; i--) {                             /* the cards of captured vehicles in no squad */
+        if (i >= g_acc.nf) continue;
+        Fallen *f = &g_acc.f[i]; uint32_t x = f->mid; if (!x || x == NOBODY || f->seat.nsq) continue;
+        if (!g_entityById(&x)) { f->mid = NOBODY; continue; }             /* the wreck is gone: its id can be another one's one day */
+        const uint8_t *u = actor_by_id(&x); int g = side_tags(u); char ty, low[NAME_MAX_]; Seat st = f->seat;
+        if (!(g & TG_POSS) || (who < 0 ? (g & TG_USER) || unit_dead(u, g) : !is_foe(u, who))) continue;
+        unit_token(u, &ty, low); if (!strcmp(low, f->name)) acc_over(&st, low);                         /* 0.52: knocked out, repaired, and now it has turned: no loss */
+    }
+    int same = g_acc.nsq == all && g_acc.npl == np;
+    LeaveCriticalSection(&g_accLock);
+    for (int i = 0; i < np && same && cfg_lostveh; i++)                   /* 0.52: lost without an event that says so */
+        if (un[i] && (tg[i] & (TG_WRECK | TG_SUNK)) && !(U8(un[i], O_ENT_FLAGS) & ENT_HUMAN) && !acc_done(i, 0)) on_lost(un[i], 0);
 }
 
 static void hist_add(uint8_t *a, SquadHist *sh)
@@ -2291,6 +2808,7 @@ static const char *col(char *out, size_t cap, const char *hex, const char *text)
 #define C_RED    "FF5A4A"
 #define C_ORANGE "FFA040"
 #define C_YELLOW "E6E05A"
+#define C_PALE   "B8FFD8"
 #define LK "main_menu2/dynamic_campaign/"
 /* 0.7: marker bar of a squad card ("cm_sxNN"): bright on the selected squad's card, dim on the others */
 #define MARK_ON  "/interface/pages/main/dynamic_campaign/cm_mark_on"
@@ -2501,7 +3019,8 @@ static int theatre_world(const uint8_t *ses, int games, char *out, size_t cap)
 
 /* 0.39: a new campaign before the first purchase: the engine has made no squad list yet (no battle played, both pointers NULL).
    That is an army of 0 squads, not "not readable": the page showed ground held 0 and the buy cards no limits until a unit was bought */
-static int squads_none(int games) { return games == 0 && !PTR(g_squads, SQ_VEC) && !PTR(g_squads, SQ_VEC + 8); }
+static int g_armyIn, g_none = -1;                          /* 0.51: 1 = the engine has just loaded the army (hk_view_event) ; the campaign with this many battles was loaded with nobody in it */
+static int squads_none(int games) { return (games == 0 || g_armyIn || g_none == games) && !PTR(g_squads, SQ_VEC) && !PTR(g_squads, SQ_VEC + 8); }
 /* the army and the campaign counters now; with rows = 1 also the squad table (g_rows) and the tag history. 0 = not readable yet */
 static int snap_now(void *view, Snap *sn, int rows, int *nrowsOut, int *squadsOut, int *emptyOut, int *bestCostOut, char *bestType, char *bestName)
 {
@@ -2568,129 +3087,278 @@ static int snap_now(void *view, Snap *sn, int rows, int *nrowsOut, int *squadsOu
     return 1;
 }
 
-/* 0.21: the member ids of the vehicles in the army now, against the lost vehicles of battle n. 1 = the record changed */
-static int hulls_back(int n)
+/* 0.45: the army as the page has it: the squads, their places and the men in them (0.51). 0 = not readable: *out is as before */
+static int army_read(Army *out)
 {
-    static uint32_t ids[4096];
-    int k = 0;
+    static Army t;
+    if (!g_okRec || !squads_ready()) return 0;
     uint8_t *b = PTR(g_squads, SQ_VEC), *e = PTR(g_squads, SQ_VEC + 8);
-    if (!b || e < b || (size_t)(e - b) % O_REC_SIZE || (size_t)(e - b) / O_REC_SIZE > 4096) return 0;
+    if (e < b || (!b && e) || (size_t)(e - b) % O_REC_SIZE || (size_t)(e - b) / O_REC_SIZE > 4096) return 0;
+    t.men = t.sq = t.pl = 0;
     for (uint8_t *r = b; r < e; r += O_REC_SIZE) {
-        uint32_t *mb, *me;
+        uint32_t *mb, *me; int any = 0;
         if (!members_of(r, &mb, &me)) continue;
+        for (uint32_t *m = mb; m < me; m++) any |= *m != NOBODY;
+        if (!any) continue;                                               /* an emptied record: the engine does not save it either */
+        if (t.sq == SQD_MAX || t.pl + (int)(me - mb) > PLC_MAX) return 0;
+        Sqd *s = &t.s[t.sq]; s->p0 = t.pl; s->np = (int)(me - mb);
+        char sq[NAME_MAX_]; rec_unit_name(r, sq, sizeof sq); rec_entry_name(r, s->unit, sizeof s->unit);
         for (uint32_t *m = mb; m < me; m++) {
-            uint8_t *a = actor_by_id(m);
-            if (a && (U8(a, O_ENT_FLAGS) & ENT_VEHICLE) && k < 4096) ids[k++] = *m;
-        }
-    }
-    return hulls_core(n, ids, k);
-}
-
-/* 0.45: the army's men before a battle (page side), and the check after it */
-static ULONGLONG g_preAt;
-static void pre_capture(const Snap *cur)
-{
-    if (!squads_ready()) return;
-    uint8_t *b = PTR(g_squads, SQ_VEC), *e = PTR(g_squads, SQ_VEC + 8);
-    if (!b || e < b || (size_t)(e - b) % O_REC_SIZE || (size_t)(e - b) / O_REC_SIZE > 4096) return;
-    int n = 0;
-    for (uint8_t *r = b; r < e && n < PRE_MAX; r += O_REC_SIZE) {
-        uint32_t *mb, *me;
-        if (!members_of(r, &mb, &me)) continue;
-        char sq[NAME_MAX_]; rec_unit_name(r, sq, sizeof sq);
-        for (uint32_t *m = mb; m < me && n < PRE_MAX; m++) {
-            uint8_t *a = actor_by_id(m);
+            Plc *p = &t.p[t.pl++]; uint8_t *a = actor_by_id(m);
+            p->id = *m; p->battles = 0; p->man = -1; p->kind = p->off = 0;
             if (!a) continue;
             uint8_t vf = U8(a, O_ENT_FLAGS);
             char type, low[NAME_MAX_];
             unit_token(a, &type, low);
-            if (!(vf & ENT_HUMAN) && !is_asman(low)) continue;            /* men only (Terminators and Ogryns are men) */
-            if (!strcmp(low, "-") || not_lost(low) || is_spawner(low)) continue;
-            PreMan *p = &g_pre[n++];
-            memset(p, 0, sizeof *p);
-            p->id = *m; memcpy(p->name, low, NAME_MAX_); memcpy(p->squad, sq, NAME_MAX_); strcpy(p->pic, "-");
-            if (vf & ENT_HUMAN) { breed_pic(a, p->pic, sizeof p->pic); soldier_name(a, p->pname, sizeof p->pname); }
-            const uint8_t *st = PTR(a, O_STATS);
-            p->kills = st ? I32(st, STAT_INF) + I32(st, STAT_VEH) : 0;
-            Hist h; int x = 0; container_hist(a + o_tags, &h, cfg_usertag, &x); p->battles = h.battles;
+            int asman = is_asman(low);                                    /* men only (Terminators and Ogryns are men) */
+            p->kind = (vf & ENT_HUMAN) || asman ? 'h' : 'v';
+            p->off = (side_tags(a) & TG_MARKS) != 0;                      /* 0.52: the men's too */
+            if (g_okTags) { Hist h; int x = 0; container_hist(a + o_tags, &h, cfg_usertag, &x); p->battles = h.battles + h.marked; }   /* 0.50: + the last battle, not counted yet */
+            if (p->kind != 'h' || !strcmp(low, "-") || not_lost(low) || is_spawner(low)) continue;
+            if (t.men == PRE_MAX) return 0;
+            PreMan *q = &t.m[t.men]; const uint8_t *st = PTR(a, O_STATS);
+            memset(q, 0, sizeof *q);
+            q->id = *m; q->sq = t.sq; q->battles = p->battles; q->kills = st ? I32(st, STAT_INF) + I32(st, STAT_VEH) : 0;
+            memcpy(q->name, low, NAME_MAX_); memcpy(q->squad, sq, NAME_MAX_); strcpy(q->pic, "-");
+            if (vf & ENT_HUMAN) { breed_pic(a, q->pic, sizeof q->pic); soldier_name(a, q->pname, sizeof q->pname); }
+            p->man = (short)t.men++;
         }
+        t.sq++;
     }
-    g_npre = n; g_preGames = cur->games;
-    memcpy(g_preCamp, cur->name, sizeof g_preCamp);
+    out->men = t.men; out->sq = t.sq; out->pl = t.pl;
+    memcpy(out->m, t.m, sizeof t.m[0] * (size_t)t.men); memcpy(out->s, t.s, sizeof t.s[0] * (size_t)t.sq); memcpy(out->p, t.p, sizeof t.p[0] * (size_t)t.pl);
+    return 1;
 }
-static int army_lost(Battle *nb)
+/* the army before a battle */
+static void pre_capture(const Snap *cur)
 {
-    static uint32_t ids[4096]; int k = 0;
-    if (!squads_ready()) return 0;
-    uint8_t *b = PTR(g_squads, SQ_VEC), *e = PTR(g_squads, SQ_VEC + 8);
-    if (!b || e < b || (size_t)(e - b) % O_REC_SIZE || (size_t)(e - b) / O_REC_SIZE > 4096) return 0;
-    for (uint8_t *r = b; r < e; r += O_REC_SIZE) {
-        uint32_t *mb, *me;
-        if (!members_of(r, &mb, &me)) continue;
-        for (uint32_t *m = mb; m < me && k < 4096; m++) if (*m != 0xFFFFFFFFu) ids[k++] = *m;
-    }
-    int na = army_lost_core(nb, ids, k);
+    if (!army_read(&g_pre)) return;
+    g_preGames = cur->games; memcpy(g_preCamp, cur->name, sizeof g_preCamp);
+}
+/* and the check after it */
+static int army_lost(Battle *nb, int refill, int *back, int *byname)
+{
+    int na = army_lost_core(nb, refill, back, byname);
     for (int i = na > 0 ? g_nfall - na : g_nfall; i < g_nfall; i++)
         VLOG(200, "loss (army check): man %s \"%s\" (squad %s, portrait %s) is gone from the army", g_fall[i].name, g_fall[i].pname, g_fall[i].squad, g_fall[i].pic);
     return na;
 }
+/* 0.21: the vehicles in the army that came back, against the lost vehicles of battle n: after army_lost, which gives them the ids of now. 1 = the
+   record changed */
+static int hulls_back(int n)
+{
+    static uint32_t id[PLC_MAX]; int k = 0;
+    for (int i = 0; i < g_aft.pl; i++) if (g_aft.p[i].id != NOBODY && g_aft.p[i].kind != 'h') id[k++] = g_aft.p[i].id;
+    return hulls_core(n, id, k);
+}
 
 /* looks at the army on page events (at most 5 times a second): this is what notices a fought battle and writes the record */
-static Settle g_settle;
+static Settle g_settle, g_oldSettle;
 static int g_bindSeen, g_armyOf;                           /* 0.20: g_armyOf = the battle whose army numbers are still to come */
-static Snap g_armyBase;
+static int g_seen, g_aftOk;                                /* 0.51: the army that came back was 0 not seen, 1 seen on the page, 2 read as it was loaded ; g_aft holds it */
+static Snap g_armyBase, g_firstLook;                        /* 0.50: g_firstLook = its numbers then, before a click */
+static int g_held, g_dirty, g_heldAt = -1; static ULONGLONG g_savedAt;    /* 0.51: the record's file can not be read now, nothing is written ; something is still to be written ; the battles fought when g_aft was read with the file still held */
+/* 0.51: the army that came back is read seconds after the battle is written: the game can end, or the page be left for another campaign, before that. Until
+   then the record holds what the check needs: a = the battle, q = a squad of before it, p = its places, k = the places of the battle's cards */
+static Army g_rdA; static char g_rdO[PLC_MAX]; static uint32_t g_rdB[PLC_MAX]; static int g_rdNo, g_rdNb, g_rdKi, g_rdKv, g_rdK;
+static void pend_save(FILE *f, const char *campaign)
+{
+    const Army *a = &g_pre; char s1[NAME_MAX_], s2[NAME_MAX_], s3[64], s4[PNAME_MAX_];
+    if (!g_armyOf || g_preGames != g_armyOf - 1 || strcmp(g_preCamp, campaign) || !g_nbat || g_bat[g_nbat - 1].n != g_armyOf) return;
+    fprintf(f, "a\t%d\t%d\t%d\t%d\t%d\n", g_armyOf, g_nOff, g_nBid, g_armyBase.kinf, g_armyBase.kveh);
+    for (int i = 0; i < a->sq; i++) {
+        tok_name(a->s[i].unit, s1);
+        fprintf(f, "q\t%s\n", s1);
+        for (int k = a->s[i].p0; k < a->s[i].p0 + a->s[i].np; k++) {
+            const Plc *p = &a->p[k];
+            fprintf(f, "p\t%x\t%x\t%d\t%c\t%d\t%d", p->id, k < g_nBid ? g_bid[k] : NOBODY, p->battles, p->kind ? p->kind : '-', p->off, k < g_nBid && g_off[k]);
+            if (p->man >= 0) {
+                const PreMan *m = &a->m[p->man];
+                tok_name(m->name, s1); tok_name(m->squad, s2); tok_cap(m->pic, s3, sizeof s3); pname_tok(m->pname, s4);
+                fprintf(f, "\t%d\t%s\t%s\t%s\t%s", m->kills, s1, s2, s3, s4);
+            }
+            fputc('\n', f);
+        }
+    }
+    for (int k = 0; k < g_nfall; k++) if (g_fall[k].n == g_armyOf) fprintf(f, "k\t%d\t%d\t%d\t%x\n", g_fall[k].seat.sq, g_fall[k].seat.pl, g_fall[k].seat.nsq, g_fall[k].seat.id);
+}
+static void pend_line(const char *line)
+{
+    Army *a = &g_rdA; int of, old, off; char pn[PNAME_MAX_];
+    if (line[0] == 'a' && sscanf(line, "a\t%d\t%d\t%d\t%d\t%d", &of, &g_rdNo, &g_rdNb, &g_rdKi, &g_rdKv) == 5) {
+        a->sq = a->pl = a->men = g_rdK = 0; g_rdOf = of; memset(g_rdO, 0, sizeof g_rdO); memset(g_rdB, 0xFF, sizeof g_rdB);
+    } else if (!g_rdOf) return;
+    else if (line[0] == 'q' && a->sq < SQD_MAX) {
+        Sqd *s = &a->s[a->sq++]; memset(s, 0, sizeof *s); s->p0 = a->pl;
+        if (sscanf(line, "q\t%95s", s->unit) != 1) g_rdOf = 0;
+    } else if (line[0] == 'p' && a->sq && a->pl < PLC_MAX) {
+        Plc *p = &a->p[a->pl]; PreMan m; memset(&m, 0, sizeof m); memset(p, 0, sizeof *p); p->man = -1;
+        int n = sscanf(line, "p\t%x\t%x\t%d\t%c\t%d\t%d\t%d\t%95s\t%95s\t%63s\t%63s", &p->id, &g_rdB[a->pl], &p->battles, &p->kind, &old, &off, &m.kills, m.name, m.squad, m.pic, pn);
+        if (n != 6 && n != 11) { g_rdOf = 0; return; }
+        if (p->kind == '-') p->kind = 0;
+        p->off = (char)old; g_rdO[a->pl] = (char)off;
+        if (n == 11 && a->men < PRE_MAX) { pname_untok(pn, m.pname); m.id = p->id; m.battles = p->battles; m.sq = a->sq - 1; p->man = (short)a->men; a->m[a->men++] = m; }
+        a->pl++; a->s[a->sq - 1].np++;
+    } else if (line[0] == 'k') {
+        while (g_rdK < g_nfall && g_fall[g_rdK].n != g_rdOf) g_rdK++;
+        if (g_rdK < g_nfall) { Seat *t = &g_fall[g_rdK++].seat; if (sscanf(line, "k\t%hd\t%hd\t%hd\t%x", &t->sq, &t->pl, &t->nsq, &t->id) != 4) memset(t, 0, sizeof *t); }
+    }
+}
+/* the record says that the army of its newest battle is still to come: on as if this were the session it was fought in */
+static int g_late;                                                        /* 1 = the check comes from the file: the campaign can have been opened somewhere else since */
+static void pend_take(const Snap *cur)
+{
+    if (!g_rdOf || g_rdOf != cur->games || !g_last.valid || g_last.games != cur->games || !g_nbat || g_bat[g_nbat - 1].n != g_rdOf) return;
+    g_pre = g_rdA; g_preGames = cur->games - 1; memcpy(g_preCamp, cur->name, sizeof g_preCamp);
+    g_nOff = g_rdNo; g_nBid = g_rdNb; memcpy(g_off, g_rdO, sizeof g_off); memcpy(g_bid, g_rdB, sizeof g_bid);
+    g_armyOf = cur->games; g_armyBase = g_last; g_armyBase.kinf = g_rdKi; g_armyBase.kveh = g_rdKv; g_seen = g_heldAt == cur->games ? 2 : 0; g_late = 1;
+}
+/* while the record is held: g_heldLow = the fewest battles seen (what the file has beyond them is another campaign's or a later save's), g_heldBase = the
+   last look before the newest battle, g_preHeld = the army on the page, for the next battle (g_pre is still needed for the one before) */
+static int g_heldLow = -1, g_preHeldGames = -1; static Snap g_heldBase; static Army g_preHeld;
+static void held_battle(const Snap *cur, const Snap *prev)                /* a look with a battle more than the last one, the record was held at that one */
+{
+    g_heldBase = *prev;
+    EnterCriticalSection(&g_accLock);
+    g_hAcc.calls = 0;
+    if (g_acc.calls && g_acc.games == prev->games && !strcmp(g_acc.owner, cur->name)) { g_hAcc = g_acc; memset(&g_acc, 0, sizeof g_acc); }
+    LeaveCriticalSection(&g_accLock);
+    if (g_preGames != prev->games && g_preHeldGames == prev->games) { g_pre = g_preHeld; g_preGames = prev->games; }
+    g_preHeldGames = -1;
+}
+/* the record can be read again */
+static void held_over(const Snap *cur, const Snap *prev)
+{
+    int old = g_heldLow >= 0 && g_last.valid && g_last.games > g_heldLow;
+    if (old) {                                                            /* as an older save, seen while it was held */
+        int k = 0;
+        for (int i = 0; i < g_nbat; i++) if (g_bat[i].n <= g_heldLow) g_bat[k++] = g_bat[i];
+        g_nbat = k; k = 0;
+        for (int i = 0; i < g_nfall; i++) if (g_fall[i].n <= g_heldLow) g_fall[k++] = g_fall[i];
+        g_nfall = k; g_rdOf = 0; g_last = *prev;
+    }
+    if (g_heldBase.valid && g_heldBase.games == cur->games - 1 && (old || !g_last.valid || g_last.games <= g_heldBase.games)) g_last = g_heldBase;      /* the numbers before the battle that is still to be written */
+}
+/* another campaign is opened while a battle of this one is still to be written: what it needs waits here */
+static struct { int on, preGames, aftOk, at, low; Snap last, base, first; Army pre, aft; } g_st;
+static void held_put(void)
+{
+    if (!g_held || !g_heldBase.valid || g_heldBase.games != g_last.games - 1) return;
+    g_st.on = 1; g_st.preGames = g_preGames; g_st.aftOk = g_aftOk; g_st.at = g_heldAt; g_st.low = g_heldLow; g_st.last = g_last; g_st.base = g_heldBase; g_st.first = g_firstLook; g_st.pre = g_pre; g_st.aft = g_aft;
+}
+static int held_get(const Snap *cur, Snap *prev)
+{
+    if (!g_st.on || strcmp(g_st.last.name, cur->name)) return 0;
+    g_st.on = 0; if (g_st.last.games != cur->games) return 0;
+    g_preGames = g_st.preGames; memcpy(g_preCamp, cur->name, sizeof g_preCamp); g_aftOk = g_st.aftOk; g_heldAt = g_st.at; g_heldLow = g_st.low; *prev = g_st.last; g_heldBase = g_st.base; g_firstLook = g_st.first; g_pre = g_st.pre; g_aft = g_st.aft;
+    return 1;
+}
+/* new men stand beside men who were in a battle: RESUPPLY since the army came back */
+static int late_new(int bn)
+{
+    static short to[SQD_MAX], of[SQD_MAX], dead[PLC_MAX]; const Army *a = &g_pre, *n = &g_aft; const int marks = g_nOff == a->sq && g_nBid == a->pl;
+    memset(dead, 0, sizeof dead);
+    for (int k = 0; k < g_nfall; k++) if (g_fall[k].n == bn) { int st = seat_of(a, &g_fall[k]); if (st >= 0) dead[st] = (short)(k + 1); }
+    sq_match(a, n, 0, dead, to, of);
+    for (int i = 0; i < a->sq; i++) {
+        int was = 0, not = 0;
+        for (int k = 0; to[i] >= 0 && k < a->s[i].np; k++) {
+            const Plc *p = &a->p[a->s[i].p0 + k], *q = &n->p[n->s[to[i]].p0 + k];
+            if (q->id == NOBODY) continue;
+            if (p->id == NOBODY || (marks && g_bid[a->s[i].p0 + k] != NOBODY && g_bid[a->s[i].p0 + k] != q->id)) return 1;
+            if (q->kind) { was |= q->battles == p->battles + 1; not |= q->battles != p->battles + 1; }
+        }
+        if (was && not) return 1;
+    }
+    return 0;
+}
 static void observe(void *view, int atBind)
 {
     Snap cur;
     int loaded = 0;
     ULONGLONG t = GetTickCount64();
     if (atBind) g_bindSeen = 1;                                           /* 0.15: a page is bound before its campaign is loaded: the bind is remembered */
-    if (!cfg_record || (!atBind && t - g_observedAt < 200)) return;
-    g_observedAt = t;
+    static size_t was; size_t len = squads_ready() ? (size_t)(PTR(g_squads, SQ_VEC + 8) - PTR(g_squads, SQ_VEC)) : 0;   /* 0.51: a squad more or less is looked at at once */
+    if (!cfg_record || (!atBind && !g_armyIn && len == was && t - g_observedAt < 200)) return;
+    g_observedAt = t; was = len;
     if (!snap_now(view, &cur, 0, NULL, NULL, NULL, NULL, NULL, NULL)) return;
-    if (strcmp(cur.name, g_storeName)) {                                  /* another campaign (or the first look) */
-        store_load(cur.name);
+    if (g_armyIn && !cur.squads) g_none = cur.games;
+    if (strcmp(cur.name, g_storeName) || g_held) {                        /* another campaign (or the first look) */
+        if (g_dirty && !g_held) store_save(g_storeName);
+        int same = !strcmp(cur.name, g_storeName) && g_held; Snap prev = g_last;
+        if (!same) { held_put(); g_heldAt = g_heldLow = g_preHeldGames = -1; g_heldBase.valid = 0; same = held_get(&cur, &prev); }
+        else if (prev.valid && cur.games == prev.games + 1) held_battle(&cur, &prev);
+        g_dirty = 0; g_held = !store_load(cur.name);
+        if (!g_held && same) held_over(&cur, &prev);
+        if (g_hAcc.calls && !strcmp(g_hAcc.owner, cur.name) && g_hAcc.games >= cur.games) g_hAcc.calls = 0;      /* an older save since */
         EnterCriticalSection(&g_accLock);                                 /* 0.15: the kill hook's data stays: it knows its campaign */
         memset(g_storeName, 0, sizeof g_storeName); strncpy(g_storeName, cur.name, sizeof g_storeName - 1);
         LeaveCriticalSection(&g_accLock);
-        g_blPage = g_flPage = 0; loaded = 1; memset(&g_settle, 0, sizeof g_settle); g_armyOf = 0;
+        g_blPage = g_flPage = 0; loaded = 1; memset(&g_settle, 0, sizeof g_settle); memset(&g_oldSettle, 0, sizeof g_oldSettle); g_armyOf = g_seen = 0;
+        if (g_held) {                                                     /* 0.51: another program has it: again at the next look */
+            LOG_CAPPED(3, "record: the record file of \"%s\" is there but can not be read now - nothing is written until it can", cur.name);
+            if (g_bindSeen && g_acc.games == cur.games) acc_drop(cur.name);                                  /* a battle that was left */
+            if (g_heldLow < 0 || cur.games < g_heldLow) g_heldLow = cur.games;
+            if (g_heldAt != cur.games) g_heldAt = -1;                     /* an older save since: that army is not this battle's */
+            if (g_armyIn && g_heldAt < 0) { g_heldAt = cur.games; g_aftOk = army_read(&g_aft); g_firstLook = cur; }          /* the army as it was loaded: for the check, once the record can be read */
+            g_last = cur;                                                 /* the kill hook asks which battle it is */
+            if (!cfg_armycheck || !cur.squads || cur.unres) return;
+            if (g_preGames != cur.games - 1 || strcmp(g_preCamp, cur.name)) pre_capture(&cur); else if (army_read(&g_preHeld)) g_preHeldGames = cur.games;   /* not over the army of a battle that is still to be written */
+            return;
+        }
         VLOG(20, "record: campaign \"%s\": %d battles and %d losses on file", cur.name, g_nbat, g_nfall);
+        pend_take(&cur);
     }
     if (g_last.valid && cur.games > g_last.games) {                       /* a battle is back */
         /* 0.20: written at once. Its losses and kills are the kill hook's and need no army. Waiting for the army (0.15) lost a whole
            battle when the player left the campaign before the page had looked again (Alex, Dec 11 2026). The army's numbers follow below. */
         if (cur.unres || !cur.squads) logf_("record: battle %d is back before the army (it reads %d squads, %d men, %d vehicles, %d members not there yet) - written now, the army's numbers follow",
                                             cur.games, cur.squads, cur.men, cur.veh, cur.unres);
-        g_armyOf = cur.games; g_armyBase = g_last; memset(&g_settle, 0, sizeof g_settle);
+        g_armyOf = cur.games; g_armyBase = g_last; memset(&g_settle, 0, sizeof g_settle); g_seen = g_heldAt == cur.games ? 2 : 0; g_late = 0;
     }
+    g_heldAt = -1;
     int ab = g_bindSeen;
     g_bindSeen = 0;
     int ch = observe_core(&cur, (long long)time(NULL), ab);
     Battle *nb = g_nbat ? &g_bat[g_nbat - 1] : NULL;
     if (g_armyOf && (!nb || nb->n != g_armyOf || cur.games != g_armyOf)) g_armyOf = 0;
     int hp = hull_pending(cur.games);                                     /* 0.21: lost vehicles not yet checked against the army (also from an earlier session) */
-    if ((g_armyOf || hp) && settle_step(&g_settle, &cur, t)) {            /* the army has loaded and stands still */
-        if (hp && cur.squads && hulls_back(cur.games)) { ch |= 1; g_flPage = 0; }
+    if ((g_armyOf || hp) && g_seen != 2 && (g_armyIn || (cur.squads && (!g_seen || (g_seen == 1 && g_firstLook.unres))))) { g_aftOk = army_read(&g_aft); g_firstLook = cur; g_seen = 1 + g_armyIn; }
+    /* the engine says that it has loaded, or (it never said so) it stands still. An army of 0 squads is believed at the engine's word only */
+    if ((g_armyOf || hp) && g_seen && (g_seen == 2 || settle_step(&g_settle, &cur, t))) {
         if (g_armyOf) {                                                   /* 0.20: the newest battle's army */
             int kinf = nb->kinf, kveh = nb->kveh;
+            const Snap *a = &g_firstLook;                                 /* 0.50 */
             if (nb->check == 4) {                                         /* a battle the kill hook did not see: its kills are the counters' */
-                kinf = cur.kinf > g_armyBase.kinf ? cur.kinf - g_armyBase.kinf : 0;
-                kveh = cur.kveh > g_armyBase.kveh ? cur.kveh - g_armyBase.kveh : 0;
+                kinf = a->kinf > g_armyBase.kinf ? a->kinf - g_armyBase.kinf : 0;
+                kveh = a->kveh > g_armyBase.kveh ? a->kveh - g_armyBase.kveh : 0;
             }
-            if (nb->men1 != cur.men || nb->veh1 != cur.veh || nb->kinf != kinf || nb->kveh != kveh) { nb->men1 = cur.men; nb->veh1 = cur.veh; nb->kinf = kinf; nb->kveh = kveh; ch |= 1; }
-            VLOG(20, "record: battle %d: the army has loaded (men %d -> %d, vehicles %d -> %d)", nb->n, nb->men0, nb->men1, nb->veh0, nb->veh1);
-            if (cfg_armycheck && g_preGames == g_armyOf - 1 && !strcmp(g_preCamp, cur.name) && cur.squads) {   /* 0.45 */
-                int na = army_lost(nb);
-                if (na > 0) { ch |= 3; g_flPage = 0; }
-                logf_("record: battle %d: army check: %d men before it, %d lost that the kill log did not hold%s", nb->n, g_npre, na > 0 ? na : 0,
-                      na < 0 ? " (no man of before is in the army: member ids read wrong, nothing added)" : "");
-            } else if (cfg_armycheck) logf_("record: battle %d: army check skipped (no look at the army before it in this session)", nb->n);
-            g_npre = 0; g_preGames = -1;
+            if (nb->men1 != a->men || nb->veh1 != a->veh || nb->kinf != kinf || nb->kveh != kveh) { nb->men1 = a->men; nb->veh1 = a->veh; nb->kinf = kinf; nb->kveh = kveh; ch |= 1; }
+            VLOG(20, "record: battle %d: the army has loaded (men %d -> %d, vehicles %d -> %d ; %s)", nb->n, nb->men0, nb->men1, nb->veh0, nb->veh1, g_seen == 2 ? "read as the engine loaded it" : "first look on the page");
+            int other = g_nOff && (g_nOff != g_pre.sq || g_nBid != g_pre.pl);                               /* 0.51: a squad came or went after the last look on the page */
+            if (cfg_armycheck && g_preGames == g_armyOf - 1 && !strcmp(g_preCamp, cur.name) && g_aftOk && !other) {   /* 0.45 */
+                int back, byname, na = army_lost(nb, g_seen == 1 || (g_late && late_new(nb->n)), &back, &byname);
+                if (na >= 0) ch |= 1;                                     /* names and ids of the cards may be others now */
+                if (na > 0 || back) { ch |= 3; g_flPage = 0; }
+                logf_("record: battle %d: army check: %d men in %d squads before it, %d in %d after it, %d lost that the kill log did not hold, %d on the kill log but alive (or twice), %d matched by the name only, %d went over to the enemy, %d back under the id of the battle, %d under another%s", nb->n, g_pre.men, g_pre.sq,
+                      g_aft.men, g_aft.sq, na > 0 ? na : 0, back, byname, g_over, g_idSame, g_idOther, na < 0 ? " (this is not the army of before: nothing changed)" : "");
+            } else if (cfg_armycheck) logf_("record: battle %d: army check skipped (%s ; %d squads with %d places in the battle, %d with %d before it)", nb->n, !g_aftOk ? "the army could not be read" :
+                                            other && g_preGames == g_armyOf - 1 ? "the army is not the one of the last look" : "no look at the army before it in this session", g_nOff, g_nBid, g_pre.sq, g_pre.pl);
+            g_preGames = -1;
             g_armyOf = 0;
         }
+        if (hp && g_aftOk && hulls_back(cur.games)) { ch |= 1; g_flPage = 0; }
+        g_seen = 0;
     }
-    if (cfg_armycheck && !g_armyOf && cur.squads && !cur.unres && cur.games == g_last.games && (g_preGames != cur.games || t - g_preAt >= 1000)) {
-        pre_capture(&cur); g_preAt = t;                                   /* 0.45: the men before the next battle */
+    if (cfg_armycheck && !g_armyOf && cur.squads && !cur.unres && cur.games == g_last.games) {
+        pre_capture(&cur);                                                /* 0.45: the men before the next battle */
+        if (g_recOld && g_preGames == cur.games && (g_armyIn || settle_step(&g_oldSettle, &cur, t))) {   /* 0.50 */
+            int out = cards_fix(g_pre.m, g_pre.men);
+            g_recOld = 0;
+            ch |= 1;                                                      /* 0.51: also without a wrong card: looked at once is enough */
+            if (out) g_flPage = 0;
+            logf_("record: written by an older version: %d card(s) of the fallen were wrong and are gone", out);
+        }
     }
     atBind = ab;
     if (atBind || loaded || (ch & 3) == 3) {                              /* 0.10: battles without a world ask GEM CampaignLink */
@@ -2701,13 +3369,17 @@ static void observe(void *view, int atBind)
         const Battle *b = &g_bat[g_nbat - 1];
         int named = 0, withSquad = 0, withPic = 0;
         for (int i = g_nfall - 1; i >= 0 && g_fall[i].n == b->n; i--) { named++; withSquad += strcmp(g_fall[i].squad, "-") != 0; withPic += strcmp(g_fall[i].pic, "-") != 0; }
-        logf_("record: battle %d %s | %s | world %s | lost by the kill log: %d men, %d vehicles, %d emplacements | army (not used for losses, spawners left out) men %d -> %d, vehicles %d -> %d | ground %d -> %d | kills %d / %d (from the %s) | %d cards of the fallen (%d with their squad, %d with a portrait)",
-              b->n, b->won ? "won" : "lost", b->kind == 'a' ? "attack" : b->kind == 'd' ? "defence" : "attack / defence not known", b->world[0] ? b->world : "not known", lost_men(b), lost_veh(b), lost_emp(b), b->men0, b->men1, b->veh0, b->veh1, b->ground0, b->ground1, b->kinf, b->kveh,
+        logf_("record: battle %d %s | %s | world %s | lost: %d men, %d vehicles, %d emplacements | army (not used for losses, spawners left out) men %d -> %d, vehicles %d -> %d | ground %d -> %d | kills %d / %d (from the %s) | %d cards of the fallen (%d with their squad, %d with a portrait)",
+              b->n, b->won < 0 ? "(result not known)" : b->won ? "won" : "lost", b->kind == 'a' ? "attack" : b->kind == 'd' ? "defence" : "attack / defence not known", b->world[0] ? b->world : "not known", lost_men(b), lost_veh(b), lost_emp(b), b->men0, b->men1, b->veh0, b->veh1, b->ground0, b->ground1, b->kinf, b->kveh,
               b->check == 2 ? "kill hook" : "counters", named, withSquad, withPic);
         g_blPage = g_flPage = 0;
     }
     if (ch & 4) VLOG(20, "record: kill hook data dropped - the page came back with no new battle result");
-    if ((ch & 1) && !store_save(cur.name)) LOG_CAPPED(3, "record: could not write the record file in %s", g_storeDir);
+    if (ch & 1) g_dirty = 1;
+    if (g_dirty && ((ch & 1) || t - g_savedAt > 3000)) {                  /* 0.51: tried again until it is written */
+        g_savedAt = t;
+        if (store_save(cur.name)) g_dirty = 0; else LOG_CAPPED(3, "record: could not write the record file in %s - tried again at the next looks", g_storeDir);
+    }
 }
 
 /* ---- layout variant ---- */
@@ -2863,7 +3535,8 @@ static void fill_page(void *view, int selSquad)
         if (!b) { static const char *c[] = { "cm_bn", "cm_bd", "cm_br", "cm_bw", "cm_bx" }; for (int j = 0; j < 5; j++) set_row(view, c[j], i + 1, " "); continue; }
         snprintf(buf, sizeof buf, "%d", b->n); set_row(view, "cm_bn", i + 1, buf);
         battle_date(b->at, buf, sizeof buf); set_row(view, "cm_bd", i + 1, buf);
-        set_row(view, "cm_br", i + 1, col(buf, sizeof buf, b->won ? C_YELLOW : C_RED, b->won ? loc_or(LK "gem_cm_victory", "VICTORY") : loc_or(LK "gem_cm_defeat", "DEFEAT")));
+        if (b->won < 0) set_row(view, "cm_br", i + 1, "-");               /* 0.51 */
+        else set_row(view, "cm_br", i + 1, col(buf, sizeof buf, b->won ? C_YELLOW : C_RED, b->won ? loc_or(LK "gem_cm_victory", "VICTORY") : loc_or(LK "gem_cm_defeat", "DEFEAT")));
         set_row(view, "cm_bw", i + 1, b->world[0] ? world_shown(b->world) : "-");   /* 0.32 */
         set_row(view, "cm_bx", i + 1, b->kind == 'a' ? loc_or(LK "gem_cm_b_attack", "Attack") : b->kind == 'd' ? loc_or(LK "gem_cm_b_defence", "Defence") : "-");   /* 0.23 */
     }
@@ -3112,6 +3785,7 @@ static void *hk_view_bind(void *view, void *a2, void *a3, void *a4)
     memset(g_sortPic, 0, sizeof g_sortPic);
     g_layoutView = NULL; g_page = NULL; g_kidsPage = NULL; g_pickSquad = -1;   /* a new page: the variant is chosen again, the pictures set again */
     convert_battles(); g_convertAt = GetTickCount64();
+    g_none = -1;
     observe(view, 1);
     uc_observe(view, 1);
     refresh(view, 1);
@@ -3163,6 +3837,7 @@ static void *hk_view_notify(void *view, void *ev, void *a3, void *a4)
         return (void *)1;
     }
     void *r = o_viewNotify(view, ev, a3, a4);
+    g_observedAt = 0;                                   /* 0.51: the look after a click is never left out: the next click can be START */
     uc_observe(view, 1);                                /* 0.24: a BUY / DISMISS click */
     refresh(view, 0);
     return r;
@@ -3310,8 +3985,12 @@ static void cost_line(void *view)
     if (unit != lastUnit) { lastUnit = unit; VLOG(30, "price line: %s MP, %s CP", a, b); }
 }
 
+/* 0.51: the look at the army as the engine loaded it: once, as the page updates itself for it, before anybody else's update (GEM CampaignLink gives
+   the free squad of a relic there) */
+static void army_in(void *view) { if (g_armyIn) { observe(view, 0); g_armyIn = 0; g_observedAt = 0; } }
 static void *hk_view_update(void *view, void *a2, void *a3, void *a4)
 {
+    if (g_armyIn && view && VT(view) == V_VIEW) army_in(view);
     void *r = o_viewUpdate(view, a2, a3, a4);
     if (!cfg_page || !view || VT(view) != V_VIEW) return r;
     ULONGLONG now = GetTickCount64();
@@ -3319,6 +3998,18 @@ static void *hk_view_update(void *view, void *a2, void *a3, void *a4)
     uc_observe(view, 0);
     refresh(view, 0);
     cost_line(view);
+    return r;
+}
+
+/* 0.51: the engine raises event 0x101F twice for every load: 0 = it begins, 1 = the army is there. On 1 the view takes the dead out of the squads
+   (exe+0x107690) and updates itself, all in this one call: as it does (army_in) the army is as the battle left it, also with nobody in it */
+static AnyFn o_viewEvent;
+static void *hk_view_event(void *view, void *ev, void *a3, void *a4)
+{
+    int in = cfg_page && view && ev && VT(view) == V_VIEW && U32(ev, EV_ID) == EV_ARMY && U32(ev, EV_VALUE) == 1;
+    if (in) g_armyIn = 1;
+    void *r = o_viewEvent(view, ev, a3, a4);
+    if (in) army_in(view);                              /* when it did not update itself */
     return r;
 }
 
@@ -3330,7 +4021,7 @@ static void *panel_notify(int i, void *panel, void *ev, void *a3, void *a4)
         void **vt = VT(panel);
         if (vt == V_PANELVET || vt == V_PANELSTAGE || vt == V_PANELR[0] || vt == V_PANELR[1] || vt == V_PANELR[2]) {
             uint8_t *view = PTR(panel, O_PANEL_OWNER);
-            if (view && VT(view) == V_VIEW) { uc_observe(view, 1); refresh(view, 0); cost_line(view); }   /* 0.24: a double click buys */
+            if (view && VT(view) == V_VIEW) { g_observedAt = 0; uc_observe(view, 1); refresh(view, 0); cost_line(view); }   /* 0.24: a double click buys */
         }
     }
     return r;
@@ -3342,7 +4033,7 @@ static void *hk_insp_notify(void *insp, void *ev, void *a3, void *a4)
     void *r = o_inspNotify(insp, ev, a3, a4);
     uint8_t *view = (uint8_t *)g_view;
     if (cfg_page && insp && view && !IsBadReadPtr(view, O_VIEW_SEL + 8) && VT(view) == V_VIEW && PTR(view, O_VIEW_INSP) == (uint8_t *)insp)
-        refresh(view, 0);
+        { g_observedAt = 0; refresh(view, 0); }
     return r;
 }
 static void *hk_panel_notify0(void *p, void *ev, void *a3, void *a4) { return panel_notify(0, p, ev, a3, a4); }
@@ -3408,6 +4099,9 @@ static void load_ini(const char *ini)
     GetPrivateProfileStringA(UH_SECT, "AsMen", ASMEN_DEF, cfg_asmen, sizeof cfg_asmen, ini);
     GetPrivateProfileStringA(UH_SECT, "NotLost", NOTLOST_DEF, cfg_notlost, sizeof cfg_notlost, ini);
     cfg_armycheck = GetPrivateProfileIntA(UH_SECT, "ArmyCheck", 1, ini);
+    cfg_lostveh   = GetPrivateProfileIntA(UH_SECT, "LostVehicles", 1, ini);            /* 0.52 */
+    GetPrivateProfileStringA(UH_SECT, "UsedUpTag", "pod_spent", cfg_usedtag, sizeof cfg_usedtag, ini);
+    GetPrivateProfileStringA(UH_SECT, "UsedUp", USEDUP_DEF, cfg_usedup, sizeof cfg_usedup, ini);
     GetPrivateProfileStringA(UH_SECT, "PossessedTag", "possessed", cfg_posstag, sizeof cfg_posstag, ini);
     GetPrivateProfileStringA(UH_SECT, "PossessedCrewTag", "possessed_talk", cfg_posscrew, sizeof cfg_posscrew, ini);
     GetPrivateProfileStringA(UH_SECT, "EmplacementTag", "cannon", cfg_emptag, sizeof cfg_emptag, ini);
@@ -3477,8 +4171,9 @@ static void install(const char *exe)
             { V_VIEW, SL_BIND, (void *)hk_view_bind, &o_viewBind },
             { V_VIEW, SL_NOTIFY, (void *)hk_view_notify, &o_viewNotify },
             { V_VIEW, SL_VIEW_UPDATE, (void *)hk_view_update, &o_viewUpdate },
+            { V_VIEW, SL_EVENT, (void *)hk_view_event, &o_viewEvent },
         };
-        page = install_set(h, 3);
+        page = install_set(h, g_okEvent ? 4 : 3);
         if (page && g_okPanels) {
             Hook p[] = {
                 { V_PANELVET, SL_NOTIFY, (void *)hk_panel_notify0, &o_panelNotify[0] },
@@ -3513,6 +4208,11 @@ static void install(const char *exe)
         };
         kill = install_set(h, 2);
     }
+    int count = 0;                                                          /* 0.52 */
+    if (cfg_record && kill && g_okCount) {
+        Hook c[] = { { V_COUNT, g_countSlot, (void *)hk_count, &o_count } };
+        count = install_set(c, 1);
+    }
     int fly = 0;                                                            /* 0.11: no card deal-in; independent of the page */
     static AnyFn o_fly[3];
     if (!cfg_flyin && g_okFly) {
@@ -3538,9 +4238,14 @@ static void install(const char *exe)
     logf_("%-28s %s", "most expensive kill", state(cfg_bestkill, killFound, kill));
     logf_("%-28s %s", "battle record", state(cfg_record && cfg_page, pageFound && g_okSession, page));
     logf_("%-28s %s", "  kills / losses per battle", state(cfg_record, killFound, kill));
+    logf_("%-28s %s", "  losses nobody is credited", state(cfg_record, killFound && g_okCount, count));                              /* 0.52 */
+    logf_("%-28s %s", "  army check as it loads", state(cfg_record && cfg_page && cfg_armycheck, g_okEvent, page));
     logf_("%-28s %s", "  portrait of a lost man", state(cfg_record, killFound && g_okBreedPic, kill));
     logf_("%-28s %s", "  name of a lost man", state(cfg_record && cfg_names, killFound && g_okPName, kill));
     if (g_okPName) logf_("engine: soldier name exe+0x%llX name id +0x%X string free exe+0x%llX", EXE_OFF(g_humanName), O_HUMAN_NAMEID, EXE_OFF(g_opDelete));
+    if (g_okDead) logf_("engine: dead flag: body +0x%X life +0x%X flags +0x%X", O_ENT_BODY, O_BODY_LIFE, O_LIFE_FLAGS);
+    if (g_okCount) logf_("engine: loss counter exe+0x%llX slot %d%s player +0x%X unit in the event +0x%X | owner of a unit +0x%X relation exe+0x%llX the player's number exe+0x%llX | seat of a man +0x%X bit 28, +0x%X", EXE_OFF(g_countFn), g_countSlot,
+                         count && (void *)o_count != (void *)g_countFn ? " (another dll's hook before this one)" : "", O_CNT_PLAYER, O_EV_UNIT, O_OWNER, EXE_OFF(g_relation), EXE_OFF(g_localNo), O_LINK_FLAGS, O_LINK);
     logf_("%-28s %s", "cards appear at once", state(!cfg_flyin, g_okFly, fly));
     logf_("%-28s %s", "price line (buy cards)", state(cfg_cost && cfg_page, pageFound && g_okRpCost, page));   /* 0.48 */
     if (g_okRpCost) logf_("engine: buy card unit +0x%X unit CP total +0x%X | price line \"%s\" texts \"%s\" \"%s\"", O_RP_UNIT, O_UNIT_CPT, cfg_costPanel, cfg_costMp, cfg_costCp);
@@ -3609,6 +4314,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
 }
 
 #else
+static void pend_line(const char *line) { (void)line; }
+static void pend_save(FILE *f, const char *campaign) { (void)f; (void)campaign; }
 /* ------------------------------------------------------------------------------------ */
 /* offline test: build.bat test -> uh_test.exe [<exe> [report]]                         */
 /* the finders on a mapped exe (one per process; "report" = only say what the exe has: server / editor), then the tag    */
@@ -3623,6 +4330,8 @@ static void fake_set(int n, const char **names)
     *(uint8_t **)(c + TC_VEC_BEG) = g_ftags[0]; *(uint8_t **)(c + TC_VEC_END) = g_ftags[n];
 }
 
+#include "uh_test_army.inc"
+#include "uh_test_battles.inc"
 int main(int argc, char **argv)
 {
     int bad = 0;
@@ -3700,13 +4409,29 @@ int main(int argc, char **argv)
         printf("  price line (0.48) %s: buy card unit +%X unit CP total +%X\n", g_okRpCost ? "found" : "NOT FOUND", O_RP_UNIT, O_UNIT_CPT);
         if (!g_okRpCost) { printf("  FAIL: 0.48 price line not found\n"); bad = 1; }
         if (g_timestamp == 0x6AFC6D57 && g_okRpCost && !(O_RP_UNIT == 0x2E8 && O_UNIT_CPT == 0x3C0 && EXE_OFF(g_getCost) == 0xD50820)) { printf("  FAIL: 0.48 offsets differ from the notes (card +0x2E8, CP +0x3C0, GetCost exe+0xD50820)\n"); bad = 1; }
-        if (!(g_okUi && g_okSquads && g_okMember && g_okPanels && g_okTags && g_okStats && g_okKill && g_okCost && g_locEntry && g_okSession && g_okRec && g_okFields && g_okPics && g_okKids && g_okBreedPic)) { printf("  FAIL: a part was not found\n"); bad = 1; }
+        if (!(g_okUi && g_okSquads && g_okMember && g_okPanels && g_okTags && g_okStats && g_okKill && g_okCost && g_locEntry && g_okSession && g_okRec && g_okFields && g_okPics && g_okKids && g_okBreedPic && g_okEvent && g_okDead)) { printf("  FAIL: a part was not found\n"); bad = 1; }
         /* 0.4: the values the 1.069 notes give (session view+0x1D8, won 0x270, played 0x274, points 0x2C8 / 0x210, owner 0xE8; record stage 0x68, entry 0x70 / 0x48) */
         if (g_timestamp == 0x6AFC6D57 && !(O_VIEW_SESSION == 0x1D8 && O_SES_WON == 0x270 && O_SES_GAMES == 0x274 && O_SES_POINTS == 0x2C8 && O_PT_SIZE == 0x210 && O_PT_OWNER == 0xE8 &&
               O_REC_STAGE == 0x68 && O_REC_UNIT == 0x70 && O_UNIT_NAME == 0x48 && O_SES_NAME == 0x80 && O_SES_ARMY == 0xA0 && O_SES_ENEMY == 0x100 && O_SES_DIFF == 0x160)) { printf("  FAIL: 0.4 offsets differ from the 1.069 notes\n"); bad = 1; }
         printf("  soldier name (0.19) %s: GetName %llX name id %X delete %llX\n", g_okPName ? "found" : "NOT FOUND", g_okPName ? EXE_OFF(g_humanName) : 0ULL, O_HUMAN_NAMEID,
                g_okPName ? EXE_OFF(g_opDelete) : 0ULL);
         if (!g_okPName) { printf("  FAIL: soldier name not found\n"); bad = 1; }
+        printf("  dead flag (0.51) %s: body %X life %X flags %X\n", g_okDead ? "found" : "NOT FOUND", O_ENT_BODY, O_BODY_LIFE, O_LIFE_FLAGS);
+        if (g_timestamp == 0x6AFC6D57 && !(O_ENT_BODY == 0x578 && O_BODY_LIFE == 0x18 && O_LIFE_FLAGS == 0x174)) { printf("  FAIL: 0.51 dead flag differs from the notes\n"); bad = 1; }
+        printf("  loss counter (0.52) %s: %llX slot %d, player %X, unit in the event %X, owner %X, relation %llX, the player's number %llX, seat %X %X\n", g_okCount ? "found" : "NOT FOUND", g_okCount ? EXE_OFF(g_countFn) : 0ULL, g_countSlot,
+               O_CNT_PLAYER, O_EV_UNIT, O_OWNER, g_okCount ? EXE_OFF(g_relation) : 0ULL, g_okCount ? EXE_OFF(g_localNo) : 0ULL, O_LINK_FLAGS, O_LINK);
+        if (!g_okCount) { printf("  FAIL: 0.52 loss counter not found\n"); bad = 1; }
+        if (g_timestamp == 0x6AFC6D57 && g_okCount && !(EXE_OFF(g_countFn) == 0xA75450 && g_countSlot == 4 && O_CNT_PLAYER == 8 && O_EV_UNIT == 0x10 && O_OWNER == 0xDA8 && EXE_OFF(g_relation) == 0xA65410 && EXE_OFF(g_localNo) == 0x14AEF38 && O_LINK_FLAGS == 0x1C0 && O_LINK == 0x560))
+            { printf("  FAIL: 0.52 loss counter differs from the notes\n"); bad = 1; }
+        if (g_okCount) {   /* another dll (GEM Fauna) has its hook in the slot, or a jmp at the entry of the function ; something else of the engine in the slot is not taken for it */
+            void **vt = V_COUNT + g_countSlot, *was = *vt; DWORD op; uint8_t *fn = g_countFn, keep[5]; int ok = 0;
+            if (VirtualProtect(vt, 8, PAGE_READWRITE, &op)) {
+                *vt = (void *)find_count; ok = !find_count() && g_countSlot == SL_COUNT && g_countFn == fn;
+                *vt = (void *)g_killFn; ok &= find_count() != NULL; *vt = was; VirtualProtect(vt, 8, op, &op);
+            }
+            if (VirtualProtect(fn, 5, PAGE_EXECUTE_READWRITE, &op)) { memcpy(keep, fn, 5); fn[0] = 0xE9; fn[1] = 0x11; ok &= !find_count() && g_countFn == fn; memcpy(fn, keep, 5); VirtualProtect(fn, 5, op, &op); } else ok = 0;
+            ok &= !find_count(); printf("  loss counter with another dll's hook in its slot, or at its entry: %s\n", ok ? "found" : "FAIL"); if (!ok) bad = 1;
+        }
         if (g_timestamp == 0x6AFC6D57 && g_okPName && !(EXE_OFF(g_humanName) == 0x99ADE0 && O_HUMAN_NAMEID == 0x1398 && EXE_OFF(g_opDelete) == 0xDA1E38)) { printf("  FAIL: 0.19 offsets differ from the notes\n"); bad = 1; }
         /* 0.6: picture layers +0x148, dialog children +0xD8, human -> breed object +0x1390 -> portrait name +0x5C8 */
         if (g_timestamp == 0x6AFC6D57 && !(O_PIC_IMG == 0x148 && O_DLG_KIDS == 0xD8 && O_HUMAN_BREEDOBJ == 0x1390 && O_BREED_PIC == 0x5C8 &&
@@ -4004,16 +4729,18 @@ int main(int argc, char **argv)
                 char pth[MAX_PATH + 80]; store_path("Alpha", pth, sizeof pth);
                 strcpy(g_storeName, "Alpha");
                 Snap p2 = p; observe_core(&p2, 1796881244, 1);
-                acc_fallen_n('v', "lr_cc_hb_hb", 0, 0, 'v', "x", "lr_cc_hb_hb", "-", "", 0x835e);
-                acc_fallen_n('v', "lr_cc_hb_hb", 0, 0, 'v', "x", "lr_cc_hb_hb", "-", "", 0x835e);      /* the same hull killed again: one loss */
-                acc_fallen_n('v', "taurox", 0, 0, 'v', "x", "taurox", "-", "", 0x8001);
-                acc_fallen_n('e', "ig_mortar", 0, 0, 'v', "x", "ig_mortar", "-", "", 0x8337);
-                acc_fallen_n('v', "chimera", 0, 0, 'v', "x", "-", "-", "", 0);                         /* in no squad: stays a loss */
-                acc_fallen_n('h', "mp/ig/warhammer/ig_lasgun", 0, 0, 'v', "x", "sq", "-", "Axel Vane", 0x9999);
+                acc_fallen_n('v', "lr_cc_hb_hb", 0, 0, 'v', "x", "lr_cc_hb_hb", "-", "", 0x835e, NULL);
+                acc_fallen_n('v', "lr_cc_hb_hb", 0, 0, 'v', "x", "lr_cc_hb_hb", "-", "", 0x835e, NULL);      /* the same hull killed again: one loss */
+                static const Seat at1 = { 3, 0, 9, 0x835e, 0, 0 }; acc_fallen_n('v', "lr_cc_hb_hb", 0, 0, 'v', "x", "lr_cc_hb_hb", "-", "", 0x835e, &at1); g_acc.nf--; g_acc.lv--;      /* 0.51: its id, another place: another one */
+                int two = g_acc.nf == 1 && g_acc.lv == 1 && g_acc.f[1].seat.sq == 3;
+                acc_fallen_n('v', "taurox", 0, 0, 'v', "x", "taurox", "-", "", 0x8001, NULL);
+                acc_fallen_n('e', "ig_mortar", 0, 0, 'v', "x", "ig_mortar", "-", "", 0x8337, NULL);
+                acc_fallen_n('v', "chimera", 0, 0, 'v', "x", "-", "-", "", 0, NULL);                   /* in no squad: stays a loss */
+                acc_fallen_n('h', "mp/ig/warhammer/ig_lasgun", 0, 0, 'v', "x", "sq", "-", "Axel Vane", 0x9999, NULL);
                 Snap q2 = q; q2.kind = 'd'; int hc0 = observe_core(&q2, 1796881244, 1);
-                int h1 = hc0 == 3 && g_nfall == 5 && lost_veh(&g_bat[0]) == 3 && lost_emp(&g_bat[0]) == 1 && lost_men(&g_bat[0]) == 1 && hull_pending(25) && !hull_pending(24) && !g_fall[4].mid;
+                int h1 = two && hc0 == 3 && g_nfall == 5 && lost_veh(&g_bat[0]) == 3 && lost_emp(&g_bat[0]) == 1 && lost_men(&g_bat[0]) == 1 && hull_pending(25) && !hull_pending(24) && !g_fall[4].mid;
                 int sv = store_save("Alpha"); store_load("Alpha");
-                int h2 = sv && g_bat[0].kind == 'd' && g_nfall == 5 && g_fall[0].mid == 0x835e && g_fall[2].mid == 0x8337 && !g_fall[3].mid && hull_pending(25) && !strcmp(g_fall[4].pname, "Axel Vane");
+                int h2 = sv && g_bat[0].kind == 'a' && g_nfall == 5 && g_fall[0].mid == 0x835e && g_fall[2].mid == 0x8337 && !g_fall[3].mid && hull_pending(25) && !strcmp(g_fall[4].pname, "Axel Vane");
                 uint32_t army[3] = { 0x835e, 0x8337, 0x7777 };
                 int hc = hulls_core(25, army, 3);
                 int h3 = hc == 1 && g_nfall == 3 && lost_veh(&g_bat[0]) == 2 && lost_emp(&g_bat[0]) == 0 && lost_men(&g_bat[0]) == 1 && !hull_pending(25) &&
@@ -4088,31 +4815,7 @@ int main(int argc, char **argv)
             if (!a1 || !a2 || !a3 || !a4 || !a5 || !a6) bad = 1;
         }
     }
-    {   /* 0.45: men gone from the army after a battle */
-        int nb0 = g_nbat, nf0 = g_nfall;
-        Battle b; memset(&b, 0, sizeof b); b.n = 5; b.fm = 1;
-        g_nfall = 0;
-        Fallen h; memset(&h, 0, sizeof h); h.n = 5; h.type = 'h'; strcpy(h.name, "mp/sm/warhammer/ult_aux_storm"); strcpy(h.squad, "sq_a"); fall_push(&h);
-        memset(g_pre, 0, sizeof g_pre[0] * 5); g_npre = 5;
-        g_pre[0].id = 1; strcpy(g_pre[0].name, "mp/sm/warhammer/ult_aux_storm"); strcpy(g_pre[0].squad, "sq_a");
-        g_pre[1].id = 2; strcpy(g_pre[1].name, "mp/sm/warhammer/ult_aux_storm"); strcpy(g_pre[1].squad, "sq_a");
-        g_pre[2].id = 3; strcpy(g_pre[2].name, "sm_terminator_tactical_1"); strcpy(g_pre[2].squad, "sq_b"); g_pre[2].kills = 4; g_pre[2].battles = 2;
-        g_pre[3].id = 4; strcpy(g_pre[3].name, "sm_terminator_tactical_1"); strcpy(g_pre[3].squad, "sq_b");
-        g_pre[4].id = 5; strcpy(g_pre[4].name, "sm_terminator_apothecary_1"); strcpy(g_pre[4].squad, "sq_c");
-        uint32_t now1[] = { 1, 9 };                                       /* 1 lives, 9 is new; 2 is the kill hook's, 3 4 5 are gone */
-        int r1 = army_lost_core(&b, now1, 2);
-        int t1 = r1 == 3 && b.fm == 4 && g_nfall == 4 && !strcmp(g_fall[1].name, "sm_terminator_tactical_1") && g_fall[1].kills == 4 && g_fall[1].battles == 2 &&
-                 g_fall[1].type == 'h' && g_fall[1].n == 5 && !strcmp(g_fall[1].killer, "-") && !strcmp(g_fall[3].squad, "sq_c");
-        uint32_t now2[] = { 7, 8 };
-        int r2 = army_lost_core(&b, now2, 2);                             /* no man of before: ids read wrong */
-        uint32_t now3[] = { 1, 2, 3, 4, 5 };
-        int r3 = army_lost_core(&b, now3, 5);
-        int t2 = r2 == -1 && r3 == 0 && g_nfall == 4 && b.fm == 4;
-        int t3 = not_lost("mp/sm/warhammer/um_pilot") && not_lost("um_pilot") && !not_lost("mp/sm/warhammer/um_tac") && !not_lost("sm_terminator_tactical_1");
-        printf("  army check (0.45): lost men added once %s | wrong ids add nothing, all back adds nothing %s | pilots never lost %s\n", t1 ? "OK" : "FAIL", t2 ? "OK" : "FAIL", t3 ? "OK" : "FAIL");
-        if (!t1 || !t2 || !t3) bad = 1;
-        g_npre = 0; g_nfall = nf0; g_nbat = nb0;
-    }
+    if (argc <= 1 && t_army_check()) bad = 1;               /* 0.45, 0.51 */
     if (uc_selftest_logic()) bad = 1;                       /* 0.24 */
     if (uc_selftest_mod()) bad = 1;                         /* 0.25 */
     printf(bad ? "SOME FAILED\n" : "ALL OK\n");

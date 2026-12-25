@@ -37,6 +37,8 @@ summary=Melee stance, charges and the automatic melee draw for infantry, melee c
 - Needs GEM ContactDamage (melee hits on vehicles crash without it). Every player of a multiplayer match and the server need the same build.
 - AI units never try to melee an allied unit or a player's own unit: every melee target and order is checked against the game's own ally test (0.1.30).
 - AI-owned jump pack soldiers (tag `jetpack_unit`) jump at enemy infantry and vehicles 22-45 m away on their own and attack after landing (ini section [Jump]; needs GEM Teleport 0.2.15). A player's own soldiers never jump by themselves (0.1.31).
+- A melee soldier who reaches an enemy and stands there without swinging moves to another side of him after a second and attacks again; the same at a vehicle (0.1.49, ini section `[Stare]`).
+- Infantry in stance can hit a vehicle from its hull, not only near its centre, and can hit Knights (0.1.49).
 
 [gem_meleestance]
 name=MeleeStance
@@ -143,6 +145,7 @@ summary=New weapon behaviours switched on by tags in the weapon and ammo files.
 - `lock_on` on the weapon with `atgm` on its ammo: fire-and-forget missiles that keep tracking the target that was under the sight when they left.
 - `drift_<N>` on the weapon: its rounds veer off their line with a steady sideways pull.
 - `turn_<N>` and `lock_lead` on a `lock_on` weapon: its missiles turn at N degrees a second and aim at where a moving target will be; an attack order locks the ordered target even when the sight line misses it, and a lock follows the target's body, not its map position (WeaponScript 1.1.5).
+- A lock goes for the unit under the crosshair (direct control) or the ordered unit, also when the launcher's own line is blocked or runs beside it.
 - A `lock_on` weapon that also carries the tag `lock_air` is for aircraft only: a missile whose lock is the ground or a unit without the tag `air_vehicle` / `valkyrie` explodes in flight 0.1 s after launch and the firing unit gets the script event `lock_air_refused` (1.1.8, ini keys AirLockTag, AirTags, AirFuseMs).
 
 [gem_bombbay]
@@ -388,6 +391,9 @@ summary=Conquest: the campaign and the battle can read and change each other.
 - 0.26: 48 names per world type; the translated names are one list per type, like the soldier names.
 - 0.27: a sector under an invasion warning no longer loses a defender per wave, the relic you win is the one that was shown, and a sold relic squad stays sold.
 - 0.28: after loading an older campaign save, relics and supply caches won later than that save can be won again.
+- 0.35: a relic squad is no longer given a second time after the game is restarted or a save is loaded again; two campaigns with the same name no longer wipe each other's scouted worlds and relics; opening an older save no longer loses warp storms and invasion warnings.
+- 0.38: supply caches pay more as the campaign goes on (300 to 1000 manpower). New: ammo caches, on about one world in twelve, pay 1500 to 3000 ammo for the first battle you win there. About one world in seven holds a relic.
+- 0.39: the screen after a battle says when you won a supply cache, an ammo cache or a relic. Needs the new mod version.
 
 [gem_unithistory]
 name=UnitHistory
@@ -398,6 +404,7 @@ summary=Conquest: a combat log for your army. Every battle, every unit's kills a
 - Battle log: one row per battle with its world, the result, whether you attacked or defended, your losses, your kills and the most expensive kill.
 - The Fallen: every man and vehicle you lost, with his name, his kills, the battles he fought and what killed him. Sort by newest, kills or battles.
 - Squads: pick any squad on the page to see its battles fought, infantry and vehicle kills and its most expensive kill, with unit portraits.
+- Vehicles lost without an enemy kill (own fire, fire, water, blown up by the crew) are on the list too.
 - A vehicle whose hull you get back after the battle is not counted as lost. Ammo crates, trailers, off-map strike units and possessed vehicles are not counted as units or losses.
 - Two page sizes, so it fits a 1080p window.
 - Works in the game only; it does nothing in the editor or on a hosted server.
