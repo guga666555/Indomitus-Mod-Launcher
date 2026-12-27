@@ -1,5 +1,5 @@
 /*
- * GEM UnitHistory 0.6  -  Call to Arms: Gates of Hell (GEM 2, game 1.069), Dynamic Campaign ("Conquest")
+ * GEM UnitHistory 0.54  -  Call to Arms: Gates of Hell (GEM 2, game 1.069), Dynamic Campaign ("Conquest")
  *
  * A unit history panel on the Conquest army page, for the unit selected in Veterans or in a stage:
  *   battles fought, infantry kills, vehicle kills, most expensive kill.
@@ -59,7 +59,7 @@
 #include <io.h>
 #include "uh_wide.h"
 
-#define UH_VERSION "0.52"
+#define UH_VERSION "0.54"
 #define UH_NAME    "GEM UnitHistory"
 #define UH_SECT    "UnitHistory"
 
@@ -2518,6 +2518,29 @@ static int pg_clamp(int page, int rows, int per) { int n = pg_pages(rows, per); 
 static int cm_pages(int rows) { return pg_pages(rows, CM_ROWS); }
 static int cm_clamp(int page, int rows) { return pg_clamp(page, rows, CM_ROWS); }
 
+/* an army code as a file-name part ("ig" -> "ig"); 0 = not usable */
+static int pic_code(const char *in, char *out, size_t cap)
+{
+    size_t n = strlen(in);
+    if (!n || n >= cap) return 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = in[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return 0;
+        out[i] = c;
+    }
+    out[n] = 0;
+    return 1;
+}
+
+static void result_flag_path(const char *army, char *path, size_t cap)
+{
+    char code[20];
+    path[0] = 0;
+    if (pic_code(army, code, sizeof code))
+        snprintf(path, cap, "/interface/pages/main/dynamic_campaign/flag_result_%s", code);
+}
+
 #ifndef UH_TEST
 static int g_open = 0;
 
@@ -2887,21 +2910,6 @@ static void squad_pic(const uint8_t *rec, char *out, size_t cap)
     if (t && (p.s.cap <= 15 || !IsBadReadPtr(t, p.s.size + 1))) { memcpy(out, t, p.s.size); out[p.s.size] = 0; }
     g_pathDtor(&p);
     if (g_nsqPic < 96) { g_sqPic[g_nsqPic].unit = unit; snprintf(g_sqPic[g_nsqPic].path, sizeof g_sqPic[0].path, "%s", out); g_nsqPic++; }
-}
-
-/* an army code as a file-name part ("ig" -> "ig"); 0 = not usable */
-static int pic_code(const char *in, char *out, size_t cap)
-{
-    size_t n = strlen(in);
-    if (!n || n >= cap) return 0;
-    for (size_t i = 0; i < n; i++) {
-        char c = in[i];
-        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return 0;
-        out[i] = c;
-    }
-    out[n] = 0;
-    return 1;
 }
 
 /* localized name of a unit set entry name (squad or vehicle), cut for the table */
@@ -3463,7 +3471,7 @@ static void select_squad(void *view, int squad)
 
 static void fill_page(void *view, int selSquad)
 {
-    char buf[256], nm[96], t[64], id[24], path[200], code[20];
+    char buf[256], nm[96], t[64], id[24], path[200];
     int nrows = 0, squads = 0, empty = 0, bestCost = 0, top = -1; char bestType = 0, bestName[NAME_MAX_] = "";
     Snap sn;
     int ok = snap_now(view, &sn, 1, &nrows, &squads, &empty, &bestCost, &bestType, bestName);
@@ -3491,10 +3499,9 @@ static void fill_page(void *view, int selSquad)
         set_text(view, "cm_h_sides", buf);
         set_text(view, "cm_d_world", world); set_text(view, "cm_d_sector", sector); set_text(view, "cm_d_grade", grade);
         set_text(view, "cm_d_garrison", army_text(army)); set_text(view, "cm_d_threat", col(buf, sizeof buf, C_ORANGE, army_text(enemy)));
-        /* the two sides' flags, as the engine names them for the army page */
-        path[0] = 0; if (pic_code(army, code, sizeof code)) snprintf(path, sizeof path, "/interface/pages/main/dynamic_campaign/flag_%s", code);
+        result_flag_path(army, path, sizeof path);
         set_pic("cm_flag_a", path, NULL);
-        path[0] = 0; if (pic_code(enemy, code, sizeof code)) snprintf(path, sizeof path, "/interface/pages/main/dynamic_campaign/flag_%s", code);
+        result_flag_path(enemy, path, sizeof path);
         set_pic("cm_flag_e", path, NULL);
     }
     /* tiles */
@@ -4554,6 +4561,20 @@ int main(int argc, char **argv)
         fallen_fit(label, sizeof label, "\xD0\x96\xD0\x96\xD0\x96", 14, 1);
         ok &= !strcmp(label, "\xD0\x96\n\xD0\x96\n\xD0\x96");
         printf("  fallen card labels: full class, personal name, squad, killer and UTF-8 wrap %s\n", ok ? "OK" : "FAIL");
+        if (!ok) bad = 1;
+    }
+
+    {
+        char path[200];
+        result_flag_path("IG", path, sizeof path);
+        int ok = !strcmp(path, "/interface/pages/main/dynamic_campaign/flag_result_ig");
+        result_flag_path("csm", path, sizeof path);
+        ok &= !strcmp(path, "/interface/pages/main/dynamic_campaign/flag_result_csm");
+        result_flag_path("", path, sizeof path);
+        ok &= !path[0];
+        result_flag_path("bad/code", path, sizeof path);
+        ok &= !path[0];
+        printf("  combat log result flags: %s\n", ok ? "OK" : "FAIL");
         if (!ok) bad = 1;
     }
 

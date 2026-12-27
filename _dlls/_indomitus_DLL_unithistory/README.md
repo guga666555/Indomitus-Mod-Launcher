@@ -433,3 +433,10 @@ vehicle counted as the player's dead, and attack / defence was the wrong way rou
 - **Load order**: after GEM Fauna, which hooks the same slot and expects engine code in it. The launcher loads by name, so it is.
 - Tests: `build.bat test` = self test + `uh_page_test.exe` (the dll's own source between a made-up engine and clock, 542 checks,
   random campaigns), then the finders on the three exes. Output: `test_expected.txt`.
+
+## 0.54 (Dec 27 2026) Combat Log banners
+
+The theatre panel uses the battle results banners for both armies. The game loads
+`/interface/pages/main/dynamic_campaign/flag_result_<army>` in the existing picture slots.
+The matching Invictus layout sets those slots to 211 x 33 (wide) and 179 x 28 (compact).
+The army overview keeps its regular flags. No settings or campaign records change.

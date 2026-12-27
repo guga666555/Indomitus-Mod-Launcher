@@ -15,6 +15,7 @@ price line format (0.48): ok
   battle log sort orders (0.34): OK
   page: sort OK | names "Leman Russ Battle Tank" "Armoured Fist Autogun..." OK | pages OK | slots OK
   fallen card labels: full class, personal name, squad, killer and UTF-8 wrap OK
+  combat log result flags: OK
   record: file OK | battle (hook) OK | battle (counters) OK | save / load OK | bind / older save OK | date "12.07.2026.M42" world "Tyrane Tertius, Feudal World" OK
   battle worlds (0.10): no CampaignLink OK | named from its export OK | no record there OK | save / load OK | 0.9 line + token OK
   world names (CampaignLink's cl_world_shown, 0.33) / type words from language keys (0.32): OK
@@ -267,7 +268,7 @@ unit caps: units_test.set line 4: ig_knight_paladin(ig) is in the ini pool Knigh
   unit caps mod rows (0.25): pools from rows, ini wins OK | card text OK / OK / OK / OK
   unit caps mod rows (0.25): switched-on mods from game.log OK
 ALL OK
-page test (GEM UnitHistory 0.52): cases
+page test (GEM UnitHistory 0.54): cases
   ok   a campaign opens: its army is known at once
   ok   one shot, one burned: both are on the list the moment the page is back
   ok   the page opens again: nothing changes
@@ -1032,6 +1033,7 @@ unit caps: mod invictus_dev: 175 LIMIT row(s) in 3 roster file(s)
   battle log sort orders (0.34): OK
   page: sort OK | names "Leman Russ Battle Tank" "Armoured Fist Autogun..." OK | pages OK | slots OK
   fallen card labels: full class, personal name, squad, killer and UTF-8 wrap OK
+  combat log result flags: OK
   record: file OK | battle (hook) OK | battle (counters) OK | save / load OK | bind / older save OK | date "12.07.2026.M42" world "Tyrane Tertius, Feudal World" OK
   battle worlds (0.10): no CampaignLink OK | named from its export OK | no record there OK | save / load OK | 0.9 line + token OK
   world names (CampaignLink's cl_world_shown, 0.33) / type words from language keys (0.32): OK
