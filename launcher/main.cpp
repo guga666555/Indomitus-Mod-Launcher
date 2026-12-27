@@ -1808,7 +1808,7 @@ static int StartAndInject(const std::wstring& exe, const std::vector<std::wstrin
         std::wstring err;
         if (!EnsureModsEnabled(g_cfg, err)) return Fail(8, L"Could not enable the required mods:\n%ls", err.c_str());
         EnsureHotkeys(g_cfg);
-        if (SupportsAudio128(exe, dlls)) EnsureAudio128(FindOptionsSet(g_cfg));
+        if (SupportsExtendedAudio(exe, dlls)) EnsureDefaultAudioBuffers(FindOptionsSet(g_cfg));
     }
 
     std::wstring exeDir = DirOf(exe);

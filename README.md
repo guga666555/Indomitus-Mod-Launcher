@@ -81,7 +81,7 @@ builds every payload DLL and gathers the files in its own folder (it copies noth
 
 | Payload DLL | Folder under `_dlls\` | What it adds |
 |---|---|---|
-| `gem_audio` | `_indomitus_DLL_audio` | Adds 96 and 128 to Audio > Buffers. Defaults to 128 buffers and up to six copies of each sound. |
+| `gem_audio` | `_indomitus_DLL_audio` | Adds 96 and 128 to Audio > Buffers. Defaults to 96 buffers and up to six copies of each sound. |
 | `gem_boardfilter` | `_indomitus_DLL_boarder` | who may crew / board a vehicle, by `board_` / `boarder_` tags |
 | `gem_bombbay` | `_indomitus_DLL_new_airstrike` | bomb-bay airstrikes |
 | `gem_botlink` | `_indomitus_DLL_botlink` | Conquest bot Lua: squad orders and scene questions through `IsSquadTagged` (work in progress) |

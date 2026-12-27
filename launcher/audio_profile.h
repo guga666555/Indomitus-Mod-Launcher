@@ -3,7 +3,7 @@
 #pragma once
 
 // Only migrate builds where gem_audio supports the extended buffer list.
-static bool SupportsAudio128(const std::wstring& exe, const std::vector<std::wstring>& dlls)
+static bool SupportsExtendedAudio(const std::wstring& exe, const std::vector<std::wstring>& dlls)
 {
     if (std::none_of(dlls.begin(), dlls.end(), [](const std::wstring& path) {
         return !_wcsicmp(PathFindFileNameW(path.c_str()), L"gem_audio.dll");
@@ -22,13 +22,13 @@ static bool SupportsAudio128(const std::wstring& exe, const std::vector<std::wst
 
 // Find only options > sound > buffers. Ignore comments, quoted braces and other buffers keys.
 // Return an empty string for malformed or ambiguous profiles.
-static std::string WithAudio128(const std::string& text)
+static std::string WithDefaultAudioBuffers(const std::string& text, bool had128Default = false)
 {
     const auto missing = std::string::npos;
     size_t i = text.compare(0, 3, "\xef\xbb\xbf") == 0 ? 3 : 0;
     size_t root = missing, sound = missing, buffers = missing, end = missing;
     int depth = 0;
-    bool inSound = false;
+    bool inSound = false, preserve = false;
     auto skip = [&]() {
         while (i < text.size()) {
             if (text[i] == ';') {
@@ -75,6 +75,8 @@ static std::string WithAudio128(const std::string& text)
                 end = i;
                 if (value.size() >= 2 && value.front() == '"') value = value.substr(1, value.size()-2);
                 if (value != "16" && value != "32" && value != "64" && value != "96" && value != "128") return {};
+                // Keep lower choices made after the previous 128-buffer test build.
+                preserve = had128Default && value != "128";
                 skip();
                 if (i == text.size() || text[i] != '}') return {};
             }
@@ -85,29 +87,33 @@ static std::string WithAudio128(const std::string& text)
         } else if (!depth || token().empty()) return {};
     }
     if (depth || root == missing) return {};
+    if (preserve) return text;
+    const std::string setting = "\"96\"";
     std::string out = text;
-    if (buffers != missing) return out.replace(buffers, end - buffers, "\"128\"");
+    if (buffers != missing) return out.replace(buffers, end - buffers, setting);
     const std::string nl = text.find("\r\n") == missing ? "\n" : "\r\n";
-    if (sound != missing) return out.insert(sound, nl + "\t\t{buffers \"128\"}");
-    return out.insert(root, nl + "\t{sound {buffers \"128\"}}");
+    if (sound != missing) return out.insert(sound, nl + "\t\t{buffers " + setting + "}");
+    return out.insert(root, nl + "\t{sound {buffers " + setting + "}}");
 }
 
-static void EnsureAudio128(const std::wstring& opt)
+static void EnsureDefaultAudioBuffers(const std::wstring& opt)
 {
     if (opt.empty()) return; // The first unmodded start creates the profile.
-    const auto backup = opt + L".launcher-audio128-backup";
+    const auto backup = opt + L".launcher-audio96-backup";
     if (PathFileExistsW(backup.c_str())) return;
     const auto before = ReadFileA(opt);
-    const auto after = WithAudio128(before);
+    const bool had128Default = PathFileExistsW((opt + L".launcher-audio128-backup").c_str());
+    const auto after = WithDefaultAudioBuffers(before, had128Default);
     if (after.empty() || !CopyFileW(opt.c_str(), backup.c_str(), TRUE)) {
         Log(L"audio: unexpected layout or backup unavailable, leaving %ls unchanged", opt.c_str());
         return;
     }
-    // A successful backup also marks an already-128 profile, so later manual choices stick.
+    // The backup marks this profile even if its current setting already matches.
     if (before != after && (ReadFileA(opt) != before || !WriteFileAtomic(opt, after))) {
         DeleteFileW(backup.c_str()); // Only the copy created above. Retry next time.
-        Log(L"audio: skipped 128, profile changed or could not be written");
+        Log(L"audio: skipped 96, profile changed or could not be written");
         return;
     }
-    Log(L"audio: initial buffer setting 128, profile backup %ls", backup.c_str());
+    Log(before == after ? L"audio: kept existing setting, profile backup %ls"
+                        : L"audio: set initial buffers to 96, profile backup %ls", backup.c_str());
 }

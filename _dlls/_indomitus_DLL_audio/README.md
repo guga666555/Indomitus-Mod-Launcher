@@ -4,7 +4,7 @@ Gates of Hell 1.069 with Miles 9.3y. The game and editor get two new buffer choi
 
 ## Settings
 
-The launcher sets Options > Audio > Buffers to 128 once per game profile, including existing profiles. A player can choose a lower setting at any time. The launcher keeps that choice across updates. The original profile is saved as options.set.launcher-audio128-backup. Keep that backup in place because its presence marks the default as applied. The game creates missing profiles on its initial unmodded run. The launcher applies the default on the first Invictus launch with that profile. Select 64 before going back to an older launcher. More active sounds can increase CPU use.
+The launcher sets Options > Audio > Buffers to 96 once per game profile, including existing profiles. Players can switch to 128 or choose a lower setting at any time. The launcher keeps that choice across updates. The original profile is saved as options.set.launcher-audio96-backup. Profiles from the earlier 128-buffer test build keep any lower choice. Keep that backup in place because its presence marks the default as applied. The game creates missing profiles on its initial unmodded run. The launcher applies the default on the first Invictus launch with that profile. Select 64 before going back to an older launcher. More active sounds can increase CPU use.
 
 | Buffers | Main channels | Effects | Unit voices |
 |---|---:|---:|---:|
