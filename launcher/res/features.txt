@@ -156,6 +156,17 @@ summary=Airstrike planes drop their own bombs from the bomb bay.
 - The release interval and the altitude are part of the action name.
 - In multiplayer and co-op the host drops the same stick of bombs for every player (0.8), and they fly forward with the plane (0.9).
 
+[gem_flyer]
+name=Flyer
+group=Vehicles and weapons
+summary=Units that really fly: they hold their height, go straight over walls and houses and fall out of the sky when they are shot down.
+- A unit with `{Chassis "flyer"}` never lands. It follows the terrain, climbs over houses, walls and big walkers, leans into its turns and keeps its distance from other flyers. The Blight Drone uses it.
+- In direct control Q climbs, left Alt descends, S flies backwards, and left Shift with A or D flies sideways.
+- Under AI control a flyer with ranged weapons stops within range of its target instead of flying on over it.
+- AI crews do not leave their guns and vehicles because an enemy flyer passes over them.
+- `{Chassis "airframe"}` is for call-in aircraft on baked flight clips: the aircraft is spotted and shot at where it is seen, and shot down it falls to the real ground.
+- A mod whose units use these chassis types does not load without this DLL. Every player of a multiplayer match and the server need the same build.
+
 [gem_boardfilter]
 name=BoardFilter
 group=Vehicles and weapons

@@ -56,6 +56,7 @@ call :build _indomitus_DLL_crewvoice             src\build.bat       src\out    
 call :build _indomitus_DLL_defdoctrine           build.bat           dist         gem_defdoctrine
 call :build _indomitus_DLL_gem_fauna             build.bat           dist         gem_fauna
 call :build _indomitus_DLL_flagpick              build.bat           dist         gem_flagpick
+call :build _indomitus_DLL_flyer                 build.bat           dist         gem_flyer
 call :build _indomitus_DLL_forcefield            build.bat           dist         gem_forcefield
 call :build _indomitus_DLL_grenadeignore         build.bat           dist         gem_grenadeignore
 call :build _indomitus_DLL_hmapguard             src\build.bat       src\out      gem_hmapguard
