@@ -1,4 +1,20 @@
-# GEM GrenadeIgnore 0.1.2 (Dec 11 2026)
+# GEM GrenadeIgnore 0.2.0 (Dec 26 2026)
+
+## Grenade commands
+
+The Attack panel has a second row of grenades. With the matching mod files installed, each command uses native grenade targeting and shows a separate count.
+
+| Command | Default | Item tags |
+| --- | --- | --- |
+| throw_inferno_grenade | Shift+F1 | throwable, grenade, inferno |
+| throw_gas_grenade | Shift+F2 | throwable, grenade, plague |
+| throw_stun_grenade | Shift+F3 | throwable, grenade, stun |
+
+The launcher adds missing shortcuts and leaves existing bindings alone. The mod uses the apthrow tag to keep the standard frag command separate. Infantry Overcharge and Melee Stance move to Special.
+
+Only these three action names use the native throw handler. The engine retains the action index and the original cleanup routine. Enabled=0 disables both the buttons and the dodge rules. If the action layout check fails, the log reports "grenade buttons: OFF". Ship the matching DLL, INI and mod to every player and server.
+
+## Dodge rules
 
 0.1.2: Rule1 `astartes : fraggrenade, mortargas`; `fake_grenade_20` (100mm gas barrage cloud) carries `mortargas` (item and entity tag); the Plagueburst fake 23 does not.
 
@@ -14,8 +30,7 @@ grenades whose stuff item tags include one of the rule's item tags. Default rule
 
 Everything else still makes them dodge: krak, melta, inferno, stun grenades and explosives (satchels, mines).
 
-Status: offline tests ALL OK on the game, server and editor exes 1.069 (`build.bat test`). In `Desktop\Invictus.exe`
-since Dec 11 2026 (label `+ GRENADEIGNORE 0.1`). **Not run in game.**
+Offline tests cover the game, server and editor executables for 1.069. The three throws and their counts were tested with the mouse in the editor. Shortcut labels were checked visually. Keyboard activation and multiplayer are unverified.
 
 ## How it works
 

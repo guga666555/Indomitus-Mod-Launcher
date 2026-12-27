@@ -353,7 +353,7 @@ static void read_config(void)
 {
     g_maxMag = ini_int("MaxMagazine", 1);
     g_logLeft = g_verbose ? ini_int("LogSwitches", 20) : 0;
-    g_trace = ini_int("TraceLog", 60);
+    g_trace = ini_int("TraceLog", 0);
     g_keyFix = ini_int("DirectControlKey", 1) != 0;
 }
 

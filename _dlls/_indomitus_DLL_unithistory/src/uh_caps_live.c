@@ -65,14 +65,20 @@ static int uc_scan(void *view, int write)
         sq[n].mask = mask; sq[n].serial = serial; recs[n] = r;
         n++;
     }
-    if (strcmp(camp, g_ucCamp)) {
-        uc_load(camp);
-        VLOG(20, "unit caps: campaign \"%s\": %d counted squads on file", camp, g_nucb);
+    static int held;                                                      /* 0.51: the purchase file can not be read now: nothing is counted or written until it can */
+    static int dirty; static ULONGLONG tried;                             /* 0.51: the last write failed */
+    if (strcmp(camp, g_ucCamp) || held) {
+        if (dirty && !held) uc_save();
+        dirty = 0; held = !uc_load(camp);
+        if (held) LOG_CAPPED(3, "unit caps: the purchase file of \"%s\" is there but can not be read now", camp);
+        else VLOG(20, "unit caps: campaign \"%s\": %d counted squads on file", camp, g_nucb);
     }
-    if (write && complete && g_ucLimitsOn) {
+    if (write && complete && g_ucLimitsOn && !held) {
         int added, healed, dropped;
-        if (uc_reconcile(sq, n, games, &added, &healed, &dropped)) {
-            if (!uc_save()) LOG_CAPPED(3, "unit caps: could not write the purchase file in %s", g_ucDir);
+        int ch = uc_reconcile(sq, n, games, &added, &healed, &dropped);
+        if (ch || (dirty && GetTickCount64() - tried > 3000)) { tried = GetTickCount64(); dirty = !uc_save(); }
+        if (ch) {
+            if (dirty) LOG_CAPPED(3, "unit caps: could not write the purchase file in %s - tried again at the next looks", g_ucDir);
             if (added || dropped) VLOG(200, "unit caps: \"%s\" played %d: %d squad(s) counted, %d line(s) back from tags, %d line(s) dropped (sold back / older save) - %d on file",
                                          camp, games, added, healed, dropped, g_nucb);
         }

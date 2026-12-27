@@ -21,9 +21,11 @@ summary=Melee stance, charges and the automatic melee draw for infantry, melee c
 - A soldier with the tag `melee_stance` (set by the melee toggle button) refuses his guns and fights hand to hand.
 - Soldiers in stance, or whose breed carries the tag `melee_infantry` or `melee_auto`, charge the enemies they see while their melee weapon is in hand.
 - AI melee infantry (`melee_infantry`) run in on enemy infantry from up to 80 m.
-- Every AI soldier with a melee weapon draws it when an enemy comes within about 5 m and takes the gun back 2 s after. A player's own units only follow the toggle.
+- Every AI soldier with a melee weapon draws it when an enemy comes within about 5 m and takes the gun back 2 s after. A player's own soldiers do the same against infantry and creatures while they are free to fire: not on hold fire or return fire, and a move order comes first (0.1.54, ini section `[AutoDraw]`).
 - Soldiers in stance can attack vehicles with melee ammo that carries a vehicle melee tag.
 - Creatures (units whose def has the prop `fauna_main`: Ogryns, Terminators, daemons) are meleed like infantry: the automatic draw, the charge and ordered attacks work on them without the stance (0.1.32, ini section `[FaunaMelee]`).
+- Infantry attacks with its melee weapon instead of the game's own hand fight; soldiers without a melee weapon keep shooting (0.1.50, ini section `[CloseSwitch]`).
+- The melee weapon is only drawn for an enemy the soldier can see and who is not on another floor (0.1.57).
 - Paired melee blows start from further away (45 world units instead of the vanilla 17 / 29 / 35).
 - Buttons with `{instant}` and `{apply_to_all}` (melee toggle, overcharge, jetpack) work on several selected units at once.
 - Downed units (tag `start_personage`) are ignored by the AI and are not charged.
@@ -37,6 +39,8 @@ summary=Melee stance, charges and the automatic melee draw for infantry, melee c
 - Needs GEM ContactDamage (melee hits on vehicles crash without it). Every player of a multiplayer match and the server need the same build.
 - AI units never try to melee an allied unit or a player's own unit: every melee target and order is checked against the game's own ally test (0.1.30).
 - AI-owned jump pack soldiers (tag `jetpack_unit`) jump at enemy infantry and vehicles 22-45 m away on their own and attack after landing (ini section [Jump]; needs GEM Teleport 0.2.15). A player's own soldiers never jump by themselves (0.1.31).
+- A melee soldier who reaches an enemy and stands there without swinging moves to another side of him after a second and attacks again; the same at a vehicle (0.1.49, ini section `[Stare]`).
+- Infantry in stance can hit a vehicle from its hull, not only near its centre, and can hit Knights (0.1.49).
 
 [gem_meleestance]
 name=MeleeStance
@@ -151,6 +155,7 @@ summary=New weapon behaviours switched on by tags in the weapon and ammo files.
 - `lock_on` on the weapon with `atgm` on its ammo: fire-and-forget missiles that keep tracking the target that was under the sight when they left.
 - `drift_<N>` on the weapon: its rounds veer off their line with a steady sideways pull.
 - `turn_<N>` and `lock_lead` on a `lock_on` weapon: its missiles turn at N degrees a second and aim at where a moving target will be; an attack order locks the ordered target even when the sight line misses it, and a lock follows the target's body, not its map position (WeaponScript 1.1.5).
+- A lock goes for the unit under the crosshair (direct control) or the ordered unit, also when the launcher's own line is blocked or runs beside it.
 - A `lock_on` weapon that also carries the tag `lock_air` is for aircraft only: a missile whose lock is the ground or a unit without the tag `air_vehicle` / `valkyrie` explodes in flight 0.1 s after launch and the firing unit gets the script event `lock_air_refused` (1.1.8, ini keys AirLockTag, AirTags, AirFuseMs).
 
 [gem_bombbay]
@@ -160,6 +165,17 @@ summary=Airstrike planes drop their own bombs from the bomb bay.
 - With an action like `{action "airstrike:marauder_bomb_1250ms_35m"}` the plane opens its doors and releases its loaded bombs one after another, so the stick lands centred on the clicked point. In vanilla the engine spawns one bomb at the click.
 - The release interval and the altitude are part of the action name.
 - In multiplayer and co-op the host drops the same stick of bombs for every player (0.8), and they fly forward with the plane (0.9).
+
+[gem_flyer]
+name=Flyer
+group=Vehicles and weapons
+summary=Units that really fly: they hold their height, go straight over walls and houses and fall out of the sky when they are shot down.
+- A unit with `{Chassis "flyer"}` never lands. It follows the terrain, climbs over houses, walls and big walkers, leans into its turns and keeps its distance from other flyers. The Blight Drone uses it.
+- In direct control Q climbs, left Alt descends, S flies backwards, and left Shift with A or D flies sideways.
+- Under AI control a flyer with ranged weapons stops within range of its target instead of flying on over it.
+- AI crews do not leave their guns and vehicles because an enemy flyer passes over them.
+- `{Chassis "airframe"}` is for call-in aircraft on baked flight clips: the aircraft is spotted and shot at where it is seen, and shot down it falls to the real ground.
+- A mod whose units use these chassis types does not load without this DLL. Every player of a multiplayer match and the server need the same build.
 
 [gem_boardfilter]
 name=BoardFilter
@@ -281,6 +297,13 @@ summary=A tag switches an entity's supply zone off.
 
 ; ---------------------------------------------------------------- interface
 
+[gem_camera]
+name=Camera
+group=Interface
+summary=Adjust camera shake and unit outline intensity in Options > Game.
+- Enable Screen Shake turns shake on or off. The middle of the slider is normal strength and the maximum is twice as strong.
+- Turn unit outlines down from their original brightness without changing which units are visible.
+
 [gem_conquestui]
 name=ConquestUI
 group=Interface
@@ -327,6 +350,13 @@ summary=Units Library preview models look like the units in battle.
 - Game exe only; nothing in battles is touched.
 
 ; ---------------------------------------------------------------- sound
+
+[gem_audio]
+name=Audio
+group=Sound
+summary=Hear more gunfire, explosions and voices during large battles.
+- Audio defaults to 96 buffers. You can choose up to 128 in Options > Audio > Buffers.
+- Up to six copies of each sound can play at once, up from three. The game still filters out near-simultaneous echoes.
 
 [gem_teamsound]
 name=TeamSound
@@ -391,7 +421,7 @@ summary=Conquest: the campaign and the battle can read and change each other.
 - 0.2: free campaign map. Every enemy point next to one of yours can be attacked, and the enemy can attack any of your points next to one of its own (the game: front columns only). Extra map links from the ini.
 - 0.3 / 0.4: garrisons. Every enemy map point holds a fixed garrison: a regiment, a primary and a secondary force and a strength (the skulls). A scout between two battles reveals the selected point's garrison on the campaign map. A won battle on an airfield point banks an extra scout. Enemy air and artillery support assets roam the map and show on scouted points.
 - 0.5: the campaign map opens in a layout made for the game window (large from 2280 x 1390, medium from 1700 x 1050) and shows NATO-style symbols beside the enemy points: primary force and strength, secondary force, air and artillery support in reach, "?" on an unscouted point that can be attacked.
-- 0.6: the campaign map is a star cluster. The warp lanes come from the ini ([Lanes]); a world with no chain of its owner's worlds to his capital changes sides without a battle and without a reward (the game's own rule), and the map's bottom line says how many did.
+- 0.6: the campaign map is a star cluster. The warp lanes come from the ini ([Lanes]); a world with no chain of its owner's worlds to his capital changes sides without a battle or resource payout, and the map's bottom line says how many did.
 - 0.7: worlds. A new campaign deals every system of the star cluster one world type (agri / forge / hive) at random; the chart shows each world as a planet of its type with its reward as a badge; every world has a name; now and then a warp storm closes one world at the front for a few battles.
 - 0.8: the campaign map's popup opens beside its world, not over it, with the world's name and garrison in bigger text; the garrison symbols and the reward badge (now under the world's name) tell what they mean when the mouse rests on them.
 - 0.9: enemy air and off-map artillery in reach of a world read as warnings on the campaign map ("Warning: Enemy Air Assets operating in this AO", "Warning: Enemy Fires active in this AO"), one per row in the popup and on the symbols.
@@ -413,6 +443,10 @@ summary=Conquest: the campaign and the battle can read and change each other.
 - 0.26: 48 names per world type; the translated names are one list per type, like the soldier names.
 - 0.27: a sector under an invasion warning no longer loses a defender per wave, the relic you win is the one that was shown, and a sold relic squad stays sold.
 - 0.28: after loading an older campaign save, relics and supply caches won later than that save can be won again.
+- 0.35: a relic squad is no longer given a second time after the game is restarted or a save is loaded again; two campaigns with the same name no longer wipe each other's scouted worlds and relics; opening an older save no longer loses warp storms and invasion warnings.
+- 0.38: supply caches pay more as the campaign goes on (300 to 1000 manpower). New: ammo caches, on about one world in twelve, pay 1500 to 3000 ammo for the first battle you win there. About one eligible world in seven holds a relic.
+- 0.39: the screen after a battle says when you won a supply cache, an ammo cache or a relic. Needs the new mod version.
+- 0.40: starting worlds cannot have relics. When you cut off enemy worlds, you get each captured STC once, with no extra resources, caches or scouts.
 
 [gem_unithistory]
 name=UnitHistory
@@ -423,6 +457,7 @@ summary=Conquest: a combat log for your army. Every battle, every unit's kills a
 - Battle log: one row per battle with its world, the result, whether you attacked or defended, your losses, your kills and the most expensive kill.
 - The Fallen: every man and vehicle you lost, with his name, his kills, the battles he fought and what killed him. Sort by newest, kills or battles.
 - Squads: pick any squad on the page to see its battles fought, infantry and vehicle kills and its most expensive kill, with unit portraits.
+- Vehicles lost without an enemy kill (own fire, fire, water, blown up by the crew) are on the list too.
 - A vehicle whose hull you get back after the battle is not counted as lost. Ammo crates, trailers, off-map strike units and possessed vehicles are not counted as units or losses.
 - Two page sizes, so it fits a 1080p window.
 - Works in the game only; it does nothing in the editor or on a hosted server.
@@ -452,6 +487,7 @@ summary=Forcefields behave like shields: they stop blasts, grenades and flame, a
 name=GrenadeIgnore
 group=Infantry and melee
 summary=Armoured troops no longer run from grenades that cannot hurt them.
+- The Attack panel has separate throws for Inferno (Shift+F1), Gas (Shift+F2) and Stun (Shift+F3). Each button shows its own count.
 - Space Marines and Chaos Space Marines (unit tag `astartes`) do not dodge frag grenades or mortar gas clouds.
 - Units with a gas mask (unit tag `gasmask`: Krieg, Astartes and others) do not dodge gas grenades.
 - Everything else still makes them move: krak, melta, inferno and stun grenades, satchels and mines.

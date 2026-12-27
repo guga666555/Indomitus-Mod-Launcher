@@ -25,7 +25,7 @@
 #include <stdarg.h>
 #include "sigs.h"
 
-#define GI_VERSION "0.1.2"
+#define GI_VERSION "0.2.0"
 #define GI_NAME    "GEM GrenadeIgnore"
 #define GI_SECT    "GrenadeIgnore"
 
@@ -189,6 +189,7 @@ static const char *ms_text(const MsString *s, size_t maxlen)
     if (s->size > maxlen || s->cap < s->size || s->cap < 15) return NULL;
     return s->cap > 15 ? s->u.ptr : s->u.buf;
 }
+#define VT(o)        (*(void ***)(o))
 #define PTR(o, off)  (*(uint8_t **)((uint8_t *)(o) + (off)))
 #define U32(o, off)  (*(uint32_t *)((uint8_t *)(o) + (off)))
 #define U64(o, off)  (*(uint64_t *)((uint8_t *)(o) + (off)))
@@ -535,7 +536,7 @@ static void load_ini(const char *ini)
     }
 }
 
-#ifndef GI_TEST
+#include "grenade_actions.h"
 static int vt_swap(void **slot, void *expect, void *fn)
 {
     DWORD old;
@@ -544,6 +545,7 @@ static int vt_swap(void **slot, void *expect, void *fn)
     VirtualProtect(slot, 8, old, &old);
     return was == expect;
 }
+#ifndef GI_TEST
 static void install(const char *exe)
 {
     if (_strnicmp(exe, "call_to_arms", 12)) return;
@@ -551,6 +553,8 @@ static void install(const char *exe)
     uint8_t *base = (uint8_t *)GetModuleHandleW(NULL);
     int ok = find_all(base);
     logf_(GI_NAME " " GI_VERSION " loaded into %s (timestamp %08X)", exe, g_timestamp);
+    int buttons = g_base && ga_prepare() && vt_swap(ga_custom+GA_READ, (void*)ga_read, (void*)ga_read_action);
+    logf_("grenade buttons: %s",buttons ? "ON (inferno, gas, stun)" : "OFF (action layout or reader changed)");
     int hooked = 0;
     if (ok && g_nrules) {
         o_scan = (ScanFn)g_fnScan;
@@ -751,6 +755,29 @@ static void parity_test(void)
     }
 }
 
+static uintptr_t test_reader(void *obj,void *stream)
+{
+    return VT(obj)==(void**)stream ? 777 : 0;
+}
+static void test_actions(void)
+{
+    int ready=ga_prepare();
+    CHECK(ready,"native throw tables and action name offset");
+    if(!ready) return;
+    CHECK(vt_swap(ga_custom+GA_READ,(void*)ga_read,(void*)ga_read_action),"custom reader installed");
+    ga_read=test_reader;
+    const char *cases[]={"throw_inferno_grenade","throw_gas_grenade","throw_stun_grenade","throw_ap_grenade","throw_gas_grenade2","jetpack","overcharge",""};
+    for(int i=0;i<8;i++){
+        uint8_t obj[0x890]={0};
+        VT(obj)=ga_custom;
+        fake_name(obj+GA_NAME,cases[i],i+1);
+        U8(obj,0x460)=47;
+        uintptr_t result=((GARead)VT(obj)[GA_READ])(obj,i<3 ? ga_table+1 : ga_custom);
+        CHECK(result==777 && U8(obj,0x460)==47 && VT(obj)[0]==ga_custom[0] &&
+              (i>=3 || (VT(obj)[-1]==ga_ap[-1] && !memcmp(VT(obj)+1,ga_ap+1,31*sizeof(void*)))),
+              "read dispatch, throw, count, id and cleanup: %s",cases[i][0] ? cases[i] : "(empty)");
+    }
+}
 int main(int argc, char **argv)
 {
     if (argc < 2) { logic_test(); printf(g_fail ? "SOME FAILED\n" : "ALL OK\n"); return g_fail; }
@@ -774,6 +801,7 @@ int main(int argc, char **argv)
                   "every address equals the static RE of %s 1.069", K[i].exe);
         load_ini("?:\\none.ini");
         parity_test();
+        test_actions();
     }
     printf(g_fail ? "SOME FAILED\n" : "ALL OK\n");
     return g_fail;

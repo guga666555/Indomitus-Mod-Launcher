@@ -42,6 +42,7 @@ OBJECTS = {
     "pen":            ("src/pen/pen.c",              BASE, "WP3"),
     "pen_t":          ("src/pen/pen.c",              BASE + ["-DPF_TEST", "-Dmain=pen_test_main"], "WP3"),
     "test_chase":     ("src/test/test_chase.c",      BASE, "WP2"),
+    "test_inf_hull":  ("src/test/test_inf_hull.c",   BASE + NEW, "0.1.49"),
     "test_core":      ("src/test/test_core.c",       BASE + NEW, "WP0"),
     "test_main":      ("src/test/test_main.c",       BASE + NEW, "WP0"),
     "test_itest":     ("src/test/test_itest.c",      BASE + NEW, "WP4"),
@@ -326,6 +327,17 @@ def t_dll():
         raise BuildError(f"exports are {sorted(ex)}, want ['gem_quant_listen']")
 
 
+def t_inf_hull():
+    t = Target("inf-hull")
+    a = ["core", "core_patch", "core_crash", "test_inf_hull"]
+    t.need_objects(a)
+    t.link([t.compile(o) for o in a], OUT / "test" / "inf_hull_test.exe")
+    rc, out = t.run(OUT / "test" / "inf_hull_test.exe", [])
+    print("  " + last_line(out))
+    if rc:
+        raise BuildError(f"inf_hull_test.exe: exit {rc}")
+
+
 def t_test():
     t = Target("test")
     a = ["core", "core_patch", "core_crash", "stance_t", "pen_t", "test_chase", "test_core", "test_main", "link", "test_linked"]
@@ -386,7 +398,7 @@ def t_port_check():
 
 def t_all():
     # review F3 / F6: the ini check and the port check are part of `all` (a renamed ini key or a removed / changed port edit passed it)
-    for f in (t_ini_check, t_port_check, t_dll, t_test, t_run_test, t_parity):
+    for f in (t_ini_check, t_port_check, t_dll, t_test, t_inf_hull, t_run_test, t_parity):
         f()
 
 
@@ -399,7 +411,7 @@ def t_clean():
 TARGETS = {
     "core-test": t_core_test, "test-stance": t_test_stance, "link-stance": t_link_stance, "test-chase": t_test_chase,
     "link-chase": t_link_chase, "test-pen": t_test_pen, "link-pen": t_link_pen, "dll": t_dll, "test": t_test,
-    "run-test": t_run_test, "parity": t_parity, "ini-check": t_ini_check, "port-check": t_port_check, "all": t_all, "clean": t_clean,
+    "inf-hull": t_inf_hull, "run-test": t_run_test, "parity": t_parity, "ini-check": t_ini_check, "port-check": t_port_check, "all": t_all, "clean": t_clean,
 }
 
 

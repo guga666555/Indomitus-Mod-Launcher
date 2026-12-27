@@ -81,10 +81,12 @@ builds every payload DLL and gathers the files in its own folder (it copies noth
 
 | Payload DLL | Folder under `_dlls\` | What it adds |
 |---|---|---|
+| `gem_audio` | `_indomitus_DLL_audio` | Adds 96 and 128 to Audio > Buffers. Defaults to 96 buffers and up to six copies of each sound. |
 | `gem_boardfilter` | `_indomitus_DLL_boarder` | who may crew / board a vehicle, by `board_` / `boarder_` tags |
 | `gem_bombbay` | `_indomitus_DLL_new_airstrike` | bomb-bay airstrikes |
 | `gem_botlink` | `_indomitus_DLL_botlink` | Conquest bot Lua: squad orders and scene questions through `IsSquadTagged` (work in progress) |
 | `gem_breedtags` | `_indomitus_DLL_BreedTags_0.5` | breed tags become unit tags; `breed_applied` event |
+| `gem_camera` | `_indomitus_DLL_camera` | Adjust camera shake and unit outline intensity in Options > Game. |
 | `gem_campaignlink` | `_indomitus_DLL_campaignlink` | Conquest: named worlds with garrisons, scouting and enemy invasions on the campaign map |
 | `gem_cloth` | `_indomitus_DLL_cloth` | cloth capes and skirts: a particle grid drives the model's cloth bone chains every quant (visual, client only; the dedicated server is left alone) |
 | `gem_conquestui` | `_indomitus_DLL_conquest_UI_changes` | dynamic campaign: portrait filter, inspector crash guard (the research tree preview and zoom moved to `gem_researchtree`) |
@@ -94,6 +96,7 @@ builds every payload DLL and gathers the files in its own folder (it copies noth
 | `gem_defdoctrine` | `_indomitus_DLL_defdoctrine` | Conquest: the defenders placed on a map come from one regiment (doctrine) |
 | `gem_fauna` | `_indomitus_DLL_gem_fauna` | creature units behave like infantry squads |
 | `gem_flagpick` | `_indomitus_DLL_flagpick` | Conquest: the battle's flags and the attacker's entry side are picked together |
+| `gem_flyer` | `_indomitus_DLL_flyer` | chassis types `flyer` (units that never land) and `airframe` (call-in aircraft on baked clips); a mod whose defs use them does not load without this DLL |
 | `gem_forcefield` | `_indomitus_DLL_forcefield` | forcefields stop blasts, grenades and flame; the AI shoots them down |
 | `gem_gore` | `_indomitus_DLL_gore` | `{bone truncate}` leaves a ragged stump in the wound instead of the engine's clean cut |
 | `gem_grenadeignore` | `_indomitus_DLL_grenadeignore` | units with a rule's tag (`astartes`, `gasmask`) do not run from grenades that cannot hurt them |

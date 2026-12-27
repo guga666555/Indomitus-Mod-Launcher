@@ -43,10 +43,12 @@ echo Building every DLL into "%BA_DEST%"
 echo.
 
 rem           folder under _dlls                   build script        its output   dll name
+call :build _indomitus_DLL_audio                 build.bat           dist         gem_audio
 call :build _indomitus_DLL_boarder               build.bat           dist         gem_boardfilter
 call :build _indomitus_DLL_new_airstrike         build.bat           dist         gem_bombbay
 call :build _indomitus_DLL_botlink               build.bat           dist         gem_botlink
 call :build _indomitus_DLL_BreedTags_0.5         build.bat           dist         gem_breedtags
+call :build _indomitus_DLL_camera                build.bat           dist         gem_camera
 call :build _indomitus_DLL_campaignlink          build.bat           dist         gem_campaignlink
 call :build _indomitus_DLL_cloth                 build.bat           out          gem_cloth
 call :build _indomitus_DLL_conquest_UI_changes   build.bat           dist         gem_conquestui
@@ -56,6 +58,7 @@ call :build _indomitus_DLL_crewvoice             src\build.bat       src\out    
 call :build _indomitus_DLL_defdoctrine           build.bat           dist         gem_defdoctrine
 call :build _indomitus_DLL_gem_fauna             build.bat           dist         gem_fauna
 call :build _indomitus_DLL_flagpick              build.bat           dist         gem_flagpick
+call :build _indomitus_DLL_flyer                 build.bat           dist         gem_flyer
 call :build _indomitus_DLL_forcefield            build.bat           dist         gem_forcefield
 call :build _indomitus_DLL_gore                  build.bat           dist         gem_gore
 call :build _indomitus_DLL_grenadeignore         build.bat           dist         gem_grenadeignore

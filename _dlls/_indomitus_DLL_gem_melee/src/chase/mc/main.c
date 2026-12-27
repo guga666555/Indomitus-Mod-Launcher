@@ -56,6 +56,10 @@ int chase_attach(void)                                                  /* gem_m
     g_hullMelee = ini_int("hull_melee", 1);                                   /* gem_melee 0.1.21 */
     g_hmMinFace = ini_float("hull_melee_min_facing", -2.0f, -2.0f, 1.0f);
     g_aimReach = ini_int("aimer_reach", 1);                                   /* gem_melee 0.1.34-g1: reach from the weapon's aimer to the nearest volume outline */
+    g_infHull = ini_float("infantry_hull_reach_m", 1.25f, 0.0f, 3.0f) * WORLD_SCALE;   /* gem_melee 0.1.49 */
+    ini_str("infantry_wide_prop", "mech_knight", g_wideProp, sizeof g_wideProp);      /* gem_melee 0.1.49 */
+    g_wideReach = ini_float("infantry_wide_reach_m", 4.75f, 0.0f, 10.0f) * WORLD_SCALE;
+    core_wide_reach = wide_reach;
     g_leadIcpt = ini_int("lead_intercept", 1);                                /* gem_melee 0.1.34-g1: the lead is the time to meet the target */
     g_leadIcptSec = ini_float("lead_intercept_seconds", 3.0f, 0.0f, 10.0f);
     g_leadKeep = ini_float("lead_keep", 0.5f, 0.0f, 5.0f);
@@ -106,6 +110,8 @@ int chase_attach(void)                                                  /* gem_m
 
     /* 0.5.0: humans are not touched (infantry melee = GEM MeleeStance); nothing is hooked on human states */
     logf_("humans                         not touched (0.5.0: fight distance multiplier removed, infantry melee = GEM MeleeStance)");
+    logf_("infantry at a hull             %s (0.1.49): a melee weapon within %.2f m of a vehicle's hull is in range of it", g_infHull > 0.0f && g_hullMelee && g_wantHold ? "ON" : "off", g_infHull / WORLD_SCALE);
+    logf_("infantry at a wide walker      %s (0.1.49): prop '%s' in range at %.2f m from its centre", g_infHull > 0.0f && g_hullMelee && g_wantHold && g_wideReach > 0.0f && g_wideProp[0] ? "ON" : "off", g_wideProp, g_wideReach / WORLD_SCALE);
 
     /* simulation (every exe): vehicles / fauna. Needs the weapon list found by the weapon finder. */
     if (!wantVehicle) logf_("vehicle melee chase            off (ini)");

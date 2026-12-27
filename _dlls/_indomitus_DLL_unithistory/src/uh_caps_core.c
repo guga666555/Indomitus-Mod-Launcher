@@ -192,8 +192,16 @@ static int uh_store_path(const char *dir, const char *campaign, char *out, size_
    0.37: an old name with letters in it ("Test_ A" for "Test: A") can be a plain campaign's own file: copied then, never taken away */
 static FILE *uh_store_open(const char *dir, const char *campaign)
 {
-    char path[MAX_PATH + 80], was[MAX_PATH + 80];
+    char path[MAX_PATH + 80], was[MAX_PATH + 88], end[5];
     int odd = uh_store_path(dir, campaign, path, sizeof path, 0);
+    snprintf(was, sizeof was, "%s.new", path);                            /* 0.51: newer than the file, if it is whole: its last line is "e" */
+    FILE *w = fopen(was, "rb");
+    if (w) {
+        int whole = !fseek(w, -5, SEEK_END) && fread(end, 1, 5, w) == 5 && !memcmp(end, "\r\ne\r\n", 5);
+        fclose(w);
+        if (!whole) DeleteFileA(was);                                     /* the game ended while it was written: never the record */
+        else if (!MoveFileExA(was, path, MOVEFILE_REPLACE_EXISTING)) return fopen(was, "r");
+    } else if (GetFileAttributesA(was) != INVALID_FILE_ATTRIBUTES) return NULL;      /* it is there but can not be read now: the older file is not the record */
     FILE *f = fopen(path, "r");
     if (f || !odd) return f;
     uh_store_path(dir, campaign, was, sizeof was, 1);
@@ -201,20 +209,41 @@ static FILE *uh_store_open(const char *dir, const char *campaign)
     for (const char *c = strrchr(was, '\\') + 1; *c && strcmp(c, ".txt"); c++) letters |= (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z');
     return (letters ? CopyFileA(was, path, TRUE) : MoveFileExA(was, path, 0)) ? fopen(path, "r") : NULL;
 }
+/* 0.51: is there a file of this campaign (uh_store_open could not open it: another program has it) */
+static int uh_store_there(const char *dir, const char *campaign)
+{
+    char p[MAX_PATH + 80];
+    int odd = uh_store_path(dir, campaign, p, sizeof p, 0);
+    char q[MAX_PATH + 88]; snprintf(q, sizeof q, "%s.new", p);
+    if (GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES || GetFileAttributesA(q) != INVALID_FILE_ATTRIBUTES) return 1;
+    if (!odd) return 0;
+    uh_store_path(dir, campaign, p, sizeof p, 1);
+    return GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES;
+}
+/* 0.51: only a file that is whole and on the disk takes the place of the old one (a full drive shows first when it is flushed or closed) */
+static int uh_store_close(FILE *f, const char *tmp, const char *path)
+{
+    int ok = fputs("e\n", f) >= 0 && !fflush(f) && !ferror(f) && !_commit(_fileno(f));
+    if (fclose(f)) ok = 0;
+    if (!ok) { DeleteFileA(tmp); return 0; }
+    return MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING) != 0;        /* whole, but another program has the old one: it stays for uh_store_open */
+}
 static void uc_path(const char *campaign, char *out, size_t cap) { uh_store_path(g_ucDir, campaign, out, cap, 0); }
-static void uc_load(const char *campaign)
+static int uc_load(const char *campaign)                                  /* 0 = the file is there but can not be read now (0.51) */
 {
     char line[256];
     g_nucb = 0; g_ucNext = 1;
     snprintf(g_ucCamp, sizeof g_ucCamp, "%s", campaign);
     FILE *f = uh_store_open(g_ucDir, campaign);
-    if (!f) return;
+    if (!f) return !uh_store_there(g_ucDir, campaign);
     while (fgets(line, sizeof line, f)) {
         int s, g; char e[UC_ENTRY_MAX];
         if (line[0] == 'n' && sscanf(line, "n\t%d", &s) == 1) { if (s > g_ucNext && s < 100000000) g_ucNext = s; }
         else if (line[0] == 'p' && sscanf(line, "p\t%d\t%d\t%79s", &s, &g, e) == 3 && s > 0 && g >= 0 && uc_find_buy(s) < 0) uc_add_buy(s, g, e);
     }
+    int bad = ferror(f);
     fclose(f);
+    return !bad;
 }
 static int uc_save(void)
 {
@@ -228,10 +257,7 @@ static int uc_save(void)
     fprintf(f, "v\t1\tGEM UnitHistory unit caps: n = next serial, p = a counted squad (serial, played games when counted, unit set entry); its men carry the tag %s<serial>\n", cfg_ucTag);
     fprintf(f, "n\t%d\n", g_ucNext);
     for (int i = 0; i < g_nucb; i++) fprintf(f, "p\t%d\t%d\t%s\n", g_ucb[i].serial, g_ucb[i].games, g_ucb[i].entry);
-    int ok = !ferror(f);
-    fclose(f);
-    if (ok) ok = MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING) != 0;
-    return ok;
+    return uh_store_close(f, tmp, path);
 }
 
 /* the rules of the header on a fully loaded army; sq[i].serial 0 = no uc_ tag on any of its units.

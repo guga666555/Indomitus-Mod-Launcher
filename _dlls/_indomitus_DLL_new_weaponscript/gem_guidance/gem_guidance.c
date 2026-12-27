@@ -9,6 +9,11 @@
  *            code the locked point instead, so the gunner (or the AI, which retargets right after firing) may look
  *            away. If the engine guidance cannot run (owner dead, weapon dropped) the dll turns the velocity itself
  *            at ini LockTurn deg/s.
+ *            1.1.23: when the sight line of the launcher meets something else, the unit under the crosshair (direct
+ *            control) or the ordered unit is locked instead (ini LockIntended).
+ *            1.1.24: a lock from the crosshair goes for the middle of the unit when nothing covers it.
+ *            1.1.25: the crosshair on a man or on the ground beside a vehicle does not lock the vehicle. An ordered
+ *            shot at a driving unit steers at the unit, not at the point ahead of it where the launcher had to aim.
  *   "drift_<N>" on the weapon: rounds veer off with a constant sideways pull, N = degrees off at 100 units (the miss
  *            grows with distance). Unguided rounds: the launch origin slides sideways every tick (the engine's
  *            closed-form gravity stays intact). Locked rounds: the lock point walks sideways instead.
@@ -167,6 +172,7 @@ static double g_burrowDive = 60;       /* 1.1.11: the round arcs from the muzzle
 static int g_burrowCover = 1;         /* 1.1.15: 1 = walls in the way stop neither aiming nor the shot */
 static int g_burrowLog = 20;
 
+
 static int stuff_has_tag_n(const uint8_t *stuff, const char *tag, size_t tl);
 
 static int has_lock_tag(const uint8_t *stuff)
@@ -217,6 +223,8 @@ typedef struct {
     const void *unit;    /* 1.1.13: the targeted unit (surface event); only used after burrow_unit_over() */
     int rising;          /* 1.1.9: rising: the engine flies it (normal hit test), the dll only watches the height */
     float riseZ0;        /* 1.1.9: rise start height */
+    int ways;            /* 1.1.24: lock from the crosshair: points to steer at, the first one that is not covered is taken */
+    float way[3][3];
 } Lock;
 #define MAX_LOCKS 64
 static Lock g_locks[MAX_LOCKS];
@@ -613,6 +621,7 @@ static int burrow_order(const uint8_t *weapon, const uint8_t *owner, const doubl
    Relation function int rel(uint8_t *player, entity *, bool): 0 dead / not operatable, 1 enemy, 2 own side. */
 typedef int (*RelFn)(const uint8_t *player, const void *ent, char b);
 static RelFn g_rel; static uint8_t *const *g_world; static uint32_t g_ownerPl;
+static RelFn g_lockRel;      /* the same for lock_wanted (g_rel is only set with BurrowHelper > 0) */
 #define ENT_KIND   0x30      /* bit 2 = human */
 #define ENT_FLAGS  0x1C0     /* bit 28 = linked (crew, passenger) */
 static int find_actors(void)
@@ -743,6 +752,286 @@ static int is_burrow_stuff(const uint8_t *stuff)
     return g_tqRun && g_burrowExplode && g_burrowTagLen && stuff && stuff_has_tag_n(stuff, g_burrowTag, g_burrowTagLen);
 }
 
+/* ---- 1.1.23: the unit the gunner wants ------------------------------------------------- */
+/* The sight line starts at the launcher and follows its real direction. In direct control it runs a little beside the
+   crosshair: near the edge of a vehicle the lock fell on the bare point, and a tree in between became the lock, for an
+   ordered shot too. Now the unit under the crosshair, or the ordered one, is the lock when the sight line meets
+   something else.
+   Direct control keeps no unit, only a point: the engine's crosshair pick puts its hit on the unit's volume into the
+   weapon's target record (type 2), and that record reaches every machine of a hosted game. So the unit is looked up:
+   segment queries through the point along the line of fire, up / down and across, each both ways, with the flags of the
+   engine's own sight trace (entities, no men, nothing linked to the firer, the volumes that stop bullets, no terrain).
+   The query reports every volume it enters, so the two ways give where a volume begins and ends on the line.
+   1.1.25: the crosshair pick does see men, and it lands on the ground beside a vehicle: both stay as they were before
+   1.1.23, the vehicle next to them is not what the gunner aims at. */
+#define UC_REACH  250.0       /* half length of a segment (units) */
+#define UC_TOL     25.0       /* the point may be this far outside the unit: in a hosted game it drives on while the command is on its way */
+#define UC_ON       0.5       /* this close to a face the point is on it */
+#define UC_MAN     10.0       /* this close to a man the crosshair is on him, unless the unit is closer (he walks on as well) */
+#define UC_GROUND   2.0       /* this close to the terrain the crosshair is on the ground */
+#define UC_DEEP    30.0       /* the round is sent this far into the volume (to its middle if it is thinner), so it meets
+                                 it from wherever the launcher is: the pick comes from the camera */
+#define UC_SPOT     3.0       /* the same for the very spot under the crosshair */
+#define UC_MAX     96
+typedef struct { void *e, *v; double lo, hi, gap, edge; int has; } UcVol;   /* gap = the point is this far outside, edge = this far from the nearest face */
+static int g_lockWant = 1;      /* ini LockIntended */
+static int g_sightFlags;        /* the sight trace's query flags; 0 = not found: the lock is what the sight line meets, as before */
+#define UC_NOMEN   0x200      /* query flag: nothing with the prop "creature" (men, Terminators, Ogryns, daemons, energy shields) */
+#define UC_NOITEM  0x800      /* query flag: nothing that is carried (a worn shield, a gun in the hand) */
+#define UC_SOLID   0x40000    /* query flag: a wall is solid at its openings too. The engine looks for the far side of an opening
+                                 without an end check (game exe+0xA42CF7): a line that grazes the rim of a round one could read past
+                                 its list. Our lines never go there */
+#define UC_FLAGS   (g_sightFlags | UC_SOLID)
+static char (*g_hasProp)(const void *entity, const void *prop);      /* the engine's own test behind UC_NOMEN: the entity's def has this prop */
+static const void *g_creature;                                       /* its string "creature" */
+
+/* GetAimPoint: mov edx,106E02h = the flags of its trace, handed to the segment query as they are. Checked with it: what
+   makes an entity a unit (the query's "units only" flag: bt edx,8 ; jae ; test byte [rbx+30h],2), that flag bit 14
+   means the volumes that stop bullets (bt eax,0Eh ; jae ; test byte [r10],20h), and the flags above (test [rdi],200h ; je ;
+   lea rdx,"creature" ; mov rcx,rbx ; call has prop / test [rcx+10h],40000h ; jne). 1.069 game exe+0x8329A5 / 0xA410D5 /
+   0xA41208 / 0xA41070 / 0xA41390, editor exe+0x6AD8E7 / 0x8C091A / 0x8C0A48 / 0x8C08A1 / 0x8C0BD0, server exe+0x645535 /
+   0x852F75 / 0x8530A8 / 0x852F10 / 0x853230 */
+static int find_sight_flags(void)
+{
+    static const uint8_t men[] = { 0xF7, 0x07, 0x00, 0x02, 0x00, 0x00, 0x74 }, solid[] = { 0xF7, 0x41, 0x10, 0x00, 0x00, 0x04, 0x00, 0x0F, 0x85 };
+    int nu = 0, nv = 0, nf = 0, nc = 0, ns = 0; uint32_t flags = 0;
+    uint8_t *ap = (uint8_t *)g_getAimPoint, *lim = g_text.p + g_text.n - 0x20;
+    g_sightFlags = 0;
+    for (uint8_t *p = g_text.p; p < lim; p++) {
+        if (p[0] == 0xF7) {
+            ns += !memcmp(p, solid, sizeof solid);
+            if (!memcmp(p, men, sizeof men) && !memcmp(p + 8, "\x48\x8D\x15", 3) && !memcmp(p + 15, "\x48\x8B\xCB\xE8", 4)) {
+                nc++;
+                g_creature = p + 15 + *(int32_t *)(p + 11);
+                g_hasProp = (char (*)(const void *, const void *))(p + 23 + *(int32_t *)(p + 19));
+            }
+            continue;
+        }
+        if (p[0] != 0x0F || p[1] != 0xBA || p[4] != 0x73) continue;
+        nu += p[2] == 0xE2 && p[3] == 8 && p[6] == 0xF6 && p[7] == 0x43 && p[8] == ENT_KIND && p[9] == 2;
+        nv += p[2] == 0xE0 && p[3] == 14 && p[6] == 0x41 && p[7] == 0xF6 && p[8] == 2 && p[9] == 0x20;
+    }
+    for (uint8_t *p = ap; p < ap + 0x240 && p < lim; p++)
+        if (p[0] == 0xBA && (*(uint32_t *)(p + 1) & 0xFF006003u) == 0x6002) { flags = *(uint32_t *)(p + 1); nf++; }
+    if (!g_tqRun || nu != 1 || nv != 1 || nf != 1 || nc != 1 || ns != 1 || !in_text((uint8_t *)g_hasProp)) {
+        logf_("sight trace: query %s, flags %d, unit test %d, volume test %d, men %d, openings %d matches", g_tqRun ? "found" : "missing", nf, nu, nv, nc, ns);
+        return 0;
+    }
+    g_sightFlags = (int)flags;
+    return 1;
+}
+
+static int uc_finite(const float *p) { return fabs(p[0]) < 1e7 && fabs(p[1]) < 1e7 && fabs(p[2]) < 1e7; }
+
+/* one segment through p along d (back = the other way): where each volume begins, measured from p along d. The query's
+   record: +0 int type (4 = entity volume), +4 float distance, +0x18 entity*, +0x20 volume*; a volume the segment starts
+   in is reported at the start */
+static int uc_line(const uint8_t *owner, const float *p, const double *d, int back, int fl, UcVol *t, int n)
+{
+    __attribute__((aligned(16))) uint8_t ctx[0x100];
+    uint8_t *vec[3] = { NULL, NULL, NULL };
+    float from[3], to[3];
+    for (int i = 0; i < 3; i++) { double r = back ? -UC_REACH * d[i] : UC_REACH * d[i]; from[i] = (float)(p[i] - r); to[i] = (float)(p[i] + r); }
+    memset(ctx, 0, sizeof ctx);
+    g_tqInit(ctx, fl, (void *)owner, -1);
+    g_tqSeg(ctx, from, to);
+    if (g_tqRun(ctx, vec) && vec[0] && vec[1] > vec[0] && (size_t)(vec[1] - vec[0]) <= 0x48 * 4096)
+        for (uint8_t *r = vec[0]; r + 0x48 <= vec[1]; r += 0x48) {
+            int type, k = 0; float dist; void *e, *v;
+            memcpy(&type, r, 4); memcpy(&dist, r + 4, 4); memcpy(&e, r + 0x18, 8); memcpy(&v, r + 0x20, 8);
+            if (type != 4 || !e || !v || e == owner || !(fabs(dist) <= 2 * UC_REACH)) continue;
+            double s = back ? UC_REACH - dist : dist - UC_REACH;
+            while (k < n && t[k].v != v) k++;
+            if (k == n) { if (n == UC_MAX) continue; memset(&t[n], 0, sizeof t[n]); t[n].e = e; t[n].v = v; t[n].gap = t[n].edge = 1e9; n++; }
+            if (!back) { if (!(t[k].has & 1) || s < t[k].lo) t[k].lo = s; t[k].has |= 1; }
+            else { if (!(t[k].has & 2) || s > t[k].hi) t[k].hi = s; t[k].has |= 2; }
+        }
+    eng_free_vec(vec);
+    eng_free_vec((uint8_t **)(ctx + 0x90));
+    return n;
+}
+
+/* the three lines: from the firer (op) through p, up / down, across */
+static void uc_axes(const float *p, const float *op, double d[3][3])
+{
+    for (int i = 0; i < 3; i++) { d[0][i] = (double)p[i] - op[i]; d[1][i] = i == 2; d[2][i] = 0; }
+    if (vnorm(d[0]) < 1e-6) { d[0][0] = 1; d[0][1] = d[0][2] = 0; }
+    d[2][0] = -d[0][1]; d[2][1] = d[0][0];
+    if (vnorm(d[2]) < 1e-6) { d[2][0] = 1; d[2][1] = 0; }
+}
+
+/* the volumes on the lines through p (from line `first` on) and how far p is from each; returns their number */
+static int uc_scan(const uint8_t *owner, const float *p, const double d[3][3], int first, int fl, UcVol *t)
+{
+    int n = 0;
+    for (int a = first; a < 3; a++) {
+        n = uc_line(owner, p, d[a], 0, fl, t, n);
+        n = uc_line(owner, p, d[a], 1, fl, t, n);
+        for (int k = 0; k < n; k++) {
+            if (!t[k].has) continue;                    /* found one way only: that face counts */
+            double lo = t[k].has & 1 ? t[k].lo : t[k].hi, hi = t[k].has & 2 ? t[k].hi : t[k].lo;
+            double g = lo > 0 ? lo : hi < 0 ? -hi : 0, e = fabs(lo) < fabs(hi) ? fabs(lo) : fabs(hi);
+            if (g < t[k].gap) t[k].gap = g;
+            if (e < t[k].edge) t[k].edge = e;
+            t[k].has = 0;
+        }
+    }
+    return n;
+}
+
+/* moves p into the volume v, line by line (the first two again: they may have passed it before the other moves) */
+static int uc_into(const uint8_t *owner, const void *v, const double d[3][3], double deep, float *p)
+{
+    int ok = 0;
+    for (int a = 0; a < 5; a++) {
+        UcVol t[UC_MAX];
+        int n = uc_line(owner, p, d[a % 3], 0, UC_FLAGS, t, 0);
+        n = uc_line(owner, p, d[a % 3], 1, UC_FLAGS, t, n);
+        for (int k = 0; k < n; k++) {
+            if (t[k].v != v || t[k].has != 3 || t[k].hi < t[k].lo) continue;
+            double m = (t[k].hi - t[k].lo) / 2, in = m < deep ? m : deep, lo = t[k].lo + in, hi = t[k].hi - in, s = lo > 0 ? lo : hi < 0 ? hi : 0;
+            for (int i = 0; i < 3; i++) p[i] = (float)(p[i] + d[a % 3][i] * s);
+            ok = 1;
+        }
+    }
+    return ok;
+}
+
+/* p = a point well inside the volume of e next to it; 0 = none within tol */
+static int uc_on(const uint8_t *owner, const void *e, const float *op, double tol, float *p)
+{
+    double d[3][3]; UcVol t[UC_MAX]; int b = -1;
+    uc_axes(p, op, d);
+    int n = uc_scan(owner, p, d, 0, UC_FLAGS, t);
+    for (int k = 0; k < n; k++)
+        if (t[k].e == e && t[k].gap <= tol && (b < 0 || t[k].gap < t[b].gap || (t[k].gap == t[b].gap && t[k].edge < t[b].edge))) b = k;
+    return b >= 0 && uc_into(owner, t[b].v, d, UC_DEEP, p);
+}
+
+/* what e belongs to, up the links (see find_linked): a crewman to his vehicle, a shield to the man who has it; NULL = linked,
+   but to what cannot be read */
+static uint32_t g_linkFlagOff, g_linkOff, g_linkEntOff;
+static const uint8_t *link_root(const uint8_t *e)
+{
+    for (int i = 0; i < 6; i++) {
+        uint8_t *link = NULL, *up = NULL; uint32_t fl = 0; char cls[96];
+        if (!rd_mem(e + ENT_FLAGS, &fl, 4)) return NULL;
+        if (!((fl >> 28) & 1)) return e;
+        if (!g_linkOff || !rd_mem(e + g_linkOff, &link, 8) || !link || !rd_mem(link + g_linkEntOff, &up, 8) || !up || up == e ||
+            !rtti_name(up, cls, sizeof cls)) return NULL;
+        e = up;
+    }
+    return NULL;
+}
+
+/* how far p is from the nearest face of a man (or Terminator, Ogryn, daemon) it is on, his shield and gun included; 1e9 =
+   on none. The sight trace skips them. One aboard something does not count: his vehicle or gun is meant */
+static double uc_man(const uint8_t *owner, const float *p, const double d[3][3])
+{
+    UcVol m[UC_MAX]; double best = 1e9;
+    int n = uc_scan(owner, p, d, 0, UC_FLAGS & ~(UC_NOMEN | UC_NOITEM), m);
+    for (int k = 0; k < n; k++) {
+        const uint8_t *r;
+        if (m[k].gap <= UC_MAN && m[k].edge < best && (r = link_root(m[k].e)) && g_hasProp(r, g_creature)) best = m[k].edge;
+    }
+    return best;
+}
+
+static int own_side(const uint8_t *owner, const void *e) { uint8_t pl = 0; return g_lockRel && rd_mem(owner + g_ownerPl, &pl, 1) && g_lockRel(&pl, e, 0) == 2; }
+
+/* 1 = the unit under the crosshair (direct control), 2 = the ordered entity (record type 1, for a part of it too; type 3 =
+   entity and a point on the ground, only from an ammo rule with {ground}), 0 = none, or the one the sight line met (cur);
+   wp = the point to steer at (for 1 there are up to three, l->way: see lock_way). Direct control = mode 1 with a type 2
+   point; the engine's air attack order stores the same with a point ahead of the aircraft (no aircraft has a lock_on
+   weapon). Guarded reads, called inside the engine's own shot like lock_target */
+static int lock_wanted(const uint8_t *weapon, const uint8_t *owner, const void *cur, void **ent, float *wp, Lock *l, char *name, size_t nn)
+{
+    int mode = 0, type = 0, n = 0, u = -1, o = -1; float op[3], p[3]; void *e = NULL;
+    if (!g_lockWant || !g_sightFlags || !g_tgtOff || !owner || !rd_mem(weapon + g_tgtModeOff, &mode, 4) ||
+        !rd_mem(weapon + g_tgtOff + 8, &type, 4) || !rd_mem(owner + ENT_POS, op, 12) || !uc_finite(op)) return 0;
+    if (type == 1 || type == 3) {
+        float c[3]; double ap[3]; uint8_t *aimer = NULL;
+        if (!rd_mem(weapon + g_tgtOff + 0x18, &e, 8) || !e || e == owner || e == cur || !rtti_name(e, name, nn) ||
+            !rd_mem((uint8_t *)e + ENT_POS, c, 12) || !uc_finite(c)) return 0;
+        ent_vol_centre(e, c);
+        *ent = e;
+        if (rd_mem(weapon + g_aimerOff, &aimer, 8) && aimer && rd_mem(aimer + g_aimTargetOff, ap, 24)) {       /* the gunner's own aim point, if it is on it */
+            for (int i = 0; i < 3; i++) wp[i] = (float)ap[i];
+            if (uc_finite(wp) && uc_on(owner, e, op, UC_TOL, wp)) return 2;
+        }
+        memcpy(wp, c, 12);
+        if (!uc_on(owner, e, op, 1e9, wp)) memcpy(wp, c, 12);
+        return 2;
+    }
+    if (mode != 1 || type != 2 || !rd_mem(weapon + g_tgtOff + 0xC, p, 12) || !uc_finite(p) || (p[0] == 0 && p[1] == 0 && p[2] == 0)) return 0;
+    /* the point itself, then behind and below it: it lies on a face, and beside a unit that drove on the lines along that
+       face would miss. Being near is only enough for the others: a unit of the own side counts when the point is on it */
+    static const double more[5][2] = { { 0, 0 }, { 12, 0 }, { 0, -8 }, { 12, -8 }, { 25, -8 } };
+    double d[3][3], man = 1e9; UcVol t[UC_MAX]; float at[3], gz = 0; int q = 0; const char *on = NULL;
+    int ground = ground_z(p[0], p[1], p[2], &gz) && fabs((double)p[2] - gz) <= UC_GROUND;
+    uc_axes(p, op, d);
+    do {
+        for (int i = 0; i < 3; i++) at[i] = (float)(p[i] + d[0][i] * more[q][0] + d[1][i] * more[q][1]);
+        n = uc_scan(owner, at, d, more[q][0] > 0, UC_FLAGS, t);
+        for (int k = 0; k < n; k++) {
+            uint8_t kind = 0;
+            if (rd_mem((uint8_t *)t[k].e + ENT_KIND, &kind, 1) && (kind & 2)) {
+                if (t[k].gap <= UC_TOL && (u < 0 || t[k].edge < t[u].edge) && ((!q && t[k].gap <= UC_ON) || (!ground && !own_side(owner, t[k].e)))) u = k;
+            } else if (!q && t[k].edge <= UC_ON && (o < 0 || t[k].edge < t[o].edge)) o = k;
+        }
+        if (!q) man = uc_man(owner, p, d);
+    } while (++q < 5 && u < 0 && o < 0 && !ground && man > UC_REACH);
+    if (man < UC_REACH && (u < 0 || man + 0.05 < t[u].edge)) on = "a man";               /* these three in front of the unit or beside it */
+    else if (o >= 0 && (u < 0 || t[o].edge + UC_ON < t[u].edge)) on = "a prop";
+    else if (u < 0) on = ground ? "the ground" : "no unit";
+    if (g_lockLog > 0) {
+        if (!on) logf_("crosshair: %.1f %.1f %.1f, on a unit (%.1f outside it, %.1f from its face, seen from %.0f units off; %d volumes near)", p[0], p[1], p[2], t[u].gap, t[u].edge, hypot(more[q-1][0], more[q-1][1]), n);
+        else logf_("crosshair: %.1f %.1f %.1f, on %s (%d volumes near)", p[0], p[1], p[2], on, n);
+    }
+    if (on) return 0;
+    e = t[u].e;
+    if (e == cur || !rtti_name(e, name, nn)) return 0;
+    l->ways = ent_vol_centre(e, l->way[0]) && uc_on(owner, e, op, 1e9, l->way[0]);
+    memcpy(l->way[l->ways], at, 12); uc_into(owner, t[u].v, d, UC_DEEP, l->way[l->ways]);
+    memcpy(wp, l->way[l->ways++], 12);
+    memcpy(l->way[l->ways], at, 12); uc_into(owner, t[u].v, d, UC_SPOT, l->way[l->ways++]);
+    *ent = e;
+    return 1;
+}
+
+/* 1.1.24: the crosshair says which unit; the point under it is often the edge of it (the camera looks down on the near
+   side, where a thin plate may stand), and a round that drifts a little passes by. So the round goes for the middle of
+   the unit; when something covers that (terrain counts too) for the part under the crosshair, a turret behind a wall; else
+   for the very spot. Covered = something else comes first on the straight line from the muzzle. Called inside the
+   engine's own Launch, l->origin = the muzzle */
+static int way_clear(const Lock *l, const uint8_t *owner, const float *to)
+{
+    __attribute__((aligned(16))) uint8_t ctx[0x100];
+    uint8_t *vec[3] = { NULL, NULL, NULL };
+    double own = 1e9, other = 1e9;
+    memset(ctx, 0, sizeof ctx);
+    g_tqInit(ctx, UC_FLAGS | 1, (void *)owner, -1);
+    g_tqSeg(ctx, l->origin, to);
+    if (g_tqRun(ctx, vec) && vec[0] && vec[1] > vec[0] && (size_t)(vec[1] - vec[0]) <= 0x48 * 4096)
+        for (uint8_t *r = vec[0]; r + 0x48 <= vec[1]; r += 0x48) {
+            int type; float dist; void *e;
+            memcpy(&type, r, 4); memcpy(&dist, r + 4, 4); memcpy(&e, r + 0x18, 8);
+            if (type == 2 || !(dist >= 0)) continue;                                      /* water */
+            if (type != 1 && e == l->ent) { if (dist < own) own = dist; } else if (dist < other) other = dist;
+        }
+    eng_free_vec(vec);
+    eng_free_vec((uint8_t **)(ctx + 0x90));
+    return own < 1e9 && own <= other;
+}
+static void lock_way(Lock *l, const uint8_t *owner)
+{
+    int k = 0;
+    while (k < l->ways && !way_clear(l, owner, l->way[k])) k++;
+    if (k < l->ways) for (int i = 0; i < 3; i++) { l->off[i] += l->way[k][i] - l->point[i]; l->point[i] = l->way[k][i]; }
+    if (g_lockLog > 0) logf_("lock: steers at %s, %.1f %.1f %.1f", k == l->ways ? "the part under the crosshair (it is covered)" : k == l->ways - 1 ? "the spot under the crosshair" :
+                             k == l->ways - 2 ? "the part under the crosshair" : "the middle of it", l->point[0], l->point[1], l->point[2]);
+}
+
 static void lock_target(const uint8_t *weapon, const double *aim)
 {
     memset(&g_pending, 0, sizeof g_pending);
@@ -800,6 +1089,34 @@ static void lock_target(const uint8_t *weapon, const double *aim)
             ordered = 1;
         }
     }
+    /* 1.1.23: the gunner's own target when the sight line met something else (see lock_wanted). 1.1.25: or nothing; until then
+       the round of an ordered shot kept the distance between the line and the unit for its whole flight, and as the launcher
+       aims ahead of a driving unit it passed in front of it. Another unit in the line of fire keeps the lock of an ordered
+       shot, and in direct control when the crosshair is more than 10 degrees off (the launcher is still turning) or, for an
+       air-only weapon, on no aircraft */
+    int wanted = 0; char met[160] = ""; double aimWant[3];
+    if (!burrow) {
+        void *want = NULL; const uint8_t *cur = ordered ? NULL : g_pending.ent; float wp[3], ep[3], op[3]; char wname[96] = ""; uint8_t kOld = 0;
+        wanted = lock_wanted(weapon, owner, cur, &want, wp, &g_pending, wname, sizeof wname);
+        if (wanted && cur && rd_mem(cur + ENT_KIND, &kOld, 1) && (kOld & 2)) {
+            if (wanted == 2 || !rd_mem(owner + ENT_POS, op, 12)) wanted = 0;
+            else {
+                double ax = aim[0] - op[0], ay = aim[1] - op[1], bx = (double)wp[0] - op[0], by = (double)wp[1] - op[1];
+                if (ax*bx + ay*by < 0.985 * sqrt(ax*ax + ay*ay) * sqrt(bx*bx + by*by)) wanted = 0;
+                else if (g_airLockTagLen && wstuff119 && stuff_has_tag_n(wstuff119, g_airLockTag, g_airLockTagLen) && ent_is_air(cur) && !ent_is_air(want)) wanted = 0;
+            }
+        }
+        if (wanted && rd_mem((uint8_t *)want + ENT_POS, ep, 12)) {
+            snprintf(met, sizeof met, "; the sight line met %s, aim point %.1f %.1f %.1f", cur ? name : "nothing", aim[0], aim[1], aim[2]);
+            g_pending.ent = want;
+            rd_mem(want, &g_pending.entVt, 8);
+            for (int i = 0; i < 3; i++) { g_pending.point[i] = wp[i]; g_pending.off[i] = wp[i] - ep[i]; aimWant[i] = wp[i]; }
+            aim = aimWant;
+            memcpy(name, wname, sizeof name);
+            ordered = 0;
+        } else wanted = 0;
+        if (!wanted) g_pending.ways = 0;
+    }
     /* 1.1.5: follow the centre of the entity's volumes (see find_volumes) */
     float vc[3];
     if (g_pending.ent && ent_vol_centre(g_pending.ent, vc)) {
@@ -836,9 +1153,9 @@ static void lock_target(const uint8_t *weapon, const double *aim)
         g_lockLog--;
         if (g_pending.fuse) logf_("lock_air: the lock below is not an aircraft, the round blows up %d ms after launch", g_airFuseMs);
         int type = -1; if (beg && end > beg) rd_mem(beg, &type, 4);
-        logf_("lock: %s%s%s at %.1f %.1f %.1f (%d hit records, first type %d)", g_pending.ent ? name : "ground point", ordered ? " (order target)" : "",
-              g_pending.useVol ? " (volume centre)" : "",
-              g_pending.point[0], g_pending.point[1], g_pending.point[2], (beg && end > beg) ? (int)((end - beg) / 0x48) : 0, type);
+        logf_("lock: %s%s%s at %.1f %.1f %.1f (%d hit records, first type %d%s)", g_pending.ent ? name : "ground point",
+              wanted == 1 ? " (under the crosshair)" : ordered || wanted ? " (order target)" : "", g_pending.useVol ? " (volume centre)" : "",
+              g_pending.point[0], g_pending.point[1], g_pending.point[2], (beg && end > beg) ? (int)((end - beg) / 0x48) : 0, type, met);
     }
 }
 
@@ -893,6 +1210,7 @@ static void hook_bullet_launch(void *bullet, float *pos, float *vel, float gravi
     l->bullet = bullet;
     g_lockCount += fresh;
     memcpy(l->origin, (uint8_t *)bullet + BUL_ORIGIN, 12);
+    if (l->ways && l->ent) lock_way(l, g_pendingOwner);                       /* 1.1.24 */
 }
 
 /* 1.1.13: the targeted unit still exists and stands over the hole (its origin within 5 m of it) */
@@ -1144,6 +1462,28 @@ static int gd_steer(const double p[3], const double v[3], const double t[3], con
      of the call: the engine's turn is ~0 and its "flew past" test can never fire;
    - otherwise: origin = current position and ticks = 0 before the call, so the closed form continues from here. */
 #define GD_AHEAD 100000.0
+static char steered_step(Lock *l, uint8_t *b, int *neutral)
+{
+    float *v = (float *)(b + BUL_VEL), *pos = (float *)(b + BUL_POS);
+    double *aimTarget = NULL; double saved[3];
+    const uint8_t *owner = *(const uint8_t *const *)(b + BUL_OWNER);
+    uint8_t *part = NULL; void *item = NULL; uint8_t *aimer = NULL;
+    if (l->atgm && owner && rd_mem(owner + g_ownerItemOff, &part, 8) && part && (item = g_getHeldItem(part)) != NULL &&
+        rd_mem((uint8_t *)item + g_aimerOff, &aimer, 8) && aimer) {
+        double vv[3] = { v[0], v[1], v[2] }, sp = vnorm(vv);
+        aimTarget = (double *)(aimer + g_aimTargetOff);
+        memcpy(saved, aimTarget, 24);
+        for (int i = 0; i < 3; i++) aimTarget[i] = pos[i] + (sp > 1e-9 ? vv[i] : 0.0) * GD_AHEAD;
+    } else {
+        memcpy(b + BUL_ORIGIN, pos, 12);
+        *(int16_t *)(b + BUL_TICKS) = 0;
+    }
+    char alive = g_bulletQuantOrig(b);
+    if (aimTarget) memcpy(aimTarget, saved, 24);
+    memcpy(l->origin, b + BUL_ORIGIN, 12);                 /* the slot-reuse test at the next tick compares with this */
+    *neutral = aimTarget != NULL;
+    return alive;
+}
 static char quant_agile(Lock *l, uint8_t *b, float *tp)
 {
     int ms = 0; if (g_quantMs) rd_mem(g_quantMs, &ms, 4);
@@ -1165,25 +1505,11 @@ static char quant_agile(Lock *l, uint8_t *b, float *tp)
         if (res == 0) for (int i = 0; i < 3; i++) v[i] = (float)nv[i];
     }
 
-    double *aimTarget = NULL; double saved[3];
-    const uint8_t *owner = *(const uint8_t *const *)(b + BUL_OWNER);
-    uint8_t *part = NULL; void *item = NULL; uint8_t *aimer = NULL;
-    if (l->atgm && owner && rd_mem(owner + g_ownerItemOff, &part, 8) && part && (item = g_getHeldItem(part)) != NULL &&
-        rd_mem((uint8_t *)item + g_aimerOff, &aimer, 8) && aimer) {
-        double vv[3] = { v[0], v[1], v[2] }, sp = vnorm(vv);
-        aimTarget = (double *)(aimer + g_aimTargetOff);
-        memcpy(saved, aimTarget, 24);
-        for (int i = 0; i < 3; i++) aimTarget[i] = pos[i] + (sp > 1e-9 ? vv[i] : 0.0) * GD_AHEAD;
-    } else {
-        memcpy(b + BUL_ORIGIN, pos, 12);
-        *(int16_t *)(b + BUL_TICKS) = 0;
-    }
-    char alive = g_bulletQuantOrig(b);
-    if (aimTarget) memcpy(aimTarget, saved, 24);
-    memcpy(l->origin, b + BUL_ORIGIN, 12);                 /* the slot-reuse test at the next tick compares with this */
+    int neutral = 0;
+    char alive = steered_step(l, b, &neutral);
     if (l->ticks++ == 0 && g_lockLog > 0)
         logf_("lock tick: dll steering (turn %d deg/s%s, %s), target %.1f %.1f %.1f, bullet at %.1f %.1f %.1f", l->turnN > 0 ? l->turnN : (int)g_lockTurn,
-              l->lead ? ", lead" : "", aimTarget ? "engine turn neutralised" : "closed form rebased", tp[0], tp[1], tp[2], pos[0], pos[1], pos[2]);
+              l->lead ? ", lead" : "", neutral ? "engine turn neutralised" : "closed form rebased", tp[0], tp[1], tp[2], pos[0], pos[1], pos[2]);
     if (!alive || (*(uint16_t *)(b + BUL_FLAGS) & (BF_ENDED | BF_HOLD))) {     /* 1.1.16: was 0x400: on a client every lock ended after one tick */
         if (g_lockLog > 0) {
             double dx = pos[0] - tp[0], dy = pos[1] - tp[1], dz = pos[2] - tp[2];
@@ -1196,6 +1522,35 @@ static char quant_agile(Lock *l, uint8_t *b, float *tp)
         if (!alive && g_dregCount && (r = dreg_find(b)) != NULL) dreg_release(r);
     }
     return alive;
+}
+
+/* the vehicle a man is aboard: {if linked} condition eval (eCondition_Linked vtable slot 1), same finder as GEM Overcharge:
+   bit 28 of [entity+0x1C0] = linked, [entity+0x560] -> link, [link+8] = the entity he is linked to */
+static int find_linked(void)
+{
+    g_linkFlagOff = g_linkOff = g_linkEntOff = 0;
+    uint8_t *vt = find_vtable(".?AUeCondition_Linked@Interaction@@");
+    if (!vt) { logf_("linked: vftable not found"); return 0; }
+    uint8_t *f = vt_slot_orig(vt, 1, "linked");
+    if (!in_text(f)) { logf_("linked: eval not in .text"); return 0; }
+    uint8_t *p = NULL; uint32_t flag = 0;
+    for (uint8_t *s = f; s < f + 0x80 && !p; s++) {
+        const uint8_t *t = s + (s[0] == 0x41);
+        if (t[0] != 0x8B || (t[1] & 0xF8) != 0x80 || (t[1] & 7) == 4) continue;
+        if (!memcmp(t + 6, "\xC1\xE8\x1C", 3)) { p = s; flag = *(uint32_t *)(t + 2); }
+    }
+    if (p) for (uint8_t *s = p + 9; s < p + 0x80; s++) {
+        if ((s[0] != 0x48 && s[0] != 0x49) || s[1] != 0x8B || (s[2] & 0xC0) != 0x80 || (s[2] & 7) == 4) continue;
+        if (s[7] == 0x48 && s[8] == 0x8B && (s[9] & 0xC0) == 0x40 && (s[9] & 7) != 4 && s[10] <= 0x20) {
+            uint32_t off = *(uint32_t *)(s + 3);
+            if (flag < 0x100 || flag > 0x400 || off < 0x400 || off > 0x1000) break;
+            g_linkFlagOff = flag; g_linkOff = off; g_linkEntOff = s[10];
+            logf_("linked: flag [entity+0x%X] bit 28, link [entity+0x%X] -> entity +0x%X", flag, off, g_linkEntOff);
+            return 1;
+        }
+    }
+    logf_("linked: code not recognised");
+    return 0;
 }
 
 /* 1.1.10: the round's {view} entity (its mesh + {tail} fx) sits at bullet+g_viewOff and only moves when Bullet::Quant
@@ -1621,7 +1976,8 @@ static int setup(int install)
     /* optional, 1.1.6: without both a lock_air weapon is a plain lock_on weapon */
     int haveExplode = find_bullet_end() && find_bullet_explode();
     g_burrowExplode = haveExplode ? g_bulletExplode : NULL;     /* 1.1.9: burrow needs only the explode routine */
-    if (haveExplode && find_entity_tags_off())
+    int haveTags = find_entity_tags_off();
+    if (haveExplode && haveTags)
         logf_("air-only lock-on               ON (weapon tag \"%s\": a lock without one of %d air tags blows the round up after %d ms; entity tags @ +0x%X)",
               g_airLockTag, g_airTagCount, g_airFuseMs, g_entTagsOff);
     else { g_bulletEnd = NULL; g_bulletExplode = NULL; logf_("air-only lock-on               OFF"); }
@@ -1629,8 +1985,18 @@ static int setup(int install)
     if (g_bulletExplode && g_airEvent[0] && f_evFire)
         logf_("air-only lock-on warning       ON (script event \"%s\" on the firing unit, fire exe+0x%llX)", g_airEvent, (unsigned long long)((uint8_t *)f_evFire - g_base));
     else logf_("air-only lock-on warning       OFF");
-    if (g_burrowTagLen && g_burrowExplode && find_terrain_query()) {
-        if (g_burrowHelper > 0) find_actors();
+    if (g_lockWant) find_linked();        /* optional: without it a shield is nobody's */
+    int haveQuery = find_terrain_query();
+    /* 1.1.23, optional */
+    int burrowRel = g_burrowTagLen && g_burrowExplode && haveQuery && g_burrowHelper > 0, wantRel = g_lockWant && haveQuery && g_tgtOff && find_sight_flags();
+    if (burrowRel || wantRel) find_actors();
+    g_lockRel = g_rel;
+    if (!burrowRel) g_rel = NULL;
+    if (wantRel)
+        logf_("lock on the wanted unit        ON (the unit under the crosshair or the ordered one, when the sight line meets something else; query flags 0x%X, men by exe+0x%llX, own side %s)",
+              g_sightFlags, (unsigned long long)((uint8_t *)g_hasProp - g_base), g_lockRel ? "known" : "not known");
+    else logf_("lock on the wanted unit        OFF%s", g_lockWant ? "" : " (LockIntended=0)");
+    if (g_burrowTagLen && g_burrowExplode && haveQuery) {
         if (!find_view())
             logf_("burrow view                    OFF (the round's view / tail stays at the muzzle)");
     }
@@ -1651,7 +2017,7 @@ static int setup(int install)
         logf_("burrow guidance                %s (a friendly man within %d units of the firer: the round follows the targeted unit, else it goes to where it stood; surface event \"%s\", enter event \"%s\" %s)",
               g_burrowHelper <= 0 ? "ALWAYS" : g_rel ? "ON" : "OFF (actor list not found)", g_burrowHelper, g_burrowEvent, g_burrowEnter, f_evFire ? "ON" : "OFF");
     }
-    else { g_tqRun = NULL; logf_("burrow                         OFF%s", g_burrowTagLen ? "" : " (BurrowTag= is empty)"); }
+    else logf_("burrow                         OFF%s", g_burrowTagLen ? "" : " (BurrowTag= is empty)");
     g_on = 1;
     logf_("lock-on guidance / drift       ON (stuff tag \"%s\" on the weapon + \"atgm\" on the ammo; fallback turn %g deg/s; drift_N up to %d deg per 100 units; multiplayer %s)",
           g_lockTag, g_lockTurn, g_driftMax, g_allowNet ? "allowed" : "off");
@@ -1676,6 +2042,7 @@ static void read_config(void)
     g_seekerCone = ini_int("SeekerCone", 90);
     if (g_seekerCone < 0 || g_seekerCone >= 180) g_seekerCone = 0;
     g_allowNet = ini_int("AllowMultiplayer", 0);
+    g_lockWant = ini_int("LockIntended", 1) != 0;                                          /* 1.1.23 */
     ini_str("AirEvent", "lock_air_refused", g_airEvent, sizeof g_airEvent);     /* 1.1.8 */
     /* 1.1.6 */
     ini_str("AirLockTag", "lock_air", g_airLockTag, sizeof g_airLockTag);

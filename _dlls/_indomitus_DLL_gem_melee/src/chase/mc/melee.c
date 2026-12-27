@@ -1661,6 +1661,48 @@ static uint64_t st_wrap(void *w, void *desc, uint64_t a, uint64_t mode, uint64_t
     return g_setTargetOrig(w, desc, a, mode, b);
 }
 
+/* ---- gem_melee 0.1.49 (Alex, Dec 22 2026): infantry at a hull ----
+   The hooks below left every human out, so a marine's 3.3 m blade was measured to the vehicle's CENTRE: at a Leman Russ' nose or a
+   Knight's feet he is never in range (vehicle test: 79 from a Leman Russ' centre for 55 s, 96-107 from a Knight's, no swing). A human
+   whose own origin is within infantry_hull_reach_m of the outline of a vehicle-class target's nearest low part now has a melee weapon
+   in range of it: weapon selection, range against the target, the shot's range test. Aircraft and parts over 2 m above his feet (a
+   gun barrel) do not count. Simulation state only, the same on every machine. */
+static float g_infHull = 1.25f * WORLD_SCALE;                        /* [meleechase] infantry_hull_reach_m; 0 = off */
+static volatile LONG st_infSel, st_infRwt, st_infSpt, g_infLogged;
+/* 0.1.49 (Alex, Dec 22 2026: the hammers "couldnt attack knight"): a Knight's no-walk circle has radius 90, its legs end at about 60,
+   so a man stops at 97-111 from its centre, 35-74 from any low part. Against a target with the def prop infantry_wide_prop the reach is
+   the distance to its centre. The circle is 80 since Dec 22 2026 (Alex), so he stands at 87+: from 95 a hammer's
+   contactor meets a leg from every side, a chainsword's from 23 of 24 directions, a knife's from 22. */
+static char  g_wideProp[64] = "mech_knight";                         /* [meleechase] infantry_wide_prop; empty = off */
+static float g_wideReach = 4.75f * WORLD_SCALE;                      /* [meleechase] infantry_wide_reach_m; 0 = off */
+static float wide_reach(const uint8_t *t)
+{
+    return g_infHull > 0.0f && g_wideReach > 0.0f && g_wideProp[0] && core_def_has_prop && t && core_def_has_prop(t, g_wideProp) ? g_wideReach : 0.0f;
+}
+/* the distance of human e to the hull of t when he stands at it, else -1 */
+static float inf_hull(uint8_t *e, uint8_t *t)
+{
+    if (!(g_infHull > 0.0f) || !core_hull_near || !ent_plausible(t) || t == e || (t[ENT_FLAGS] & 4) || !(t[ENT_FLAGS] & 2)) return -1.0f;
+    float *p = (float *)(e + ENT_POS), *q = (float *)(t + ENT_POS), pt[3];
+    if (!(dist2d(p[0], p[1], q[0], q[1]) <= g_reachFar) || ent_air(t)) return -1.0f;
+    float h = core_hull_near(p, e, t, pt);
+    if (h >= 0.0f && h <= g_infHull && pt[2] - p[2] <= 2.0f * WORLD_SCALE) return h;
+    float w = wide_reach(t), dz = p[2] - q[2];                         /* 0.1.49 */
+    return w > 0.0f && dist2d(p[0], p[1], q[0], q[1]) <= w && dz < 3.0f * WORLD_SCALE && dz > -3.0f * WORLD_SCALE ? (h >= 0.0f ? h : 0.0f) : -1.0f;
+}
+static void inf_hull_log(const char *what, uint8_t *e, uint8_t *w, uint8_t *t, float h)
+{
+    static LONG seen; static DWORD tick;
+    float *p = (float *)(e + ENT_POS), *q = (float *)(t + ENT_POS);
+    if (!g_logChase) return;
+    if (g_infLogged < 40 && InterlockedIncrement(&g_infLogged) <= 40)
+        logf_("infantry %p: weapon %p at the hull of %p (%.1f m from it, centre %.1f m): %s", (void *)e, (void *)w, (void *)t, h / WORLD_SCALE, dist2d(p[0], p[1], q[0], q[1]) / WORLD_SCALE, what);
+    DWORD now = GetTickCount(); LONG sum = st_infSel + st_infRwt + st_infSpt;
+    if (now - tick < 10000 || sum == seen) return;
+    tick = now; seen = sum;
+    logf_("infantry at a hull: kept in the weapon selection %ld, in range of the target %ld, shot range test answered %ld (0.1.49)", (long)st_infSel, (long)st_infRwt, (long)st_infSpt);
+}
+
 /* ---- gem_melee 0.1.14: a melee weapon in reach of a wide target's hull is selected and counts as in range ----
    Alex on 0.1.13 (three dreadnoughts at a Baneblade's hull, the evaluation hands the target to the heavy flamer only): the
    engine's weapon selection drops a weapon whose reach test against the target's CENTRE answers 6 (out of range) before
@@ -1680,6 +1722,12 @@ static uint64_t sel_wrap(void *firer, void *aim, void *out, uint64_t flag)
     uint8_t *w = *(uint8_t **)((uint8_t *)firer + 0x10);
     if (!w || !weapon_is_melee(w)) return r;
     uint8_t *e = *(uint8_t **)(w + o_weapOwner), *t = *(uint8_t **)((uint8_t *)aim + 0x18);
+    if (e && (e[ENT_FLAGS] & 6) == 6) {                                  /* 0.1.49 */
+        float ih = inf_hull(e, t);
+        if (ih < 0.0f) return r;
+        InterlockedIncrement(&st_infSel); inf_hull_log("kept in the weapon selection", e, w, t, ih);
+        return 3;
+    }
     if (!e || !ent_plausible(t) || t == e || (e[ENT_FLAGS] & 4) || !(e[ENT_FLAGS] & 2) || (t[ENT_FLAGS] & 4) || !(t[ENT_FLAGS] & 2)) return r;   /* 0.1.22: ent_plausible */
     float pt[3], rng = g_weaponRange(w), h = melee_reach_d(e, w, t, pt, rng);   /* 0.1.27: or on its hull ring */
     if (h < 0.0f || !(rng > 0.0f) || h > rng) return r;
@@ -1727,6 +1775,15 @@ static float rwt_wrap(void *weapon, void *target)
     uint8_t *w = (uint8_t *)weapon, *t = (uint8_t *)target;
     if (!w || !ent_plausible(t) || !core_hull_point || !g_weaponRange || !o_weapOwner || !weapon_is_melee(w)) return r;   /* 0.1.22: ent_plausible */
     uint8_t *e = *(uint8_t **)(w + o_weapOwner);
+    if (e && (e[ENT_FLAGS] & 6) == 6) {                                  /* 0.1.49 */
+        float *ip = (float *)(e + ENT_POS), *iq = (float *)(t + ENT_POS);
+        float ix = ip[0] - iq[0], iy = ip[1] - iq[1], iz = ip[2] - iq[2], ic = __builtin_sqrtf(ix * ix + iy * iy + iz * iz);
+        if (ic + WORLD_SCALE <= r) return r;                             /* the centre is in range anyway */
+        float ih = inf_hull(e, t);
+        if (ih < 0.0f) return r;
+        InterlockedIncrement(&st_infRwt); inf_hull_log("in range of the target", e, w, t, ih);
+        return ic + WORLD_SCALE;
+    }
     if (!e || t == e || (e[ENT_FLAGS] & 4) || !(e[ENT_FLAGS] & 2) || (t[ENT_FLAGS] & 4) || !(t[ENT_FLAGS] & 2)) return r;
     float *p = (float *)(e + ENT_POS), *q = (float *)(t + ENT_POS);
     float dx = p[0] - q[0], dy = p[1] - q[1], dz = p[2] - q[2], dc = __builtin_sqrtf(dx * dx + dy * dy + dz * dz);
@@ -2467,6 +2524,17 @@ static uint8_t spt_wrap(void *shooter, float *pt)
     if (r || !shooter || !pt || !core_hull_point) return r;
     uint8_t *w = *(uint8_t **)((uint8_t *)shooter + SHOOTER_WEAPON);
     if (!w) return r;
+    if (g_infHull > 0.0f && o_weapOwner && o_wAimDesc) {                 /* 0.1.49 */
+        uint8_t *ie = *(uint8_t **)(w + o_weapOwner);
+        if (ie && (ie[ENT_FLAGS] & 6) == 6) {
+            if (!weapon_is_melee(w) || *(int32_t *)(w + o_wAimDesc + DESC_TYPE) != 1) return r;
+            uint8_t *it = *(uint8_t **)(w + o_wAimDesc + DESC_ENTITY);
+            float ih = inf_hull(ie, it);
+            if (ih < 0.0f) return r;
+            InterlockedIncrement(&st_infSpt); inf_hull_log("the shot's range test answered in range", ie, w, it, ih);
+            return 1;
+        }
+    }
     void *aimer = *(void **)(w + W_AIMER);
     uint8_t *e = NULL, *w2 = NULL; float h = 0.0f, wr = 0.0f, face = 0.0f; int human = 0;
     if (!aimer || !hull_melee_aimer(aimer, &e, &w2, &h, &wr, &face, &human) || w2 != w || human) return r;   /* 0.1.34-g1: the shot's range test against infantry stays the engine's */

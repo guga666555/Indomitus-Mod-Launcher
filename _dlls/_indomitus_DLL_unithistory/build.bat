@@ -28,7 +28,11 @@ if not "%~2"=="" set "BIN=%~2"
 if "%BIN%"=="" (echo pass the binaries\x64 folder or set GOH_BIN & exit /b 1)
 %CCX% -DUH_TEST -Wno-unused-variable -Wno-unused-function -o dist\uh_test.exe src\gem_unithistory.c || exit /b 1
 del dist\*.pdb >nul 2>&1
+%CCX% -Wno-unused-variable -Wno-unused-function -o dist\uh_page_test.exe src\uh_page_test.c -luser32 || exit /b 1
+del dist\*.pdb dist\uh_page_test.lib >nul 2>&1
 dist\uh_test.exe > dist\test.txt || (type dist\test.txt & exit /b 1)
+if not exist "%TEMP%\uh_page" mkdir "%TEMP%\uh_page"
+dist\uh_page_test.exe "%TEMP%\uh_page" 600 >> dist\test.txt || (type dist\test.txt & exit /b 1)
 dist\uh_test.exe "%BIN%\call_to_arms.exe" >> dist\test.txt || (type dist\test.txt & exit /b 1)
 dist\uh_test.exe "%BIN%\call_to_arms_server.exe" report >> dist\test.txt
 dist\uh_test.exe "%BIN%\call_to_arms_ed.exe" report >> dist\test.txt

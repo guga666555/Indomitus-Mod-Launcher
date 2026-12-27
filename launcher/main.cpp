@@ -1020,6 +1020,8 @@ static bool EnsureModsEnabled(const Config& cfg, std::wstring& err)
     return true;
 }
 
+#include "audio_profile.h"
+
 // ---- ability hotkeys
 // The mod's ability buttons name a key slot ({Key "actions/melee_toggle"} in resource\interface\action\*.set), and the game
 // only reads slots from the player's own <profile>\keys.set: defaults shipped inside a mod are ignored, so until now every
@@ -1806,6 +1808,7 @@ static int StartAndInject(const std::wstring& exe, const std::vector<std::wstrin
         std::wstring err;
         if (!EnsureModsEnabled(g_cfg, err)) return Fail(8, L"Could not enable the required mods:\n%ls", err.c_str());
         EnsureHotkeys(g_cfg);
+        if (SupportsExtendedAudio(exe, dlls)) EnsureDefaultAudioBuffers(FindOptionsSet(g_cfg));
     }
 
     std::wstring exeDir = DirOf(exe);

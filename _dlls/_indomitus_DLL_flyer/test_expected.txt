@@ -1,0 +1,628 @@
+  ok   4000 turned and scaled boxes, cylinders, spheres and hulls: the flat box round each is exact (off by 0.000 0.000 0.000 0.000), round a hull at most 11.2 % larger than the least one, 0 bad
+  ok   how far they reach in any direction: exact (0.000)
+  ok   a unit's hull out of 1..4 volumes, whichever way it lies: exact (0.000); none without volumes or with a freak one
+  ok   3000 pairs of flat boxes: overlap and the stretch along a course are right (0 wrong, stretch off by 0.9 at most, a grid step)
+  ok   a unit on the move counts from where it is to where it is 2.5 seconds later, 320 units at most: exact (0.000, 0 wrong)
+model: flight model and object plumbing on a fake engine
+  ok   level attitude = identity for facing +x (side = +y, up = +z)
+  ok   banked + pitched attitude is a rotation (det 1.0000, error 0.000000) and reads back as bank 0.30 pitch -0.10
+  ok   bank > 0 leans up toward the side row (inside of a turn to +side): up.y 0.30 side.z -0.30
+  ok   pitch > 0 = nose down: up.x 0.20 forward.z -0.20
+  ok   create: flyer vtable on the object, RTTI pointer kept, name "flyer"
+  ok   20 slots are the flyer's, 64 are the track chassis' own
+  ok   all 35 keywords are read, held inside their range, and the reader stack is restored
+  ok   keyword case is ignored, a value that is no number changes nothing
+  ok   other keywords and the negative ids go to the track Load
+  ok   a clone is a flyer with the source's settings and no pose of its own
+  ok   destructor: engine destructor called, block freed (1 live)
+  ok   defaults without an ini: Altitude 60, Bank 18, forces by its speed, four fall tags
+  ok   first placement: ground + altitude, level (z 160.0)
+  ok   flat ground: height holds at 160 (min 160.00 max 160.00)
+  ok   6 m wall: climbs before it (252 at the wall), never under 32 over the ground, far behind it at 280.0 (280 = altitude)
+  ok   hills of 80 units at 300 units/s: it moves 1 units up and down (z 175 to 176), lowest clearance 36, climb rate changes at most 0 units/s a tick
+  ok   the same hills at 30 units/s: clearance stays between 51 and 105
+  ok   climbing an even 11 degree slope at 100 units/s: 49.4 over the ground, hull level
+  ok   standing on the slope: at altitude (59.9) and at rest
+  ok   over a crater 4 m deep: hovers at 170 (bed 20, rim 100), with TerrainRadius 0 at 80
+  ok   a 10 m cliff at 174 units/s, 16 ms a tick: rises at most 1.0 units a tick, lowest clearance 32
+  ok   a 10 m cliff at 174 units/s, 50 ms a tick: rises at most 3.1 units a tick, lowest clearance 32
+  ok   a rampart 4 m high and 60 cm thick at 174 units/s, 16 ms a tick: rises at most 0.7 units a tick, lowest clearance 32
+  ok   a rampart 4 m high and 60 cm thick at 174 units/s, 50 ms a tick: rises at most 2.1 units a tick, lowest clearance 32
+  ok   over a lake 5 m deep, level with its banks: height holds at 160 (min 160.00 max 160.00), a question about a spot on it says 160
+  ok   AltitudeSpread 10: forty units hover between 151 and 169
+  ok   a house 12 m wide and 11 m high, 5 ms a tick: 21 units of air under the hull, highest at 278, at most 0.3 units up or down a tick (lifts off with 60 units/s^2), never slower than 174, back at 160
+  ok   a house 12 m wide and 11 m high, 50 ms a tick: 21 units of air under the hull, highest at 278, at most 2.9 units up or down a tick (lifts off with 59 units/s^2), never slower than 174, back at 160
+  ok   a wall 7.5 m high and 40 cm thick, 5 ms a tick: 22 units of air under the hull, highest at 207, at most 0.2 units up or down a tick (lifts off with 87 units/s^2), never slower than 174, back at 160
+  ok   a wall 7.5 m high and 40 cm thick, 50 ms a tick: 22 units of air under the hull, highest at 207, at most 1.9 units up or down a tick (lifts off with 56 units/s^2), never slower than 174, back at 160
+  ok   a tower 17 m high, 5 ms a tick: 21 units of air under the hull, highest at 397, at most 0.5 units up or down a tick (lifts off with 400 units/s^2), never slower than 174, back at 160
+  ok   a tower 17 m high, 50 ms a tick: 21 units of air under the hull, highest at 397, at most 5.1 units up or down a tick (lifts off with 400 units/s^2), never slower than 174, back at 160
+  ok   a wall lower than its underside, 5 ms a tick: 27 units of air under the hull, highest at 160, at most 0.0 units up or down a tick (lifts off with 0 units/s^2), never slower than 174, back at 160
+  ok   a wall lower than its underside, 50 ms a tick: 27 units of air under the hull, highest at 160, at most 0.0 units up or down a tick (lifts off with 0 units/s^2), never slower than 174, back at 160
+  ok   a tower 18 m high with ClimbOver 350 (17.5 m), and the low porch of it: not climbed (160, 160)
+  ok   45 units in front of a house 15 m high, full ahead: waits at 160, over it in 4.8 s, 16 units of air
+  ok   60 units in front of a house 15 m high, full ahead: waits at 160, over it in 4.8 s, 17 units of air
+  ok   120 units in front of a house 15 m high, full ahead: waits at 160, over it in 4.5 s, 20 units of air
+  ok   a tap on the key, 0.2 s at 1 m from a house to 0.8 s at 12 m: 41 units on at most, and 0.0 up
+  ok   glides to a spot over a house, waits for its height: straight there (0.00 units beside the line) in 5.4 s, 25 units of air
+  ok   at rest 1.8 m beside a house 11.5 m high: at 288, over its roof (it has no room to turn); 2 m beside it: 160; over it: 288
+  ok   comes down between a low house and a tower, both just out of reach: from 288 to 160 and stays there (moves 0.00)
+  ok   the same between two walkers, which may sway there: 208, over the low one, and stays there (moves 0.00)
+  ok   at rest 34 to 54 units beside a house, the same height whether it comes from above or from below (0 of 40 differ, 8 over the house)
+  ok   a Knight walks by under it at 60 units/s: up to 332 (closest 22), back at 160 and at rest
+  ok   the house under a resting flyer falls: from 288 down to 160
+  ok   a crater 4 m deep opens under it at rest: 131, and closes again: 160
+  ok   no answer from 1100 on: still over the house (21 units of air) and down again behind it (191)
+  ok   Clearance -1: never looks, never climbs (160)
+  ok   Underside 100 in the def: over a roof at 330 it stays at 255
+  ok   asks what is there 25 times in 10 s at rest, 59 times in 10 s of a tight turn by hand
+  ok   DriftTime 0 + CoastTime 0: the unit is where the engine put it (x 198.0)
+  ok   pulling away pitches the nose down (peak 6.4 deg, limit 8), then it levels; speed 200
+  ok   a 90 degree turn at 200 units/s: slides 49.9 / 49.9 / 49.9 units wide at 5 / 16 / 50 ms a tick (50 = speed x DriftTime)
+  ok   a steady turn of 40 deg/s at 200 units/s: banks 18.0 deg into it (needs 35.4, limit 18)
+  ok   the hull's up row leans to the inside of the turn (0.31)
+  ok   a negative Bank leans to the outside (-18.0 deg)
+  ok   hands off at 200 units/s: glides 50 units to a halt in 82 ticks (50 = speed x DriftTime), height held
+  ok   at rest: no more placements, hull exactly level, the velocity others see is exactly 0
+  ok   at rest it lets the engine put it to sleep
+  ok   shot down in its sleep: awake at once, before its next tick
+  ok   in flight it is awake and tells its velocity (0.200 units/ms)
+  ok   a spot the engine refuses (blocked): own velocity zeroed
+  ok   25 units/s at 5 ms a tick: own velocity follows (25.0), no false stop; a refused step of 0.125 units is seen
+  ok   backing away: flies backwards (-93 units/s), nose up (-4.1 deg)
+  ok   the settle's question (no position) is answered with the pose the unit has: nothing to settle
+  ok   a question about its next step answers its own height and lean (160.1, -0.0 deg)
+  ok   a question about another spot answers ground + altitude, level, and changes nothing
+  ok   moved with the clock stopped (editor): stays at altitude over the new ground (160 -> 280)
+  ok   position set past the chassis (editor): height restored on the next tick (160, then 280 on the high ground, 280 after a nudge), no lean, no speed read
+  ok   put somewhere else in flight: own velocity dropped, height kept
+  ok   a client at rest, pulled a little by the netcode: stays where it is pulled, no fight (1.50, z 158.50)
+  ok   a client dragged 45 units in one tick: it is a correction, not a new place (at (36.00, 27.00), z 158.0, then 158.0)
+  ok   a client the netcode wants 250 units higher, in every tick: it levels out all the same and hangs still at its own height (160, leans 0.00 deg, was 17)
+  ok   a message brings another heading, 127 deg off: the nose turns there, 2.9 deg per tick of 16 ms at most
+  ok   that is the server's spot to the hair, after 0.4 s there; not while it says still but is elsewhere in the next message, not without a message, not on the server itself
+  ok   a client whose server hangs still already, 70 units short of where its own path ends at a tall house: there after 1.5 s, no higher than 185, also while that one still sinks; while the server's still flies it goes on to its own (40)
+  ok   pulled down by that for half a second only: to 135, and up again to its own height (157)
+  ok   a client whose server hangs 30 units lower: goes there and hangs still (130.0, wavers by 0.00); somewhere else it looks for itself again (360)
+  ok   a client's one, held at the server's height at rest, then sent on: at its own height again on the way (160, over the wall 280; from high up 162; flown by hand elsewhere 160, 267)
+  ok   a client's order to a point behind it, cut off at once: the nose is round after 1.4 s and 1.4 s, not after 20 (turned on the spot 1.3), 3.6 deg a tick of 20 ms at most
+  ok   stunned in full flight, the netcode's word is still the one of the place it left, 390 units behind: it glides out over 88 units, not back (-0 units/s at most)
+  ok   a client's one goes up with the server's (not down with it from afar), comes down where it is 20 lower and close, and then all the way; else, without a word from the server and before its first tick, its own level
+  ok   the server's one hangs 30 higher, 30 lower, 6 higher, 5 lower at the same spot for good: this one ends up there and stays (190.0, 130.0, 166.0, 155.0; wavers by 0.00)
+  ok   the server's hangs 18 higher, over flat ground here: it goes up and does not sink first (250 at least, from 250); 128 lower than the house under this one asks for: down there in 1.0 s and not up again
+  ok   the server's one hangs 240 higher, or 248 lower than the house under this one asks for: the netcode sets it 100 beside in every tick; it goes there all the same and stays (400.0, 160.0; wavers by 0.00)
+  ok   at the server's height, 40 over its own, but it still leans: stays there (0.00 off); 7 units beside that spot: glides there on that height (0.00 off, to 7.00)
+  ok   14 lower than the server's one, which sinks then to the level both have here: up to 14 higher than that one on the way, 0.0 in the end, its own speed changes by 5.3 units/s in one tick at most
+  ok   flown by hand for a second while the netcode still says the place it left: let go, it is not called back at once (0.3 s: to 106; 0.6 s: to -90)
+  ok   a client exactly 100 units from where the server has it: a nudge of 1.00 towards it, and the netcode pulls on; at 99 and 101 none
+  ok   a client the netcode leans by 12 deg: takes that over (12.0 deg, 0.00 units aside) and levels out softly (0.38 deg per tick at most)
+  ok   a drone on a client, leaned up to 12 deg by the netcode about its origin: its hull, 91 over that, stays where it was (0.00 units off at most) and so does the drone (0.00)
+  ok   flown by hand on another machine and 100 units higher there: as high here (260, still 260 when it hovers, 3.0 per tick at most), a height below the ground is not taken (260), let go it comes down to its own (160)
+  ok   another machine lets go of it while it climbs or sinks at 90 units/s: it goes on for 11 and 26 units, its climb changes by 7 units/s in a tick of 16 ms at most, and it ends at its own height (0.25 off)
+  ok   a lean up to 8.6 deg beside its own is rounding, more is somebody else's
+  ok   flown by hand on another machine: goes where it is put (off by 0.000), banks 18 deg in the turn, reads 174 units/s
+  ok   it stops there: the hull levels (it stayed banked before 0.4)
+  ok   falls under gravity, 5 ms a tick: on the ground after 0.78 s (0.78)
+  ok   FallTime 1.7, 5 ms a tick: on the ground after 1.70 s (1.70)
+  ok   falls under gravity, 16 ms a tick: on the ground after 0.78 s (0.78)
+  ok   FallTime 1.7, 16 ms a tick: on the ground after 1.71 s (1.70)
+  ok   tag gone: takes off again without a jump (100.0, then 100.2)
+  ok   and climbs back to altitude (159.8)
+  ok   falls under gravity, 50 ms a tick: on the ground after 0.80 s (0.78)
+  ok   FallTime 1.7, 50 ms a tick: on the ground after 1.70 s (1.70)
+  ok   shot down at 174 units/s: down 144 units further on, biggest drop 1.1 units a tick
+  ok   shot down at 174 units/s with the key held: down 147 units further on, biggest drop 1.1 units a tick
+  ok   shot down while another machine flew it: goes on with the velocity it had there (83, -124 units)
+  ok   shot down over a lake 5 m deep: from 160 to the bed (0) in 107 ticks (1.7 s = 106), biggest drop 3.0 units a tick
+  ok   shot down over an 11 degree slope: lies as the ground does (up.x -0.196), turns into it by at most 0.8 deg a tick
+  ok   pulled by the netcode while it falls: still down after 52 ticks (1.7 s = 52)
+  ok   wreck physics had it: it stays exactly as the physics laid it, no placement
+  ok   such a wreck answers "in the air" (it drops when the ground under it goes) and is a plain track vehicle again
+  ok   a live flyer: class id 7, not "in the air", no slope too steep
+  ok   saved in a turn: flies on from there and levels
+  ok   a saved wreck (skeleton _xx, no tags): stays where it lies
+  ok   a wreck the engine places before its first tick: on the ground (it hung at 60 before 0.4)
+  ok   a saved wreck lying on its side on something: left as it lies
+  ok   saved in mid-fall with the wreck's skeleton on, 55 over the ground: falls on (100, 100; beside a high house 100, over a low one 100); one that lies on a roof stays there (155), and it stays when nothing can be said about what is under it (155)
+  ok   the same, shot in a steep turn: leaning 26 deg it falls on (100), unless the physics had it (155); one that leans 43 deg lies like that (155), but not one with Bank 45 (100)
+  ok   saved in mid-fall: falls on, down after 52 ticks
+  ok   saved on the ground, alive: climbs from there (100 after the first tick, 160 at the end)
+  ok   saved in flight over a house: over it at once (355, 355 in the third tick, 355 in the end), and it starts from a standstill (0.000)
+  ok   a house out of reach beside it: stays at 160
+  ok   carried in a place: left alone; let go at 300: comes down from there (300, then 160)
+  ok   registration before the engine's static init: both nodes in, guard = initialised (registered ahead of the engine's own chassis types)
+  ok   the engine's registrations go in front; a second call changes nothing (already registered)
+  ok   registration into a live list: two new nodes from the engine allocator in front (registered into the live list)
+  ok   list being initialised: refused (chassis list is in a state this dll does not handle)
+  ok   all 35 defaults reach their own field, angles in radians
+    | ini: Altitude=1e+09 is outside 0 to 4000, 4000 is used
+    | ini: LookAhead=far is not a number, 4 is used
+    | ini: SmoothTime=nan is not a number, 0.8 is used
+    | ini: Bank=-500 is outside -60 to 60, -60 is used
+  ok   an ini with nonsense in it: values held inside their range, no numbers = the default, an empty FallTags = the four built-in ones
+    | ini: fall tag "i" left out (8 tags of 47 letters at most)
+    | ini: fall tag "j" left out (8 tags of 47 letters at most)
+  ok   fall tags split at commas, spaces and tabs, at most 8 of them (8); LF line ends, a BOM before a comment
+  ok   fall tags with a remark behind them, or nothing but a remark (then the built-in ones)
+  ok   Record: off unless the ini says 1
+  ok   no ini at all: the defaults
+  ok   a slope rising 120 units/s with ClimbSpeed 40 and no look-ahead: never under its floor (lowest 24.0, 40 % of Altitude = 24)
+  ok   MinAltitude 55: crosses a rampart 60 cm thick 52 units over its crest
+  ok   a wall 5 m high runs along the course, 2 m to the side: flies over its height (z 235 at least, wall 200)
+  ok   hovering beside a cliff 50 m high, clear of its turning circle: at 220, not dragged up by it (ground 100, Altitude 60, at most 60 more)
+  ok   climbs with 160 units/s and sinks with 100 at most (ClimbSpeed 160, SinkSpeed 100)
+  ok   climbing: tells its climb rate too (0.160 units/ms)
+  ok   placed 1500 units away on high ground in one tick: at altitude there at once (280)
+  ok   a second step in the same tick, 6 units higher ground: keeps its height (0.00 off)
+  ok   starts 70 units in front of a rampart: clears it by 46 units
+  ok   no scene for a tick, a position that is no number for a tick: goes on as if nothing had been
+  ok   the nose turned 29 deg off the path: the hull shows it (28.6 deg)
+  ok   "where do you belong" in that state, in the tick and outside: exactly the pose it has
+  ok   the keys take over: the nose comes back to the engine's heading (0.00 deg off after 2 s), 1.5 deg in one tick at most
+  ok   MoveTo 3000 units away is a jump, not a step: arrives there without the old velocity (0)
+  ok   MoveTo again with the clock standing still: no division by nothing
+  ok   and the next tick is fine too
+  ok   flown elsewhere, 60 units between two records: its flight, not a put-back (reads 600 units/s)
+  ok   flown backwards elsewhere, its heading turning left: leans the other way (-14.9 deg)
+  ok   flown elsewhere and stopped, 24 directions: the same lean in each (0.00 deg apart; it nods -7.9 deg)
+  ok   a negative Pitch lifts the nose when it pulls away (-7.2 deg)
+  ok   30 units under its height, engine speed 0: awake (asleep it would hang there)
+  ok   by hand against the border of the map, or let go just before it: never beyond (0.00 units), at rest 4 units inside at most, flies back in (259 units in 1.5 s), nods 8 deg
+  ok   direct control left 5 to 65 units before the border, at full speed: stops there too (0.00 units beyond)
+  ok   outside already: it can be flown back in (108)
+  ok   creeping far out on the map, 1 ms ticks: not taken for the border
+  ok   tags "exploded2" and "explode" do nothing, "exploded" brings it down
+  ok   falling, the engine's settle step asks: the pose it has (no pull to the ground)
+  ok   falling: "in the air" for craters, and awake
+  ok   falling, a save asks: the ground (100), so that the height (157) is written down
+  ok   down (tag only, no wreck skeleton): a question about a spot answers the ground (100)
+  ok   down beside a pit: a question about the pit answers its floor (20)
+  ok   shot down in a turn, banked 18 deg: levels while it falls (0.6 deg after 1 s)
+  ok   its nose 34 deg off the path when it is hit: keeps that heading (turns by at most 2.0 deg)
+  ok   engine off and shot down: the roll-on bits are cleared, only those
+  ok   flown on another machine and shot down: goes on along its course (144 units), does not drop like a stone
+  ok   on an order, taken over on another machine, flown 840 units off and let go: glides out there (840), is not pulled back to its old path
+  ok   a saved wreck lying on its side with its origin on the ground: the engine must not stand it upright
+  ok   picked up in flight: its own velocity is gone
+  ok   ground with no height for 40 units: flies on, height 160 behind it, 0 ticks with a bad state
+  ok   an entity position that is no number for one tick: the state stays clean
+  ok   a question about such a spot changes nothing
+  ok   2000 flyers made and destroyed: heap grows by 0 bytes, the engine's destructor sees its own vtable
+  ok   from rest: to the side and back with TurnRadius (100, 100), ahead with WideTurn (200)
+  ok   at full speed with WideTurn (200, 200), at 71 % of it half way (150)
+  ok   a goal 20 m to the side: 140, 5 m behind: 100, a small turn in 15 m: 200
+  ok   a path with corners: long legs 200, a leg of 14 m 100, a hairpin 100
+  ok   the chassis has its own radius back afterwards
+  ok   the path starts where the unit is now, not where it was when the search began; a start 20 m off is another thing and stays
+  ok   WideTurn 0 or below TurnRadius, SlideTime 0, falling, down: the engine's own turn
+  ok   400 units/s: FlightForce 1820, TurnForce 1365, wide turn 200; 94 units/s: 400, 300, 50; values in the def stand
+  ok   150 units from the edge of the map: turns with 128, flying along it with 100 (TurnRadius 2 m: 66), 500 units away with 200
+  ok   the same at all four edges (128, 128, 128, 128; along them 66, 66, 66, 66)
+  ok   no path fits: again with TurnRadius, then from where the search began
+  ok   a half turn on the spot costs as much as an arc of 4.5 radii in flight (3.375; a full circle 4.712), however small the radius
+  ok   from a standstill 3 radii (2.250), less than the curve to a target behind it; PivotCost 0: the engine's own price
+  ok   80 units/s and TurnRadius 180: arcs of 44 from rest, 44 to 44 in flight, a turn on the spot is as dear as ever (4.5); a fast one keeps its 180, a small radius stays (40)
+  ok   no way points, no speed in the def: nothing goes wrong
+  ok   sent to the clicked point with others it flies to its own place at once (1100, 430); there the engine takes that place back, once (1)
+  ok   not before it is there
+  ok   but then
+  ok   once, and 3 s later the place is done with
+  ok   a way point before that, or any other goal, stays what it is; the engine's own order to its place ends the same way (0, 1, 0)
+  ok   a change of speed that goes with the place is given first (0, then 1)
+  ok   a newer place is left alone, and one that has none flies to the point
+  ok   a goal 8 units beside the clicked point, or a hull's radius beside its place, is something else (0 of 4 taken for it); one nearer to its place is it (3 of 3)
+  ok   still 8 units beside its place: not yet taken back (0 of 4); a newer place on the same line stays, too
+  ok   a click without Shift: to its own place just the same (1350); that holds for 3 s more, for a second order to the same point; then the bit goes (a001000), and sent to that very point alone it goes there (1500)
+  ok   broken off on the way the bit stays; the next click, that gives it no place: to the point (-1500, -700), not back to the place of the one before
+  ok   it stays while an order runs, however long; 3 s after that it goes (a001000), and sent to the clicked point alone it flies there (1500), not to its old place
+  ok   a group with a leader: only one that got a place now goes there (1500, 1350)
+  ok   a place 2100 units from the click is not from it (9000), one 1900 away can be (7100); with Shift the same, 0x40 goes at once and 0x100 after 3 s
+  ok   the leader has gone and its place is the one of the click before: to the point (1600), with that click again to the place (1350); a newer place keeps its bit for 3 s, too
+  ok   a click that gave it no place, its leader gone: to the point (2500); the click before it, waiting: to the place that one gave (2100)
+  ok   two clicks within one tick, the second with men among them: the place is the first one's, so to the point (2500); one the leader got now is its own (1700)
+  ok   a new place beside the old one, and the same place from another click: there (1100, 1100)
+  ok   3 s after it was there its bit goes (0), not yet that of a newer place (100, 100), and not one given anew (140)
+  ok   given the very same place again later: it is a new one, for 3 s (to 1100)
+  ok   a click outside the player's area, its goal pulled in to the edge: still that click, or that place; another point of the edge or a click inside is not
+  ok   a place over the edge of the map: up to the edge (4000.0, 2200.0 and 0.0, 4000.0), and that is as good
+  ok   the order ends there: taken back in that moment, not in the next tick; broken off on the way: not
+  ok   it follows a leader who is 1000 units lower: 299 units beside that one it is near enough, at 301 not (11100)
+  ok   flown by hand it is not asked (0); not found in the exe, or SlideTime 0: the engine's own way (0 to 1000, 0 to 1000)
+  ok   a hull from 67 to 113 over its origin leans about a point 90 over it
+  ok   in a turn banked 28 deg the origin swings out 44 units, the middle of the hull goes on in even steps (3.00 at most for 3.00; 0.000 off its own books)
+  ok   asked for the pose at its own spot: the one it has (0.00 off)
+  ok   turned on the spot by the engine while it leans 28 deg: stays where it is (0.00 units off at most)
+  ok   turned on the spot out of the rest, exactly level all along: at rest again nothing is left of its 90 deg/s, the next order starts with a nose that stands (0.00)
+  ok   taken over by hand: from now on it leans about its origin, no jump (0.00 units in one tick at most)
+  ok   handed back: about the hull again, level at rest
+  ok   shot down banked 28 deg: no jump on the way down (3.44 units in 16 ms at most)
+  ok   TiltTime 0.3: 64 % of the lean after 0.3 s
+  ok   starts softly (0.6 % in the first tick), never past the end
+  ok   a step refused while it banks 22 deg: the hull stays where it is (moved 0.00 units at most)
+  ok   a flyer that does not look ahead, before a sheer wall 10 m high: the engine refuses 66 steps, it goes up and over (8.7 s in all, 0.9 of them standing)
+  ok   held by a ridge 60 high and 10 cm wide that it did not see: 72 steps refused, it rises until it is over it (13.4 s in all, 92 high at most)
+  ok   hanging 30 units beside a bank 200 high, 16 sides: its underside is 25 units over the bank at least
+  ok   a hull 200 wide and 120 long, 40 over flat ground, in a bend: leans up to 21 deg, its lowest corner 2.8 over the ground at least
+  ok   a hull 200 wide and 180 long, 40 over flat ground, speeding up and braking: leans up to 23 deg, its lowest corner 2.8 over the ground at least
+  ok   speeding up towards a tall house 334 units away that it has seen: it leans 7.2 deg all the same
+  ok   the same over a wide flat roof: leans up to 28 deg, its lowest corner 6.6 over the roof at least
+  ok   into a bend at 30 points over a roof: leans up to 22 deg, its lowest corner 6.5 over the roof at least (point 0)
+  ok   the nose: at most 1.000 x NoseRate over a step of 2 to 200 ms
+  ok   the nose turns by 90 deg,  5 ms ticks: 720 deg/s^2 at most, 81 deg after 0.63 s, 0.00 deg past it
+  ok   the nose turns by 90 deg, 16 ms ticks: 720 deg/s^2 at most, 81 deg after 0.62 s, 0.00 deg past it
+  ok   the nose turns by 90 deg, 50 ms ticks: 720 deg/s^2 at most, 81 deg after 0.60 s, 0.00 deg past it
+  ok   a player's machine passes on W, S, A, D and the keys for up and down (3F); with LiftSpeed 0 only the four (0F)
+  ok   Q held: up at 80 / 80 / 80 units/s, Left Alt: -80 / -80 / -80 (5 / 16 / 50 ms a tick); let go it stops 30 / 30 / 30 and 29 / 30 / 30 units on, goes back by 0.00 at most and hangs still; it gains 426 units/s^2 at most
+  ok   1.5 s of it end at 295 / 295 / 299 and, from the highest, at 225 / 225 / 220
+  ok   a tap of 0.1 s: 16 units up. Held on: no higher than 10 m over its Altitude (360.0), no lower than with its origin on the ground, the hull 3.4 m over it (100.0)
+  ok   up again from down there: softly (400 units/s^2 at most)
+  ok   MinAltitude 30 and MaxAltitude 100: between 30 and 100 over the ground
+  ok   a hull that hangs 5 units over its origin: down to 20.0 units of air under it
+  ok   under way as well (80 units/s); taken 96 higher it flies over a 6 m step that much higher (127 over the ground at least, 156 far behind it), without a kick; its next order brings it back to its own height (60), 35 units/s down at most
+  ok   taken down to 100, then an order: up to 160 again, softly (365 units/s^2 at most)
+  ok   over a house (288): up at once (27 units in half a second, to 357), down no nearer to the roof than by itself (288). The house falls: it hangs where the player had it (188 over the ground)
+  ok   Shift + D: to its right at 112 / 112 / 112 units/s, Shift + A: -112 / -112 / -112, its nose stays; the engine sees no turn key; let go it glides 43 / 43 / 41 units on and hangs still
+  ok   A without Shift, or with StrafeSpeed 0: the engine turns it as ever
+  ok   W + Shift + D: slantwise, 208 units/s at most (208 with W and Shift alone), 92 of them sideways at full speed, 91 at least on the way there
+  ok   without fuel or with a stunned crew the keys do nothing
+  ok   shot down while it goes up and sideways: down after 1.1 s, 137 units on, and it stays there with the keys held
+  ok   a player leaves it with Shift held: the key is let go for him, it comes to rest
+  ok   thrown out of it in the middle of its tick: no key comes back
+  ok   taken over in flight and pushed sideways at once: 37 units on, 182 to the side
+  ok   sideways over a house 15 m high, 45 units beside it: 16 units of air, 1015 units on in 11 s
+  ok   sideways against the border of the map, 200 units off: to 200.0, not beyond
+  ok   S reaches the engine with {disableBackward} and without, and that flag is as before right after; with BackKey 0 it never does
+  ok   S held: backwards at 89 / 89 / 89 units/s, its nose, line and height stay (0.00); it leans back by 7.9 deg on the way there, then hangs level
+  ok   backwards over a house 15 m high, 45 units behind it: 18 units of air, 811 units on in 11 s. Between two houses 90 units apart it stays as low as forwards (160, 160)
+  ok   right at a wall 15 m high, 2 to 25 units from it, with W, with S, sideways: over it after 1.7, 1.7, 1.7 s, 14 units of air, going up it never comes down by more than 0.0
+  ok   backwards against the edge, 200 units off: to 200.0, hangs there upright (0.0 deg), with W off again (79 units in a second)
+  ok   the turn it is in changes its sign with the engine's steering, once each time: 0.5 0.5 -0.5 -0.5 -0.5 | let go 0.5 | W and S 0.5 0.5 | left 0.5
+  ok   taken over right after an order's step, and no step of the engine: it goes on at 91 of its 100 units/s in that tick
+  ok   flown backwards in a bend: a second later it is 1 units from where the others expect it; while it gets going backwards they expect it 13 units too far
+  ok   a tap of 0.1 s in full flight, over level ground / up 15% / up 30%: Left Alt takes it -16 / -9 / -9, Q from low down 16 / 16 / 16
+  ok   Q for one tick of 5 / 16 / 50 ms: it stays 0.5 / 2.2 / 7.5 higher and does not come back (0.00)
+  ok   W + Shift + D against the edge of the map: on along it at 208 units/s; Shift + D alone: hangs there; both upright (0.0 deg), 200.0 at most (the edge: 200)
+  ok   slantwise against the edge, on all four sides of the map: slides along it at 80 to 82 units/s, with W 208; leans 0.0 deg at most, 0.3 units off it at most
+  ok   turned along the edge at the last moment it slides up to it (3 units off at most) and flies on: 98 units/s at least, 199.5 at most (the edge: 200)
+  ok   StrafeSpeed 300: 300 units/s; W as well: down to 208, by 2.1 in a tick at most (its brakes: 2.1)
+  ok   Q and Left Alt tapped fast for 3 s: 0.92 of the way of a key held (226, 226 units), 75 units/s at most
+  ok   a tap of Q 480 / 380 / 280 units before a house 10 m high: 32 / 61 / 91 units higher from then on
+  ok   an order, 0.1 to 2 s later taken over again, 200 up and on its way down: it brakes and hangs, -27 lower at most, and does not come back (0.0). Let go of Q it ends -12 to 28 above that, of Left Alt -13 to -33; 14 s later nothing is left of it (0.2)
+  ok   thrown about with Q held: on from there (2.2 above it); loaded high up, on its way down, a tap of Q: it stays there (2.3); without one it goes back to its own height (160.0), and up to it from below (168.6)
+  ok   carried 400 up a hill with Q held: 2.2 higher there; hit without a key held: stays where that left it (0.0); 14 s after an order over a hole: down to its own height (0.2); 0.3 s of Q while the ground rises 100 under it: 33.4 higher
+  ok   flown on a machine that never saw the order which took its height back here: this one goes up there again (-0.1 apart); one that hangs 80 lower: down to it (0.1); 1.1 a tick at most
+  ok   Q pressed and let go between two ticks, the pilot's hangs 30 higher: it goes there (30), by 0.5 a tick at most; its next order ends that
+  ok   a client's, 95 higher by its player's keys, but the server has it at its own height: he takes it over again, it stays there (0.0)
+  ok   a client's shot down 200 higher up, pulled after the server's all the way: down in 1.01 s, evenly (0.9 to 8.2 a tick); it lies, the last message is of the fall still: it stays on the ground (100), then where the server's lies
+  ok   and on a slope it lies on the ground wherever that message draws it (0.0 units off at most)
+  ok   the record, what is under the hull: nothing; a thing 180 high beside its middle; 73 deep in one 300 high (underside at 227); a roof far over it counts for nothing
+  ok   such a row every 50 ms (8 in 400 ms)
+  ok   the record of a wreck: how far it really leans (60 deg)
+  ok   coming down with ClimbSpeed and SinkSpeed far apart: -0.00 units under its height at most
+  ok   the least distance between two stretches, 30000 pairs against 401 points of one: all right (0 wrong, off by 0.95 of what the points allow at most)
+  ok   how one goes out of another's way is the same in all directions: 8793 pairs, turned any way (0.01 % off at most)
+  ok   and both do the same, in opposite directions (0.00 % off at most)
+  ok   the way out is a direction, away from the other one (1.0000 long, 1.000 along the line between them)
+  ok   head on, too slow to be past each other in time: more to the side than back, as the slower one needs it (-12, -14; two fast ones -18, -4)
+  ok   one flown by hand past it: straight on it goes out of its line where that comes nearest (-49); in a turn, that comes back, away from it where it comes first (60), as with one on orders (60)
+  ok   two guns that turn the hull, an enemy for each: the first that asks has it for 4.05 s, then the other one (1.05 s more after 3); a turn that leads nowhere 1.55 s, a gun whose enemy is gone 0.55 s
+  ok   a human player's flyer has the same rule for its two guns: one at a time, 4.00 s
+  ok   its guns are left alone while an order runs (the turn is one, too: the time counts from its end, 4.05 s), aimed by a player, on a client, with GunHold=0, with one gun
+  ok   a gun without an aimer is passed over: the hull goes to the next one that asks
+  ok   the first gun's man walks, the hull turns after him every second: the other gun gets it all the same, after 4.20 s
+  ok   three guns take turns: they have the hull in 152, 124 and 124 of 400 ticks
+  ok   the other gun's first turn does not count either: it has the hull for 4.05 s after that
+  ok   how far it is to its enemy: in space, to the point on him it aims at if it has one, else to him; a gun without a magazine is not asked (1 0 0 1 0)
+  ok   a gun whose enemy is out of its reach does not get the hull, gets it when he comes near (a point 0.05 s, a man 0.05 s), gives it up when he is gone (0.55 s, 0.55 s)
+  ok   the brain of a man, a plane or a helicopter ends before the enemies and the reach of the vehicle's: it is left alone
+  ok   after an enemy at exactly its own height the circle round one 100 lower is taken in all the same: 240
+  ok   80 looks without an enemy, that write nothing: the circle stays what it was (240), it is not taken in again and again
+  ok   an enemy out of reach (260 in space), 100 lower than it hangs: the circle it goes to is 240, at every look; one its sensor has lost: 231; a reach shorter than its height: 27; no wish, a human player's flyer and every other vehicle stay as they are
+  ok   on its way with an enemy in reach: the traffic list tells it to wait, as long as it shoots; 15.0 s without a shot and it goes on, 5.0 s at least
+  ok   he is out of reach, or dead: on after 1.50 and 1.50 s
+  ok   a bot gives it its order again every 4 s: it goes on after the same 15 s without a shot (15.05 s)
+  ok   one that stands whatever hits him: it flies on after 91.6 s and does not wait for him again; for another one it does. Its gun goes to and fro between two such ones: 181.6 s. A minute later he is new
+  ok   its gun still aims at one who is out of action: nobody's enemy any more, on after 1.50 s; a wreck that still counts as an enemy (tag destroyed): 1.50 s; what is no unit is not asked; nor does another gun give up the hull for him
+  ok   a weapon to strike with is never out of reach for the hull (GEM Melee measures it): the claw gets it, a short gun does not
+  ok   it does not wait for a target its attack order gave (bits 0: also a human player's, StandOff 0, a melee weapon, 10 m before its goal, a client's, a mere point, a turn on the spot, no order); once it waits, the goal no longer matters
+  ok   while it waits its nose stays where it was (0.30); its gun's place does not reach him: the nose goes to him, all the way (1.57), and stays there while the gun follows him alone; on a client it stays as it is until the server has said where it points
+  ok   its order ends while it waits: the heading is the nose's, it does not swing back to its path (1.00, else 0.00)
+  ok   multiplayer: while it waits an order's progress carries where the nose points (2.50, twice as long), under way the facing as ever; the client turns its nose there, keeps the facing of its path, and waits, too, if it had missed that
+  ok   {disableBackward} of its def holds although a script takes the bit off the chassis: back a tick later, and no path is flown backwards. Without it the unit does what the engine says
+  ok   a click corrected at once: the new path starts from the hull's nose, not from the heading of a flight it never made; in full flight, or when that heading is the nearer one, from the heading
+  ok   a turn for its gun after an order that was cut off: from the nose one sees, the short way round (115 deg); a client is told by the server
+  ok   a heading that turns by 57 deg/s is known by that speed, at rest and after it was put somewhere by none
+  ok   an order that comes while the heading still turns: the nose goes on that way (-1.3 and 1.4 rad/s)
+  ok   the nose on its way back to the engine's heading says how fast it turns (-169 deg/s, at most 1 off)
+  ok   an order ends in full flight: it flies on for two ticks, the engine needs hardly longer for the next one (2 of 20 ms, 2 of 50), then it brakes
+  ok   its nose turns on meanwhile, slower and slower (0.237 rad after 0.2, 1.75 rad/s after 2)
+  ok   one order after the other: the turn of the nose changes by 720 deg/s^2 at most
+  ok   by hand, the heading turns by 312 deg/s: the nose is home after 1.54 s at the latest, at 180 deg/s beside it at most; let go it turns on by 180 deg/s at most
+  ok   turned on the spot at 312 deg/s by hand right after an order, and seen from another machine: the nose goes along and comes home (0.0 and 0.0 deg beside the heading after 2 s, against it by 125 and 67 deg/s at most, 0 quants the wrong way)
+  ok   it makes room while the engine turns it on the spot: the hull has each turn once and does not swing past the heading (0.00 deg beside it at most)
+  ok   the engine turns it for its gun after the tick: from quant to quant the hull's turn changes by 0.16, 0.15 and 0.01 of one turn at most (1 = a turn too many or none)
+  ok   once its nose is home it turns by 0.98 to 1.01 of what the engine turns, ends 0.24 deg and one quant's turn behind the gun at most and comes to rest (6 of 6)
+  ok   taken over by hand on another machine: the first heading from there turns the hull by 0.9 deg in a quant when it lies 178 off, by 0.5 when it lies 5 off; with the keys held for 2 s it is home (0.0 and 0.0 beside the heading)
+  ok   let go and turned for its gun in the next quant: the nose does not jump (0.2 deg)
+  ok   a client turned for its gun: the server's heading, 90 deg off or 10 to and fro, turns the hull by 15.0 and 8.1 deg a quant at most (the engine's turn and its own: 15.0), 6.0 and 6.0 beside it in the end (a quant's turn is 6)
+  ok   turned by hand, let go, and a second later it makes room for another: its nose stays where it is (0.3 deg at most, that is its lean)
+  ok   meanwhile a nose without a heading of its own gets none, and one that was put somewhere brakes at once
+  ok   3 m short of a goal at the top of a slope, at 5 m/s: 8 under the height it will hang at there already; flying on over that spot 24
+  ok   nine units short of its spot it looks round like one that hangs, 40 short like one that flies
+  ok   leaning (its origin 12 units beside the hull), asked where it would be if it turned: where it is (0.00 units off; falling 0.00, by hand 0.00)
+  ok   a client on its last bit: it glides to where the server's hull is, not its origin (it leans: 23 units beside it), and the netcode's pull is taken back meanwhile
+  ok   an order ends: for the next two ticks it flies on as fast as it was (0.0 units/s slower, 0.0 if it was still getting faster), but goes on braking if it was (13.1) or if a house ahead is too high for it (13.0)
+  ok   and the height its path asked for stands meanwhile: a house that is suddenly before it counts after that (climbing at 0.0, 0.0 units/s; 398 up in the end)
+  ok   a house too high for it 300 ahead, its path asks it to climb, the order ends: it will stop before it, so it stays down (0.9 up)
+  ok   cut off in a bend, a tower beside its way: for the last bit it looks round where it will hang, and comes down again sooner (120 up)
+  ok   clicked as it passes over the spot, the order is done in its first step: back to it (2.0 units on); an order that fails there: it comes to a halt (30.0)
+  ok   a client gliding to where the server's one hangs takes the netcode's pull back (0.1 of 6 units left), but not when a house holds it up (6.1)
+  ok   15 units before the end of its path it looks round where it will hang, 45 before it still like one that flies
+  ok   gliding the last bit, too; a client from 25 units on, and from the end of its path if the server's one is near that
+  ok   on a slope: the ground of that spot, not of the one it is over (234.8, 234.8)
+  ok   the next click's path starts with the heading the last one had come to (6.0 degrees on); not round a corner (0), nor when it stands (0), nor much later (0), nor by hand (0)
+  ok   nudged 15 units towards something taller: it waits until it is high enough (1.2 units/s); not in the glide after a Stop, nor when it is up already, nor on a longer way for what it is over just now, nor when nothing stands there
+  ok   a cliff 38 units beside its way: flying by it counts for nothing (0), where the way ends it does, as at rest (1, 1)
+  ok   its order is broken off before a tower, it rolls out and hangs 70 units short of it: up by 0.8, 0.8, 0.8 units meanwhile (50 ms a tick), 0.8, 0.8, 0.8 (16 ms)
+  ok   by hand, a tower 110 ahead: braking it looks no further than it will come (0.0 up), flying on at it it climbs (359)
+  ok   it goes on after a wait, its nose on the enemy: in a bend that comes round there the nose stays, past its end it goes to the end, else to the path (0 wrong)
+  ok   in a picture (a scene without terrain, the army page) it hangs at height 0 and stays there (0), on a map at its altitude (160)
+  ok   a script puts it somewhere else with another heading while it flies: it has that heading at once (0.0 deg off at most)
+  ok   shot down in the tick in which the keys moved it: one step, not two (0.86 units, before 0.86); in a turn of 115 deg/s: that runs out, 9 deg more, by 12 deg/s a tick at most
+  ok   shot down in a tick whose turn is a jerk (2578 deg/s, a late message): the wreck turns no faster than a nose (168 deg/s), 23 deg more in all
+  ok   a hull 400 wide, 40 over the ground: the lean of the bend ahead (62 lower at the wing) asks for no more height there (140.0) and no slower flight
+  ok   ground 20 higher ahead: 20 higher (160.0); a thing 15 high: with all of the lean (201.8), and slower (1)
+  ok   the drone's hull is high enough for its lean anyway (69.3)
+  ok   a gun's crew hears of no speed from a flyer in the air or coming down; of the engine's own from one that is down, from other units and from one that is gone
+  ok   however often they tick, each stands in the list once
+  ok   two on one spot come to hang 80.6 apart (hulls of 65.0 + Spacing 15), both make room
+  ok   two that hang 50 apart: each does half of what is missing, straight away from the other (-16.0 and 64.4)
+  ok   one that a mission script switched off is nobody's hindrance (0.0; switched on -30.4)
+  ok   one that cannot get back to its place does not stay too near to who is in the way: 73.7, from 4 s on 117.6 apart at least
+  ok   two that hang far enough apart stay exactly where they are
+  ok   one at Altitude 60, one at 200 over it: they do not mind each other
+  ok   Spacing -1: pays no heed to others, nor they to it
+  ok   twelve on one spot: after 14 s 80.0 apart at least, 162 from the spot at most
+  ok   three on one spot at the edge of the map: 80.1 apart, none outside (0.8)
+  ok   they mind each other unless one flies above the other by its settings and does so now; the wider Spacing counts; not one that is down, falling or carried
+  ok   one flown off by hand, straight at a neighbour: that one steps aside by 39, 58 between them at least
+  ok   one that hangs between a neighbour and one that flies by makes room all the same (67 units, 89 between them at least), both go back (0.00 off)
+  ok   24 formations of 3 to 8, one flown by hand goes through: afterwards all hang where they did (0.00 units off at most), on the way there never nearer than 76 to each other
+  ok   nudged aside by 0.3 to 20 units it is back 7 s later and at rest, at 5, 16 and 50 ms ticks, 15000 units out with SlideTime 1, too (27 of 27, 0.0000 units off at most)
+  ok   one flown by hand parks among 2 to 8 that hang: 46 s later all hang still (0.00 units/s), 30 turns back in 16 formations, 198 units flown at most, never nearer than 76
+  ok   made room (62 units), then put somewhere else: it stays there (2.33 off)
+  ok   a new order: all twelve look at once (12)
+  ok   after that at most 2 of them in one tick
+  ok   one flown by hand goes by at 188 units/s: the one that hangs in the way makes room (109 aside, 77 between them at least) and goes back to its place (0.000 off)
+  ok   on a client, too: one flown by hand goes by at 188 units/s: the one that hangs in the way makes room (109 aside, 77 between them at least) and goes back to its place (0.000 off)
+  ok   on a client: made room (63 units) and went back to where the server had it last (0.000 off)
+  ok   on a client two that hang on one spot wait for the server
+  ok   somebody hangs in its place now: it stays aside (100.9 apart)
+  ok   one that is shot down moves nobody
+  ok   making way it is pushed by 400 units/s^2 at most (FlightForce 400), and leans for that push (4 beside it at most)
+  ok   two paths head on: 97 apart at least, afterwards both are back on their paths (0.00 off)
+  ok   two paths that cross: 98 apart at least (0.00 off afterwards)
+  ok   two side by side on paths 60 apart: they fly further apart as long as that lasts (36 in all)
+  ok   a tall wall 45 units beside it: 32 % of 20 units towards it, all of them along it, away from it or over a low one
+  ok   two between tall walls with no room to part (53 apart): they hang still and count as at rest (0 ticks not)
+  ok   loaded over a house 250 high: one tick later its underside is 25.0 over the roof
+  ok   and it stays there (25.0)
+  ok   keys let go at 188 units/s, it glides 591 units: a house 230 high it comes to a stop in front of does not lift it (160.0), one it glides over does (291)
+  ok   flown by hand in a bend: a second ahead it is where it was expected (1.1 units off)
+  ok   one 300 wide at 90 units/s goes past another that hangs in its way: 347 apart at least (hull circles 323), at its goal afterwards (0.0 off)
+  ok   two that hang 30 apart on the very edge of the map part along it: 80.0 apart, 3.0 from the edge
+  ok   on a path 10 units from the edge, somebody hangs beside it: not over the edge (-0.1 at least), no jerk (4.9 units/s in a tick)
+  ok   going aside at 150 units/s it meets a wall 10 units off, right: it brakes by 30 units/s in a tick of 16 ms at most, is 6.9 units to the side at most and touches it with 0 units/s
+  ok   going aside at 150 units/s it meets a wall 10 units off, behind: it brakes by 30 units/s in a tick of 16 ms at most, is 6.9 units to the side at most and touches it with 0 units/s
+  ok   going aside at 150 units/s it meets a wall 10 units off, left: it brakes by 30 units/s in a tick of 16 ms at most, is 6.9 units to the side at most and touches it with 0 units/s
+  ok   going aside at 150 units/s it meets a wall 10 units off, ahead: it brakes by 30 units/s in a tick of 16 ms at most, is 6.9 units to the side at most and touches it with 0 units/s
+  ok   sent between two that hang: it gets to its goal (0.0 off), the two part (103.8 apart at least)
+  ok   its order ended 85 units beside its goal: nobody is there any more, it goes on to it (0.00 off)
+  ok   somebody hangs on it: it stays beside that one (84.9 apart), and there it is at home, also when that one leaves (84.9)
+  ok   two that hang 60 apart part when they are friends (80.6), two enemies stay (60.0); 40 apart they part, too, to their hulls' room (55.8)
+  ok   an enemy may be neared as far as the goal lies, on whichever side, but not into its hull (0.000 off at most)
+  ok   made room, and somebody flies through between it and its place: it waits (0.00 units), then goes home (0.00 off)
+  ok   made room, and somebody hangs beside the way home: it waits (0.00 units), then goes home (0.00 off)
+  ok   home again: off 1.04 s after the last push, 55 units/s at most, there after 4.1 s (0.00 off), six directions
+  ok   it hangs 40 units from one that somebody flies by hand and holds still: that one stays, it makes room (78), and is back when that one has left (40.00)
+  ok   an order over at the edge of the map: its place is not outside (5.0, 20.0)
+  ok   one of its own sent there: that one makes room (48.2 units, 102.6 apart)
+  ok   an enemy sent to 57 units from one that hangs (a weapon that reaches 60) gets there (57.0), the other one stays where it is (0.0)
+  ok   sent into the other one's hull it stops before it (-55.2)
+  ok   passing by it does not move it either
+  ok   the order to follow the leader is taken back from those that hang as near as there is room (150, 190 units: 401 401), not from one 1000 units away (601) nor from the leader (601)
+  ok   and only from one that hangs: not while it is flown by hand
+  ok   nothing is written when those places were not found
+  ok   its route stays out of the engine's traffic list, unless Spacing is -1 or SlideTime 0
+  ok   without a ground area (a def that lacks obstacle_ignore_height) it is never written into that list, nor by the engine's own timer; with one all is left alone
+  ok   gone from the list when they are gone (1 left)
+  ok   all blocks freed
+ALL OK
+finders on D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms.exe
+  ok   track chassis class, its slots, type list, place function found
+  ok   all five kinds of volumes are known
+  ok   40 offsets of the enum are the ones this exe's code uses
+  vtable exe+0x1105E80 dtor 865CA0 load 873770 new 865C10 copy 865C40 fit 8768B0 tick 870F80
+  class 865BD0 awake 874560 in the air 1DECB0 cost 86F430 path step 86FFC0 speed 874DA0 MoveTo 8764E0 slope 8773C0
+  record exe+0x14A86B0 create 871D80 head 1563830 guard 1563838 op new 373650 | place 877F50 | push C14E0 isKw 67EE50 tok 67F2B0 float 67F580 | name ctor 564E40 assign 565020 dtor 565010 +0x3C8 | clock 1584568 quant 158456C tags +0x1D0
+  ok   collision grid, volumes and shapes found
+  grid managers 15C7D90 volume refresh 7A8A30
+  terrain height 717590 water surface A61480 scene 15C9668 | entity: skeleton name +0xC8 number +0xDAA
+  ok   addresses equal the static read of call_to_arms.exe 1.069
+  ok   engine allocator, battle clock, entity tags (+0x1D0), skeleton name (+0xC8), number (+0xDAA) and chassis name (+0x3C8) found
+  ok   the two questions for a helicopter found
+  ok   traffic list, edge of the map, "is this a client" and the ground area found
+  ok   the netcode's spot for a unit (entity +0xA90) and the switch-off flag found
+  ok   friend or enemy, a group's leader, its clicked point and the places round it found (entity +0xDC8, brain +0x39C and +0x100, group +0xA8)
+  ok   its guns, its sensor and what its brain says about them found (entity +0xDD8, +0xDD0, brain +0x3A0, +0x3D4, +0xF0)
+  ok   how far a gun shoots and the vehicle brain's look for targets found
+  ok   an order's progress: facing x and y, then the speed, written and read by the slots 17 and 18
+  ok   at range: the look's slot, the order's two questions to the traffic list, a weapon's tags and "is shooting" found
+  ok   type list head is empty and its guard is 0 before the exe has started
+    | GEM Flyer 0.9.1 loaded into call_to_arms.exe (timestamp 6AFC6D57)
+    | chassis "flyer"        ON: registered ahead of the engine's own chassis types
+    | engine: eChassisTrack vtable exe+0x1105E80 | fit exe+0x8768B0 tick exe+0x870F80 load exe+0x873770 | create exe+0x871D80 list head exe+0x1563830 guard -2147483648 | place exe+0x877F50
+    | engine: path step exe+0x86FFC0, speed control exe+0x874DA0, MoveTo exe+0x8764E0 | slots another dll has hooked, chained: none
+    | engine: terrain height exe+0x717590, water surface exe+0xA61480, scene exe+0x15C9668
+    | flies over things: ON
+    | engine: collision grid exe+0x15C7D90, volume refresh exe+0x7A8A30
+    | engine: reader push exe+0xC14E0 keyword test exe+0x67EE50 token exe+0x67F2B0 float exe+0x67F580 | name +0x3C8 | battle clock found, quant length found | entity tags found
+    | AI crews stay at their guns and in their trucks under a flyer: OFF, they get out as before a tank: CrewsStay=0
+    | fights at range (StandOff): ON
+    | engine: look slot exe+0x101FE80 -> exe+0x9A74E0, traffic exe+0x90B8AE and +0x90BC9F -> exe+0x8BFC50, item tags +0x11E0
+    | chassis "airframe"     ON: an aircraft is where one sees it
+    | engine: after the animations exe+0xA39F3E -> exe+0xA3F490, move bone exe+0x5CFA60, find bone exe+0x5CF590, model exe+0x717680 (own name +0xF0, root +0xB0), no sync exe+0x855B80, regrid exe+0x733060
+    | engine: save of a unit, call exe+0x714914 -> exe+0x714940
+    | engine: a sound starts, calls exe+0x4DC23D and exe+0x4E0F9B, and goes along with its unit, call exe+0x72EEB3
+    | engine: out of a squad exe+0x948F30
+    | engine: script event exe+0x781240, to the clients found
+    | ini defaults: Altitude 60 MinAltitude -1 ClimbSpeed 160 SinkSpeed 100 LookAhead 4 CruiseClimb 60 TerrainRadius 200 SmoothTime 0.8 SinkTime 3 AltitudeSpread 0 Clearance 25 ClimbOver 1100 Underside -1 Spacing 15 Bank 18 Pitch 8 TiltTime 0.4 LeanHeight -1 DriftTime 0.25 CoastTime 0.12 StrafeSpeed -1 LiftSpeed -1 MaxAltitude -1 BackKey 1 WideTurn -1 SlideTime 0.3 FlightForce -1 TurnForce -1 CornerSpeed 100 NoseRate 180 NoseLead 0.4 PivotCost 4.5 FallTime 0 GunHold 4 StandOff 1 | fall tags: flyer_fall,exploded,drone_dropping,drone_grounded
+  ok   CrewsStay=0: the engine's question stays as it is; 1 without an ini
+    | GEM Flyer 0.9.1 loaded into call_to_arms.exe (timestamp 6AFC6D57)
+    | chassis "flyer"        ON: already registered
+    | engine: eChassisTrack vtable exe+0x1105E80 | fit exe+0x8768B0 tick exe+0x870F80 load exe+0x873770 | create exe+0x871D80 list head exe+0x1563830 guard -2147483648 | place exe+0x877F50
+    | engine: path step exe+0x86FFC0, speed control exe+0x874DA0, MoveTo exe+0x8764E0 | slots another dll has hooked, chained: none
+    | engine: terrain height exe+0x717590, water surface exe+0xA61480, scene exe+0x15C9668
+    | flies over things: ON
+    | engine: collision grid exe+0x15C7D90, volume refresh exe+0x7A8A30
+    | engine: reader push exe+0xC14E0 keyword test exe+0x67EE50 token exe+0x67F2B0 float exe+0x67F580 | name +0x3C8 | battle clock found, quant length found | entity tags found
+    | AI crews stay at their guns and in their trucks under a flyer: ON
+    | engine: question for a tank, velocity call exe+0x9B08E9 -> exe+0x73A2A0
+    | fights at range (StandOff): ON
+    | ini defaults: Altitude 60 MinAltitude -1 ClimbSpeed 160 SinkSpeed 100 LookAhead 4 CruiseClimb 60 TerrainRadius 200 SmoothTime 0.8 SinkTime 3 AltitudeSpread 0 Clearance 25 ClimbOver 1100 Underside -1 Spacing 15 Bank 18 Pitch 8 TiltTime 0.4 LeanHeight -1 DriftTime 0.25 CoastTime 0.12 StrafeSpeed -1 LiftSpeed -1 MaxAltitude -1 BackKey 1 WideTurn -1 SlideTime 0.3 FlightForce -1 TurnForce -1 CornerSpeed 100 NoseRate 180 NoseLead 0.4 PivotCost 4.5 FallTime 0 GunHold 4 StandOff 1 | fall tags: flyer_fall,exploded,drone_dropping,drone_grounded
+  ok   the question that empties guns: its velocity call goes to crush_vel(), 10 MB away
+  ok   at range is in: the brain's look goes through hk_look(), the engine's behind it; the one jump to the fire control is untouched for GEM Melee
+  ok   both questions to the traffic list go through hk_traffic(), the engine's behind it, also after a second start of this dll
+  ok   another dll (GEM Fauna) has redirected that call already: it is called through, the crews still hear nothing of a flyer; after this dll the call looks as Fauna wants it
+  ok   airframe: the way out of a squad found
+  ok   airframe: move and find a bone, a unit's model, its root (+0xB0) and own name (+0xF0), the netcode's switch, the grid's refresh found
+  ok   airframe: the call behind the animation stage goes through hk_anim(), the one of a unit's save (exe+0x714914) through hk_save()
+  ok   airframe: both starts of a sound go through hk_snd_new(), what takes a unit's sounds along through hk_snd_move() (one is moved by exe+0x4DC500)
+  ok   airframe: a script event by its name (exe+0x781240), also for the clients (exe+0x15AE00); a unit's def +0x548, its script +0x10
+  ok   install(): "flyer" stands in this exe's type list, its guard says initialised, 35 def words linked
+ALL OK
+finders on D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_server.exe
+  ok   track chassis class, its slots, type list, place function found
+  ok   all five kinds of volumes are known
+  ok   40 offsets of the enum are the ones this exe's code uses
+  vtable exe+0xE04800 dtor 677D90 load 685860 new 677D00 copy 677D30 fit 6889A0 tick 683070
+  class 677CC0 awake 686650 in the air 149320 cost 681520 path step 6820B0 speed 686E90 MoveTo 6885D0 slope 6894B0
+  record exe+0x1111720 create 683E70 head 11AEBA0 guard 11AEBA8 op new 1D5350 | place 68A040 | push 959E0 isKw 492660 tok 492AC0 float 492D90 | name ctor 37D4B0 assign 37D690 dtor 37D680 +0x3C8 | clock 11CBA58 quant 11CBA5C tags +0x1D0
+  ok   collision grid, volumes and shapes found
+  grid managers 120F280 volume refresh 5BBD70
+  terrain height 52A380 water surface 872690 scene 1210B48 | entity: skeleton name +0xC8 number +0xDAA
+  ok   addresses equal the static read of call_to_arms_server.exe 1.069
+  ok   engine allocator, battle clock, entity tags (+0x1D0), skeleton name (+0xC8), number (+0xDAA) and chassis name (+0x3C8) found
+  ok   the two questions for a helicopter found
+  ok   traffic list, edge of the map, "is this a client" and the ground area found
+  ok   the netcode's spot for a unit (entity +0xA90) and the switch-off flag found
+  ok   friend or enemy, a group's leader, its clicked point and the places round it found (entity +0xDC8, brain +0x39C and +0x100, group +0xA8)
+  ok   its guns, its sensor and what its brain says about them found (entity +0xDD8, +0xDD0, brain +0x3A0, +0x3D4, +0xF0)
+  ok   how far a gun shoots and the vehicle brain's look for targets found
+  ok   an order's progress: facing x and y, then the speed, written and read by the slots 17 and 18
+  ok   at range: the look's slot, the order's two questions to the traffic list, a weapon's tags and "is shooting" found
+  ok   type list head is empty and its guard is 0 before the exe has started
+    | GEM Flyer 0.9.1 loaded into call_to_arms_server.exe (timestamp 6AFC6DAF)
+    | chassis "flyer"        ON: registered ahead of the engine's own chassis types
+    | engine: eChassisTrack vtable exe+0xE04800 | fit exe+0x6889A0 tick exe+0x683070 load exe+0x685860 | create exe+0x683E70 list head exe+0x11AEBA0 guard -2147483648 | place exe+0x68A040
+    | engine: path step exe+0x6820B0, speed control exe+0x686E90, MoveTo exe+0x6885D0 | slots another dll has hooked, chained: none
+    | engine: terrain height exe+0x52A380, water surface exe+0x872690, scene exe+0x1210B48
+    | flies over things: ON
+    | engine: collision grid exe+0x120F280, volume refresh exe+0x5BBD70
+    | engine: reader push exe+0x959E0 keyword test exe+0x492660 token exe+0x492AC0 float exe+0x492D90 | name +0x3C8 | battle clock found, quant length found | entity tags found
+    | AI crews stay at their guns and in their trucks under a flyer: OFF, they get out as before a tank: CrewsStay=0
+    | fights at range (StandOff): ON
+    | engine: look slot exe+0xD5B5E0 -> exe+0x7B9860, traffic exe+0x71D88E and +0x71DC7F -> exe+0x6D1970, item tags +0x11E0
+    | chassis "airframe"     ON: an aircraft is where one sees it
+    | engine: after the animations exe+0x84C013 -> exe+0x851380, move bone exe+0x3E87B0, find bone exe+0x3E82E0, model exe+0x52A470 (own name +0xF0, root +0xB0), no sync exe+0x667C40, regrid exe+0x5464D0
+    | engine: save of a unit, call exe+0x527704 -> exe+0x527730
+    | engine: a sound starts, calls exe+0x2F86DD and exe+0x2FD43B, and goes along with its unit, call exe+0x542323
+    | engine: out of a squad exe+0x75B3D0
+    | engine: script event exe+0x594580, to the clients found
+    | ini defaults: Altitude 60 MinAltitude -1 ClimbSpeed 160 SinkSpeed 100 LookAhead 4 CruiseClimb 60 TerrainRadius 200 SmoothTime 0.8 SinkTime 3 AltitudeSpread 0 Clearance 25 ClimbOver 1100 Underside -1 Spacing 15 Bank 18 Pitch 8 TiltTime 0.4 LeanHeight -1 DriftTime 0.25 CoastTime 0.12 StrafeSpeed -1 LiftSpeed -1 MaxAltitude -1 BackKey 1 WideTurn -1 SlideTime 0.3 FlightForce -1 TurnForce -1 CornerSpeed 100 NoseRate 180 NoseLead 0.4 PivotCost 4.5 FallTime 0 GunHold 4 StandOff 1 | fall tags: flyer_fall,exploded,drone_dropping,drone_grounded
+  ok   CrewsStay=0: the engine's question stays as it is; 1 without an ini
+    | GEM Flyer 0.9.1 loaded into call_to_arms_server.exe (timestamp 6AFC6DAF)
+    | chassis "flyer"        ON: already registered
+    | engine: eChassisTrack vtable exe+0xE04800 | fit exe+0x6889A0 tick exe+0x683070 load exe+0x685860 | create exe+0x683E70 list head exe+0x11AEBA0 guard -2147483648 | place exe+0x68A040
+    | engine: path step exe+0x6820B0, speed control exe+0x686E90, MoveTo exe+0x6885D0 | slots another dll has hooked, chained: none
+    | engine: terrain height exe+0x52A380, water surface exe+0x872690, scene exe+0x1210B48
+    | flies over things: ON
+    | engine: collision grid exe+0x120F280, volume refresh exe+0x5BBD70
+    | engine: reader push exe+0x959E0 keyword test exe+0x492660 token exe+0x492AC0 float exe+0x492D90 | name +0x3C8 | battle clock found, quant length found | entity tags found
+    | AI crews stay at their guns and in their trucks under a flyer: ON
+    | engine: question for a tank, velocity call exe+0x7C2C69 -> exe+0x54D580
+    | fights at range (StandOff): ON
+    | ini defaults: Altitude 60 MinAltitude -1 ClimbSpeed 160 SinkSpeed 100 LookAhead 4 CruiseClimb 60 TerrainRadius 200 SmoothTime 0.8 SinkTime 3 AltitudeSpread 0 Clearance 25 ClimbOver 1100 Underside -1 Spacing 15 Bank 18 Pitch 8 TiltTime 0.4 LeanHeight -1 DriftTime 0.25 CoastTime 0.12 StrafeSpeed -1 LiftSpeed -1 MaxAltitude -1 BackKey 1 WideTurn -1 SlideTime 0.3 FlightForce -1 TurnForce -1 CornerSpeed 100 NoseRate 180 NoseLead 0.4 PivotCost 4.5 FallTime 0 GunHold 4 StandOff 1 | fall tags: flyer_fall,exploded,drone_dropping,drone_grounded
+  ok   the question that empties guns: its velocity call goes to crush_vel(), 8 MB away
+  ok   at range is in: the brain's look goes through hk_look(), the engine's behind it; the one jump to the fire control is untouched for GEM Melee
+  ok   both questions to the traffic list go through hk_traffic(), the engine's behind it, also after a second start of this dll
+  ok   another dll (GEM Fauna) has redirected that call already: it is called through, the crews still hear nothing of a flyer; after this dll the call looks as Fauna wants it
+  ok   airframe: the way out of a squad found
+  ok   airframe: move and find a bone, a unit's model, its root (+0xB0) and own name (+0xF0), the netcode's switch, the grid's refresh found
+  ok   airframe: the call behind the animation stage goes through hk_anim(), the one of a unit's save (exe+0x527704) through hk_save()
+  ok   airframe: both starts of a sound go through hk_snd_new(), what takes a unit's sounds along through hk_snd_move() (one is moved by exe+0x2F89A0)
+  ok   airframe: a script event by its name (exe+0x594580), also for the clients (exe+0xFA040); a unit's def +0x548, its script +0x10
+  ok   install(): "flyer" stands in this exe's type list, its guard says initialised, 35 def words linked
+ALL OK
+finders on D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_ed.exe
+  ok   track chassis class, its slots, type list, place function found
+  ok   all five kinds of volumes are known
+  ok   40 offsets of the enum are the ones this exe's code uses
+  vtable exe+0xF64770 dtor 6E11F0 load 6EF200 new 6E1160 copy 6E1190 fit 6F2320 tick 6EC9E0
+  class 6E1120 awake 6EFFF0 in the air 158820 cost 6EAF20 path step 6EBAA0 speed 6F0870 MoveTo 6F1F60 slope 6F2E50
+  record exe+0x1319AC0 create 6ED7F0 head 13C2E40 guard 13C2E48 op new 2641B0 | place 6F39E0 | push B17B0 isKw 4EC6C0 tok 4ECB30 float 4ECE20 | name ctor 3E44D0 assign 3E46F0 dtor 3E46E0 +0x3C8 | clock 13DF988 quant 13DF98C tags +0x1D0
+  ok   collision grid, volumes and shapes found
+  grid managers 1423920 volume refresh 621080
+  terrain height 589610 water surface 8E1300 scene 14251E8 | entity: skeleton name +0xC8 number +0xDAA
+  ok   addresses equal the static read of call_to_arms_ed.exe 1.069
+  ok   engine allocator, battle clock, entity tags (+0x1D0), skeleton name (+0xC8), number (+0xDAA) and chassis name (+0x3C8) found
+  ok   the two questions for a helicopter found
+  ok   traffic list, edge of the map, "is this a client" and the ground area found
+  ok   the netcode's spot for a unit (entity +0xA90) and the switch-off flag found
+  ok   friend or enemy, a group's leader, its clicked point and the places round it found (entity +0xDC8, brain +0x39C and +0x100, group +0xA8)
+  ok   its guns, its sensor and what its brain says about them found (entity +0xDD8, +0xDD0, brain +0x3A0, +0x3D4, +0xF0)
+  ok   how far a gun shoots and the vehicle brain's look for targets found
+  ok   an order's progress: facing x and y, then the speed, written and read by the slots 17 and 18
+  ok   at range: the look's slot, the order's two questions to the traffic list, a weapon's tags and "is shooting" found
+  ok   type list head is empty and its guard is 0 before the exe has started
+    | GEM Flyer 0.9.1 loaded into call_to_arms_ed.exe (timestamp 6AFC6E14)
+    | chassis "flyer"        ON: registered ahead of the engine's own chassis types
+    | engine: eChassisTrack vtable exe+0xF64770 | fit exe+0x6F2320 tick exe+0x6EC9E0 load exe+0x6EF200 | create exe+0x6ED7F0 list head exe+0x13C2E40 guard -2147483648 | place exe+0x6F39E0
+    | engine: path step exe+0x6EBAA0, speed control exe+0x6F0870, MoveTo exe+0x6F1F60 | slots another dll has hooked, chained: none
+    | engine: terrain height exe+0x589610, water surface exe+0x8E1300, scene exe+0x14251E8
+    | flies over things: ON
+    | engine: collision grid exe+0x1423920, volume refresh exe+0x621080
+    | engine: reader push exe+0xB17B0 keyword test exe+0x4EC6C0 token exe+0x4ECB30 float exe+0x4ECE20 | name +0x3C8 | battle clock found, quant length found | entity tags found
+    | AI crews stay at their guns and in their trucks under a flyer: OFF, they get out as before a tank: CrewsStay=0
+    | fights at range (StandOff): ON
+    | engine: look slot exe+0xE9D6B8 -> exe+0x827760, traffic exe+0x789711 and +0x789B8C -> exe+0x73C9E0, item tags +0x11E0
+    | chassis "airframe"     ON: an aircraft is where one sees it
+    | engine: after the animations exe+0x8B9198 -> exe+0x8BE920, move bone exe+0x43E980, find bone exe+0x43E450, model exe+0x5897A0 (own name +0xF0, root +0xB0), no sync exe+0x6D1270, regrid exe+0x5A6250
+    | engine: save of a unit, call exe+0x586A94 -> exe+0x586AC0
+    | engine: a sound starts, calls exe+0x37589D and exe+0x37A97B, and goes along with its unit, call exe+0x5A1FB5
+    | engine: out of a squad exe+0x7C79E0
+    | engine: script event exe+0x5F7B60, to the clients found
+    | ini defaults: Altitude 60 MinAltitude -1 ClimbSpeed 160 SinkSpeed 100 LookAhead 4 CruiseClimb 60 TerrainRadius 200 SmoothTime 0.8 SinkTime 3 AltitudeSpread 0 Clearance 25 ClimbOver 1100 Underside -1 Spacing 15 Bank 18 Pitch 8 TiltTime 0.4 LeanHeight -1 DriftTime 0.25 CoastTime 0.12 StrafeSpeed -1 LiftSpeed -1 MaxAltitude -1 BackKey 1 WideTurn -1 SlideTime 0.3 FlightForce -1 TurnForce -1 CornerSpeed 100 NoseRate 180 NoseLead 0.4 PivotCost 4.5 FallTime 0 GunHold 4 StandOff 1 | fall tags: flyer_fall,exploded,drone_dropping,drone_grounded
+  ok   CrewsStay=0: the engine's question stays as it is; 1 without an ini
+    | GEM Flyer 0.9.1 loaded into call_to_arms_ed.exe (timestamp 6AFC6E14)
+    | chassis "flyer"        ON: already registered
+    | engine: eChassisTrack vtable exe+0xF64770 | fit exe+0x6F2320 tick exe+0x6EC9E0 load exe+0x6EF200 | create exe+0x6ED7F0 list head exe+0x13C2E40 guard -2147483648 | place exe+0x6F39E0
+    | engine: path step exe+0x6EBAA0, speed control exe+0x6F0870, MoveTo exe+0x6F1F60 | slots another dll has hooked, chained: none
+    | engine: terrain height exe+0x589610, water surface exe+0x8E1300, scene exe+0x14251E8
+    | flies over things: ON
+    | engine: collision grid exe+0x1423920, volume refresh exe+0x621080
+    | engine: reader push exe+0xB17B0 keyword test exe+0x4EC6C0 token exe+0x4ECB30 float exe+0x4ECE20 | name +0x3C8 | battle clock found, quant length found | entity tags found
+    | AI crews stay at their guns and in their trucks under a flyer: ON
+    | engine: question for a tank, velocity call exe+0x831239 -> exe+0x5AD430
+    | fights at range (StandOff): ON
+    | ini defaults: Altitude 60 MinAltitude -1 ClimbSpeed 160 SinkSpeed 100 LookAhead 4 CruiseClimb 60 TerrainRadius 200 SmoothTime 0.8 SinkTime 3 AltitudeSpread 0 Clearance 25 ClimbOver 1100 Underside -1 Spacing 15 Bank 18 Pitch 8 TiltTime 0.4 LeanHeight -1 DriftTime 0.25 CoastTime 0.12 StrafeSpeed -1 LiftSpeed -1 MaxAltitude -1 BackKey 1 WideTurn -1 SlideTime 0.3 FlightForce -1 TurnForce -1 CornerSpeed 100 NoseRate 180 NoseLead 0.4 PivotCost 4.5 FallTime 0 GunHold 4 StandOff 1 | fall tags: flyer_fall,exploded,drone_dropping,drone_grounded
+  ok   the question that empties guns: its velocity call goes to crush_vel(), 9 MB away
+  ok   at range is in: the brain's look goes through hk_look(), the engine's behind it; the one jump to the fire control is untouched for GEM Melee
+  ok   both questions to the traffic list go through hk_traffic(), the engine's behind it, also after a second start of this dll
+  ok   another dll (GEM Fauna) has redirected that call already: it is called through, the crews still hear nothing of a flyer; after this dll the call looks as Fauna wants it
+  ok   airframe: the way out of a squad found
+  ok   airframe: move and find a bone, a unit's model, its root (+0xB0) and own name (+0xF0), the netcode's switch, the grid's refresh found
+  ok   airframe: the call behind the animation stage goes through hk_anim(), the one of a unit's save (exe+0x586A94) through hk_save()
+  ok   airframe: both starts of a sound go through hk_snd_new(), what takes a unit's sounds along through hk_snd_move() (one is moved by exe+0x375B50)
+  ok   airframe: a script event by its name (exe+0x5F7B60), also for the clients (exe+0xFE580); a unit's def +0x548, its script +0x10
+  ok   install(): "flyer" stands in this exe's type list, its guard says initialised, 35 def words linked
+ALL OK

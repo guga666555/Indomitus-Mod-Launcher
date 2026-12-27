@@ -1,4 +1,24 @@
-# GEM CampaignLink 0.18
+# GEM CampaignLink 0.40
+
+0.40 (Dec 27 2026). Starting worlds and both headquarters are excluded from the relic roll. Each enemy world handed over after a cutoff grants its STC once. Cutoffs still pay no resources, caches or scouts. Existing holdings are not scanned for missed rewards. No new INI settings. Offline tests passed. Live Conquest and co-op are untested.
+
+0.39 (Dec 25 2026): the result screen names what the battle won: supply cache, ammo cache or relic (STC). It fills the text `cl_battle_prize` of the mod's `views\GameResult.xml` (keys `gem_cl_won_cache`, `gem_cl_won_ammo`, `gem_cl_won_relic`); without that text field nothing is shown. No new ini keys. Offline tests ALL OK, **not run in game**.
+
+0.36 to 0.38 (Dec 24 2026), `[Conditions]`. Offline tests ALL OK, **not run in game**.
+- 0.36: the supply cache pays `CacheMP=300` at the start, rising in steps of 50 to `CacheMPLate=1000` at `CacheLateGame=20` played games.
+- 0.37: ammo cache (`cl_cond` 4): pays AP once on the first win. `AmmoChance=10` % of the worlds, drawn above `Chance`: only worlds without a condition get one, a running campaign keeps its conditions. Text key `gem_cl_cond_ammo` (built-in English without it), picture `badge/cond_ammo` (the supply cache's without it).
+- 0.38: `AmmoAP=1500`, `AmmoAPMid=2000` at half of `CacheLateGame`, `AmmoAPLate=3000`. `[Relics] Chance` 20 -> 15: a running campaign loses some relic worlds not taken yet.
+
+
+0.35 (Dec 22 2026): conquest edge cases, found by a code review after a player got the same relic (STC) squad twice. Offline tests ALL OK (351 checks), **not run in game**.
+- Relics: the free squad came a second time when the game was restarted or the save loaded again before the next battle. The record of a squad now notes the squad count and the resources from just before it was given (`relic=` line, three more fields), and a squad is given again only when the loaded save is from before that moment. Selling it after a reload gives no second one either.
+- Store files (`garrisons\`): two campaigns with the same name and armies wiped each other's file; the second one now gets `<name>_<fid>_<key>.txt`. A file that another program holds open is not written over. An older dll reads this store, except those second files: do not go back below 0.35 with two campaigns of the same name.
+- Older saves: warp storms and warned invasions of the last 8 turns are kept, so opening an older save does not lose the newest one's; a stored invasion whose worlds have changed owner is drawn again.
+- An airfield battle won, reloaded and lost gives its scout back.
+- Co-op: the host server's copy reads the game's store and never writes it. No log of a co-op conquest battle exists yet.
+- Russian / Ukrainian: long unit names on the relic line of the map were cut (80 -> 160 bytes).
+- Known: with a Windows user name outside the system code page the dll cannot open its ini, log and store (`GetModuleFileNameA` / `CreateFileA`), like most payload dlls.
+- No new ini keys.
 
 0.18 (Dec 10 2026, Alex: "can we show where that asset is parked so players can capture the node its on to destroy it"): asset bases. The map marks the world an enemy support asset sits on this turn: `sector\nato\a_air_base.png` / `a_offmap_base.png` (filled diamond) in the world's `_a` / `_r` slots, scouted or not (`[Garrison] AssetBases` 1 always, 2 scouted worlds only, 0 never); a scouted world that is only in reach keeps `a_air` / `a_offmap`. Hints `gem_cl_tip_air_base` / `gem_cl_tip_arty_base` ("AIR ASSETS based on this world: capture it to destroy them"), bottom line and popup `gem_cl_sup_air_base` / `gem_cl_sup_arty_base`. `[Garrison] AssetCapture=1`: an asset is destroyed for the rest of the campaign when the world it sits on becomes the user's: a won attack on it, or the engine's hand-over of a cut off world after the battle. `sup_pre` notes at the battle's end where the live assets sit (owners as the battle began), `sup_reap` (after the engine's finish function, and in the availability hook at the next played-games count) destroys those whose world is now the user's. Store line `dead=<games>=<kind>=<asset>` (kind 0 air, 1 artillery; asset = its index in the walk), counted only at a later played-games count: an older save has the asset back, and the next battle fought from it drops the later records. The bottom line reads "Enemy AIR ASSETS destroyed: n" / "Enemy FIRES destroyed: n" (`gem_cl_kill_air` / `gem_cl_kill_arty`) for the turn after the battle. Assets still roam (SupportMove) and are not replaced. New battle vars `cl_sup_air_base` / `cl_sup_arty_base` (assets based on the fought world; nothing reads them yet). Amended Dec 11 2026 (Alex's rulings, still 0.18): `AssetBases` default is now 2 (scouted worlds only) on a turn the user attacks; on a turn the user defends the map marks the bases of the assets in reach of the attacked world, scouted or not (`AssetBasesDefence` 1; 2 scouted worlds only, 0 never), and nothing else on enemy worlds. Offline tests ALL OK on the 1.069 game and server exes; **not run in game**. 0.17 source, dll, ini, build.bat and readme: `old\0.17\`. `GetVar("@cl:ver")` = 180. Launcher: `launcher\make_launcher_cl18.py tree` (tree only, no Desktop test exe), then `gem_unithistory\launcher\make_invictus.py build`.
 
@@ -345,10 +365,10 @@ each headquarters it floods through that side's points along the links; every ot
 its own side's flood did not reach gets the other side as owner. Both floods are done before anything changes, one
 pass. It runs at every campaign load, so right after a battle. `finish` (exe+0xF8720 -> exe+0xE5150) pays the round
 gain and, on a win, the fought point's reward: nothing for points that change hands this way. So: take a choke world
-and everything behind it is yours, for no reward. It cuts both ways: lose the world that joins your spearhead to your
+and everything behind it is yours. CampaignLink claims any STCs there without awarding resources, caches or scouts. It cuts both ways: lose the world that joins your spearhead to your
 capital and the spearhead is the enemy's again. Duration Unlimited: `finish` never changes an owner at all.
-The dll only reports it: it compares the owners before and after the game's function. Log line
-`map: cut off from their headquarters, handed over by the engine without a battle and without a reward: N to the
+The DLL compares owners before and after the handover. Look for this line in the log.
+`map: cut off from their headquarters, handed over by the engine without a battle or resource rewards: N to the
 user (names), M to the enemy (names)`; the map's bottom line (`garrison_info`) starts with
 `Cut off, taken without a battle: N` / `Cut off, lost without a battle: N` until the next battle of that campaign
 (loc keys `main_menu2/dynamic_campaign/gem_cl_cut_won` / `gem_cl_cut_lost`, English built in).
@@ -426,7 +446,7 @@ slot(s) ... | warp storm: ...`.
 ## Battle conditions (0.19)
 About one world in five (`[Conditions] Chance=20`) carries a condition, fixed by the campaign and the world, never on a
 headquarters: **Fortified** (`cl_cond` 1; the bot Lua gives the side defending it +1 unit per opening flag and counterattack,
--1 per attacker wave) or **Supply cache** (`cl_cond` 2; the first battle the user wins there pays `CacheMP=300` manpower,
+-1 per attacker wave) or **Supply cache** (`cl_cond` 2; the first battle the user wins there pays `CacheMP=300` manpower, more later (0.36),
 then `cache=<point>` in the store marks it taken and `cl_cond` is 0 there). Shown in the popup row `world_cond` and on the
 map's bottom line (keys `gem_cl_cond_fort`, `gem_cl_cond_cache`, `{n}` = CacheMP). Weights `Fortified=1` `SupplyCache=1`,
 `Conditions=0` turns it off. The map shows a condition only on the user's own worlds and scouted enemy worlds. The cache pays from the battle-end hook.
@@ -460,10 +480,10 @@ scouting on, and is emptied otherwise. No patch, no ini key.
 
 ## Relic worlds (0.24)
 Alex, Dec 14 2026: "capture a planet with a rare unit on it" -> research unlock + one free squad. `[Relics]` in the ini:
-`Chance` % (20 since Dec 20 2026 (0.32), 10 since Dec 15, was 7) of non-HQ worlds hold one entry of the user's pool: `Pool_<regiment>` (cad / dk / ely / sl / bp / dg: 0.24c, the one with the most
+`Chance` % (15 by default) of worlds outside the starting column and both headquarters hold one entry of the user's pool: `Pool_<regiment>` (cad / dk / ely / sl / bp / dg: 0.24c, the one with the most
 research points under its `prog_*_<regiment>_doctrine` rows, counted as GEM DefDoctrine counts the user's defenders), else `Pool_<army>` (own hashed roll; a relic world has no other condition,
 the others keep theirs). Battle condition 3 (`cl_cond` 3), "Relic: <unit>" (key `gem_cl_cond_relic`), badge
-`sector\badge\cond_relic.png`. The first battle the user wins there claims it: `Unlock=1` unlocks the research row
+`sector\badge\cond_relic.png`. The first victory there or a cutoff that transfers it to the player claims it. `Unlock=1` unlocks the research row
 (`<entry>` or `<entry>(<army>)`), `Grant=1` gives one free squad on the next campaign map screen through the army
 page's own buy (cost added first, resources written back after). Store line
 `relic=<games>=<state>=<world>=<entry>=<pid>=<squad id>=<witness squad ids>`, state 0 waiting / 1 given / 2 no grant /
