@@ -1,9 +1,15 @@
-# GEM KillReward 0.2.2
+# GEM KillReward 0.2.3
 
 Conquest only. Kills earn points, and a store on the campaign page trades them for ammo, manpower and research. Each
 faction has its own name for the points: Requisition, Skulls, Biomass, WAAAGH!, Zeal.
 
 **Status:** built with zig 0.14.0. Its checks pass on the 1.069 game, editor and server exes (`test_expected.txt`).
+
+**0.2.3 (Dec 21, 22:42): a line per faction in the "?" tooltip.** Its second line, right under the title, is the text
+`gem_kr_quote_<army>` of the `.pot` (`ig`, `sm`, `tg`, `csm`, `tyr`, `ork`, `sob`: the same ids as the names). The file ships
+a placeholder for each: write your own there. No text for an army, or an empty one, means no line. The dll has no built-in
+quotes. In the tooltip template (`gem_kr_info`) the line is `%3%`. The template no longer contains written quotation marks
+(`[+]` / `[-]` instead of `\"+\"`): do not put `"` inside a `.pot` text. **The `.pot` has to be copied again.**
 
 **0.2.2 (Dec 21, 21:16): a "-" for each row.** `kr_sub_ammo` / `kr_sub_mp` / `kr_sub_rp` (red `small3`, like RESET) take
 one step off that row's order; greyed out while nothing of the row is ordered. Layout and dll go together.
@@ -208,7 +214,7 @@ Widgets the dll looks for (all optional): `kr_title`, `kr_points`, `kr_info`, `k
 
 ## What the first test should show (`gem_killreward.log`)
 
-- `[GEM KillReward 0.2.2] exe 0x6AFC6D57 ...` (ending in `code read from the exe on disk`), then `campaign saves ON`, `battle points ON (statistics slot ... was
+- `[GEM KillReward 0.2.3] exe 0x6AFC6D57 ...` (ending in `code read from the exe on disk`), then `campaign saves ON`, `battle points ON (statistics slot ... was
   wrapped by gem_fauna.dll)` and `store on the page ON`.
 - Opening a campaign: `campaign "<name>" (<army> vs <enemy>, ...): bank ...`.
 - At start, two new lines: `unit classes: def props readable (unit +0x548 -> def, props = Tags at def+0x330..+0x338)` and

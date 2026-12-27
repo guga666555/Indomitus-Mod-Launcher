@@ -57,6 +57,7 @@ call :build _indomitus_DLL_defdoctrine           build.bat           dist       
 call :build _indomitus_DLL_gem_fauna             build.bat           dist         gem_fauna
 call :build _indomitus_DLL_flagpick              build.bat           dist         gem_flagpick
 call :build _indomitus_DLL_forcefield            build.bat           dist         gem_forcefield
+call :build _indomitus_DLL_gore                  build.bat           dist         gem_gore
 call :build _indomitus_DLL_grenadeignore         build.bat           dist         gem_grenadeignore
 call :build _indomitus_DLL_hmapguard             src\build.bat       src\out      gem_hmapguard
 call :build _indomitus_DLL_hostserver            build.bat           dist         gem_hostserver
@@ -64,6 +65,7 @@ call :build _indomitus_DLL_itempierce            build.bat           dist       
 call :build _indomitus_DLL_killreward            build.bat           dist         gem_killreward
 call :build _indomitus_DLL_libdelay              build.bat           out          gem_libdelay
 call :build _indomitus_DLL_gem_melee             build.bat           out\dll      gem_melee
+call :build _indomitus_DLL_minimapside          build.bat           dist         gem_minimapside
 call :build _indomitus_DLL_gem_noprone           source\build.bat    source\out   gem_noprone
 call :build _indomitus_DLL_repairfilter          build.bat           dist         gem_repairfilter
 call :build _indomitus_DLL_researchtree          build.bat           dist         gem_researchtree
@@ -73,6 +75,7 @@ call :build _indomitus_DLL_scripttags            build.bat           dist       
 call :build _indomitus_DLL_sessiondump           build.bat           dist         gem_sessiondump
 call :build _indomitus_DLL_smokelauncher         build.bat           dist         gem_smokelauncher
 call :build _indomitus_DLL_squadfollow           build.bat           dist         gem_squadfollow
+call :build _indomitus_DLL_stealthevents         build.bat           dist         gem_stealthevents
 call :build _indomitus_DLL_gem_supplytags        build.bat           out          gem_supplytags
 call :build _indomitus_DLL_targetprofile         build.bat           out          gem_targetprofile
 call :build _indomitus_DLL_teamsound             src\build.bat       src\out      gem_teamsound

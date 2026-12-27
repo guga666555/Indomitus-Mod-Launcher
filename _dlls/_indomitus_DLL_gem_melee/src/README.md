@@ -1,4 +1,12 @@
-# GEM Melee 0.1.44
+# GEM Melee 0.1.48-g1
+
+0.1.48-g1 (Dec 26 2026, Gustavo: bot Lictors use the leap button like the assault marines use the jump pack; base = 0.1.48):
+- `[Jump] LeapTag=tyr_lictor_tx_00`: bot soldiers with that tag leap by the jump pack's rules with their own `LeapMinDistance` 200,
+  `LeapMaxDistance` 560, `LeapStandOff` 20 and `LeapLeadSeconds` 1.75 (action `ability_tyr_leap.set`: 8-30 m, down 1.75 s after the
+  order). Needs GEM Teleport 0.2.17+, which picks the action that applies to the unit. Jump pack units: no change.
+- `[MeleeStance] SkipTags`: `tp_leap` added (a unit in a leap is left alone like one in a jump).
+- An empty `UnitTag` no longer switches the leaps off; the feature is off when both tags are empty.
+- MS_TEST: ALL OK (run under Wine), 11 new leap cases; stdout identical to 0.1.48. NOT seen in game.
 
 0.1.44 (Dec 20 2026): merge of Guga's 0.1.41-g5 .. g8 (player charge for units under user control, the g6-g8 melee weapon /
 blow rules) and Alex's 0.1.42 / 0.1.43 (QC of Dec 16-17), both made from 0.1.41-g4. Everything of both is in; where the two
