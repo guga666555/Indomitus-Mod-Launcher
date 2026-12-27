@@ -48,6 +48,7 @@ call :build _indomitus_DLL_boarder               build.bat           dist       
 call :build _indomitus_DLL_new_airstrike         build.bat           dist         gem_bombbay
 call :build _indomitus_DLL_botlink               build.bat           dist         gem_botlink
 call :build _indomitus_DLL_BreedTags_0.5         build.bat           dist         gem_breedtags
+call :build _indomitus_DLL_camera                build.bat           dist         gem_camera
 call :build _indomitus_DLL_campaignlink          build.bat           dist         gem_campaignlink
 call :build _indomitus_DLL_cloth                 build.bat           out          gem_cloth
 call :build _indomitus_DLL_conquest_UI_changes   build.bat           dist         gem_conquestui

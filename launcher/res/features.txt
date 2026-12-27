@@ -272,6 +272,13 @@ summary=A tag switches an entity's supply zone off.
 
 ; ---------------------------------------------------------------- interface
 
+[gem_camera]
+name=Camera
+group=Interface
+summary=Adjust camera shake and unit outline intensity in Options > Game.
+- Enable Screen Shake turns shake on or off. The middle of the slider is normal strength and the maximum is twice as strong.
+- Turn unit outlines down from their original brightness without changing which units are visible.
+
 [gem_conquestui]
 name=ConquestUI
 group=Interface

@@ -86,6 +86,7 @@ builds every payload DLL and gathers the files in its own folder (it copies noth
 | `gem_bombbay` | `_indomitus_DLL_new_airstrike` | bomb-bay airstrikes |
 | `gem_botlink` | `_indomitus_DLL_botlink` | Conquest bot Lua: squad orders and scene questions through `IsSquadTagged` (work in progress) |
 | `gem_breedtags` | `_indomitus_DLL_BreedTags_0.5` | breed tags become unit tags; `breed_applied` event |
+| `gem_camera` | `_indomitus_DLL_camera` | Adjust camera shake and unit outline intensity in Options > Game. |
 | `gem_campaignlink` | `_indomitus_DLL_campaignlink` | Conquest: named worlds with garrisons, scouting and enemy invasions on the campaign map |
 | `gem_cloth` | `_indomitus_DLL_cloth` | cloth capes and skirts: a particle grid drives the model's cloth bone chains every quant (visual, client only; the dedicated server is left alone) |
 | `gem_conquestui` | `_indomitus_DLL_conquest_UI_changes` | dynamic campaign: portrait filter, inspector crash guard (the research tree preview and zoom moved to `gem_researchtree`) |
