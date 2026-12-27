@@ -54,6 +54,7 @@ FINAL = {
     "FaunaMelee": [("Enabled", "1"), ("Prop", "fauna_main"), ("DrawExtra", "60")],   # gem_melee 0.1.32
     "Stare": [("Enabled", "1"), ("StareMs", "1000"), ("StepUnits", "32"), ("MaxSteps", "4"), ("RestMs", "4000"),
               ("BusyTags", "sc_request_tag_fight_attack"), ("Vehicles", "1"), ("VehicleStareMs", "1500"), ("ClearUnits", "14")],   # gem_melee 0.1.49
+    "CloseSwitch": [("Enabled", "1"), ("Distance", "100"), ("KeepMs", "4000")],   # gem_melee 0.1.50
     "MeleeStance": [("Enabled", "1"), ("Log", "1"), ("SkipLinked", "1"), ("DrawFromBelt", "1"), ("SkipDirectControl", "1"),
                     ("SkipTags", "tp_jetpack,hidden,melee_disabled,disable_melee,valkyrie,sensor_off"),
                     ("IgnoreTargetTags", "hidden,melee_disabled,valkyrie,sensor_off,air_vehicle"), ("DiagManual", "0"), ("HookTiming", "1"),
@@ -61,7 +62,7 @@ FINAL = {
                     ("AutoMeleeTag", "melee_infantry,melee_auto"), ("AutoMeleeAI", "1"),
                     ("MeleeAmmoTags", "melee_light,melee_heavy,medium_inf_melee_target,medium_veh_melee_target,heavy_veh_melee_target"),
                     ("DrawOnToggle", "1"), ("DrawCooldownMs", "3000"), ("DrawButton", "melee_toggle")],
-    "Charge": [("Enabled", "1"), ("Tag", "has_melee_weapon"), ("MeleeInHand", "1"), ("WeaponAttack", "1"), ("PlayerUnits", "1"), ("CooldownMs", "2000"),
+    "Charge": [("Enabled", "1"), ("Tag", "has_melee_weapon"), ("MeleeInHand", "1"), ("WeaponAttack", "1"), ("NoBlow", "1"), ("PlayerUnits", "1"), ("CooldownMs", "2000"),
                ("RetargetMs", "1500"), ("RefreshMs", "400"), ("SwitchRatio", "0.6"), ("ProgressUnits", "10"), ("CloseDistance", "200"),
                ("RunMode", "2"), ("MoveRefreshUnits", "40"), ("MoveRefreshFraction", "0.4"), ("MoveRefreshMaxUnits", "200"), ("Lead", "1"), ("LeadSeconds", "3"),
                ("LeadKeep", "0.5"), ("LeadRunSpeed", "120"), ("LeadMaxFraction", "0.5"), ("Smooth", "1"), ("SmoothMs", "600"),
@@ -72,9 +73,9 @@ FINAL = {
     "ShieldMelee": [("Enabled", "1"), ("SeeThroughTag", "forcefield"), ("BlowProbe", "0")],
     "Downed": [("Enabled", "1"), ("Tag", "start_personage")],
     "BlowReach": [("Enabled", "1"), ("Near", "45"), ("Medium", "45"), ("Far", "45")],
-    "AutoDraw": [("Enabled", "1"), ("PlayerUnits", "0"), ("HoldMs", "2000"), ("Distance", "100"), ("Item", "melee"), ("Probe", "1"),
+    "AutoDraw": [("Enabled", "1"), ("PlayerUnits", "1"), ("HoldMs", "2000"), ("Distance", "100"), ("Item", "melee"), ("Probe", "1"),
                  ("ProbeMs", "300"), ("ProbeCooldownMs", "4000"), ("NoMeleeMs", "20000"), ("ProbeAnyRange", "0"), ("KnownMs", "300000"),
-                 ("OrderPoll", "1"), ("PollMs", "250"), ("BlindCheckMs", "8000"), ("Proximity", "1"), ("EscalateMs", "1500"),
+                 ("OrderPoll", "1"), ("PollMs", "250"), ("BlindCheckMs", "8000"), ("Proximity", "1"), ("NeedSight", "1"), ("MaxHeight", "40"), ("EscalateMs", "1500"),
                  ("LeaveFactor", "1.5"), ("Tick", "1"), ("TickMs", "100"), ("FightOrder", "1"), ("FightCooldownMs", "1500"),
                  ("OrderPicks", "1")],
     "Vehicles": [("Enabled", "1"), ("InfantryMs", "500"), ("InfantryRange", "400"), ("CloseDistance", "400"), ("CloseAttackOrder", "1"),
@@ -130,6 +131,7 @@ OVERRIDES = {
     ("autodraw", "probeanyrange"): ("1", "0"),
     ("meleestance", "automeleetag"): ("melee_infantry", "melee_infantry,melee_auto"),   # Alex, Nov 21 2026
     ("shieldmelee", "enabled"): ("0", "1"),   # Dec 21 2026 (gem_melee 0.1.45): shielded men could not melee
+    ("autodraw", "playerunits"): ("0", "1"),   # Alex, Dec 25 2026: his own men defend themselves (gem_melee 0.1.54)
     ("autodraw", "holdms"): ("3000", "2000"),   # Alex, Nov 30 2026: "can we change it from 3s to 2s" (gem_melee 0.1.25)
     ("penfilter", "aimpriority"): (AIM_PRIORITY_011, AIM_PRIORITY),                    # Alex, Nov 22 2026: guns before tracks
     ("meleestance", "ignoretargettags"): ("hidden,melee_disabled,valkyrie,sensor_off", "hidden,melee_disabled,valkyrie,sensor_off,air_vehicle"),   # Alex, Nov 30 2026: aircraft are no melee targets (gem_melee 0.1.23)
@@ -137,6 +139,11 @@ OVERRIDES = {
 
 # a key gem_melee adds to a module section (no snapshot ini has it): written right after the named key, under its note lines
 ADDED = {
+    ("autodraw", "proximity"): [("NeedSight", [
+        "0.1.57: only for an enemy one of the two can see right now (no knives through a wall), 1 / 0",
+    ]), ("MaxHeight", [
+        "... and not on another floor: more than this many units higher or lower (20 = 1 m) and steeper than about 30 degrees; 0 = off",
+    ])],
     ("shieldmelee", "seethroughtag"): [("BlowProbe", [
         "gem_melee 0.1.47 (Dec 21 2026, diagnostic): 1 = log why the engine blow picker finds no blow after the ray passed",
         "(\"blow pick:\" lines, \"hb probe:\" counts: Melee tags, hand_right item tags, angle, reach). Needs Enabled=1. 0 = off (0.1.48: off again, shield wearers swing).",
@@ -150,6 +157,9 @@ ADDED = {
     ("charge", "meleeinhand"): [("WeaponAttack", [
         "0.1.41-g8: 1 = a unit that holds its melee weapon gets the attack order on an enemy human (it strikes with the",
         "weapon, as against vehicles and fauna), 0 = eFight, the engine's hand fight (the blow; one pair at a time)",
+    ]), ("NoBlow", [
+        "gem_melee 0.1.50 (Alex, Dec 25 2026): 1 = the dll never gives the hand fight order (eFight); a unit whose melee weapon does not",
+        "come out in time gets the attack order. 0 = eFight for him, as before.",
     ])],
     ("charge", "moverefreshfraction"): [("MoveRefreshMaxUnits", [
         "gem_melee 0.1.1 (port edit S23; Alex, Nov 21 2026: a stance marine sent in from far kept running to where the enemy had been):",
@@ -398,6 +408,10 @@ NOTES = {
         "longer cuts the link to GEM Teleport's gem_order_listen (it ran only with Log=1 before)."],
     ("charge", "cooldownms"): [
         "gem_melee: the code default is 4000, so keep this key (2000 = the value every payload runs)."],
+    ("autodraw", "playerunits"): [
+        "gem_melee 0.1.54 (Alex, Dec 25 2026: \"your own guys should pull out melee weapons to defend themselves\"): 1 again. A human",
+        "player's man outside the melee stance draws at Distance against men (and fauna) only, and only while free to fire: on hold",
+        "fire / return fire he is left alone. No blade against vehicles, no charge from further off; move orders run first."],
     ("autodraw", "probeanyrange"): [
         "gem_melee: 0 = the value every payload since Guga's 0.9.15 runs; the 0.7.42 source ini said 1 and the code default is 1,",
         "so keep this key."],
@@ -432,7 +446,7 @@ SECTION_NOTES = {
 }
 
 HEADER = [
-    "GEM Melee 0.1.49 settings: gem_melee.dll = GEM MeleeStance 0.7.42 (stance) + GEM MeleeChase 0.5.4 (chase) + GEM PenFilter 0.1.1",
+    "GEM Melee 0.1.53 settings: gem_melee.dll = GEM MeleeStance 0.7.42 (stance) + GEM MeleeChase 0.5.4 (chase) + GEM PenFilter 0.1.1",
     # Keep the release header verbatim for byte parity with 0.1.43.
     "(0.1.34-g1 .. g4, Dec 11-13 2026: sixteen keys added by hand in [meleechase] - lead_intercept.., chase_moving, moving_speed_mps,",
     " aimer_reach, swing_infantry.., hull_melee_front_deg, hull_melee_turn_first_deg, hull_melee_clear_fire_line, swing_trace.. - they are",
@@ -584,6 +598,15 @@ EXPECT_CODE_KEYS = {"stance": 80, "chase": 28, "pen": 19}
 
 
 # ------------------------------------------------------------------------------------------------------------- reading
+CLOSE_HEAD = ["[CloseSwitch]"]
+CLOSE_KEYS = [
+    ("Enabled", ["gem_melee 0.1.50 (Alex, Dec 25 2026): 1 = the engine's own close-range switch of the infantry battle AI gives an attack order",
+                 "with the melee weapon, not the hand fight (the blow). A unit with its weapon on the belt draws it first; one without a",
+                 "melee weapon goes on shooting. A human player's units only in the melee stance. The defs keep fight/distance 0: that",
+                 "value also starts the blow inside an attack order."]),
+    ("Distance", ["world units (20 = 1 m); a unit whose def has a fight/distance above 0 keeps its own"]),
+    ("KeepMs", ["this long after the switch the dll gives the unit no fight order of its own"]),
+]
 STARE_HEAD = ["[Stare]"]
 STARE_KEYS = [
     ("Enabled", ["gem_melee 0.1.49 (Alex, Dec 21 2026): 1 = a unit with its melee weapon in hand that stands still for StareMs at an enemy",
@@ -728,7 +751,17 @@ def build():
         if not port_reads("Stare", k):
             errors.append(f"[Stare] {k}: no read of it in stance.c")
         lines += ["; " + n for n in notes] + [f"{k}={want[1]}"]
-    for sec in ("core", "link", "jump", "faunamelee", "stare"):
+    lines.append("")
+    lines += CLOSE_HEAD                                           # gem_melee 0.1.50
+    for k, notes in CLOSE_KEYS:
+        want = fm["closeswitch"].get(k.lower())
+        if want is None or want[0] != k:
+            errors.append(f"CLOSE_KEYS key {k}: not in the 5.1 table [CloseSwitch] (or spelt differently)")
+            continue
+        if not port_reads("CloseSwitch", k):
+            errors.append(f"[CloseSwitch] {k}: no read of it in stance.c")
+        lines += ["; " + n for n in notes] + [f"{k}={want[1]}"]
+    for sec in ("core", "link", "jump", "faunamelee", "stare", "closeswitch"):
         for k in fm[sec]:
             used.add((sec, k))
     lines.append("")

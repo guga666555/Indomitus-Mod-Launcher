@@ -1,4 +1,101 @@
-# GEM Melee 0.1.49
+# GEM Melee 0.1.58
+
+0.1.58 (Dec 26 2026, Alex: a man who stops to shoot on a move order shall not draw and lose the rest of the move).
+- A player's man (outside the stance, no AutoMeleeTag) with a move order finishes it first, standing or not: no draw, no knife by the engine's own pick, no probe, no attack order from the engine's close switch or behind his move (an Ogryn as the enemy included). There = the engine takes the order away: he defends himself again.
+- Whose move counts: his own first order (brain +0x70 queue, also while an order of the engine's, a grenade for instance, is on top); also behind getting out of a seat or an ending animation; for a squad follower his leader's, or until he is within 3 m of his own place (brain +0x138 / +0x13C). Follower = the engine's own test (game exe+0x962C6A and +0x91B310, same offsets in game, editor, server 1.069): brain +0x39C bit 0x200, squad brain +0x100, leader squad +0xA8, not he himself. Any other move (the engine's battle moves) stops the dll's draw for 1 s on the spot, as in 0.1.57, and never touches the engine's own weapon pick.
+- The click frees his guns at once (hold and probe end). The knife is allowed when he has no gun, or when no gun was picked for 10 s (empty).
+- Log: `way:` lines (stands for 1 / 5 / 15 / 40 s, whose move, distance to the goal of a click move), counters at the end of `hb reach`.
+- Offline test "0.1.58 the move comes first"; mission `test_knives_i` (5 lanes, the last one a real squad).
+
+0.1.57 (Dec 26 2026, found in `test_knives_d`: walls, a platform, a bunker). Two new ini lines in [AutoDraw].
+- `NeedSight=1`: an enemy in fight range counts only when one of the two men sees the other right now (engine sight records, eSensor at actor+0xDD0). Before, distance alone counted: both sides put their guns away for a man behind a solid wall.
+- `MaxHeight=40`: nor when he stands more than 2 m higher or lower and steeper than about 30 degrees (platform, upper floor).
+- Outside the stance a man with a gun is refused the knife (the engine's own pick) for an enemy near by whom he cannot get at, and for a man in a bunker place or on a gun (linked target; after 10 s without any gun pick he may: empty gun).
+- A player's man on his way (move, cover, place, seat, weapon; also a follower whose move sits inside an eComplexOrder): no draw (it cancelled his order), no run or fight order behind it; sent away in mid-draw, the draw is forgotten.
+  (0.1.57 only: standing for 1 s = not on his way.)
+- Gave up on an enemy twice in a row without a blow: 60 s with the gun instead of 15 (tank traps, wire).
+- Noted orders of the dll: 2048 in buckets, forgotten when the order has left the queue (an address used again made a player's order count as the dll's). Attack orders kept for later: 256 instead of 32, and the order is cancelled only when it is kept. No fight order at a man who went down since.
+- Log: `reach:` lines (who sees whom, record flags), `hb reach`; the gun-back lines restart with each mission.
+- Offline test "0.1.57 sight, level, noted orders".
+
+## 0.1.56
+
+0.1.56 (Dec 26 2026, found in `test_knives_a`: 37 test fights, see `_tools\test_missions\make_knives2.py`). Ini unchanged.
+- **The gun comes back when the enemy got away** (`ranged_back`, `gunback_flush`): the dll's own attack order on a man out of reach never ends, and the
+  take-item stood behind it, up to 12 orders deep: the man ran after him knife in hand. That order now goes at the next scan (flags 5); no scan by
+  the next try (2.5 s) = appended as before. Somebody else's order in front is never cancelled.
+- **No fight order behind a move order** (`moving_on`, `charge_flush`): men sent away by the player got a fight order behind the move order and ran back
+  to the fight from 19 m. An enemy still in range on arrival is found by the next poll. Run orders, vehicles and the player's own target as before.
+- Offline test "0.1.56 own order gives way to the gun".
+Simulation change: same dll and ini on every peer.
+
+0.1.55 (Dec 25 2026, found in `test_knives`: six prone Blood Pact crawled up knife in hand and never struck, 30 stares). Ini unchanged.
+- **A prone man stands up first** (`pose_of`, `rising`, `charge_flush`): the engine's own `eMovementChange(0, -1, 1)` goes in front of the attack order; a run order gets pose 0 in its
+  own movement change. No new order for up to 2.5 s while that order is in front, and no stare. Posture offsets are read from the engine's own stand-up site (`find_charge`; editor and
+  game / server builds have a different instruction order, both forms accepted); not found = off. Tests: six posture cases + getting up / got up. Editor: 11 stood up, 0 stares.
+
+0.1.54 (Dec 25 2026, Alex: "your own guys should pull out melee weapons to defend themselves"). Ini: `[AutoDraw] PlayerUnits` 0 -> 1.
+- **A human player's man outside the melee stance defends himself** (`pl_defend`): enemy man or fauna within `Distance` (5 m) = blade out, fight order, gun
+  back when nobody is near. As the AI's men, with limits: not on hold fire or return fire (brain +0x398 bits 10-11, `ad_player_skip`); no blade
+  against vehicles and none beyond Distance x LeaveFactor (`ms_decide`); no charge at an enemy beyond Distance (`charge_note`).
+- Put on hold fire with the dll's blade out, he gets his gun back (`order_poll` -> `ranged_back`).
+- Unchanged: the melee stance, direct control, linked men; the draw is appended, so a move order runs first. PlayerUnits=0 = 0.1.53.
+- `may_melee` = `mm_tags` (stance / AutoMeleeTag, cached per clock) or `pl_defend` (not cached).
+Simulation change: same dll and ini on every peer. Offline self tests OK, NOT seen in a fight.
+
+0.1.53 (Dec 25 2026, third code review, of 0.1.52). No ini change.
+- **Giving up is per man, not per enemy.** 0.1.51 / 0.1.52 kept a list of enemies a man could not get at; with two or more side by side he went from one
+  to the next with the knife and never got his gun. Now a man with a gun who tried MaxSteps ways without a swing uses the gun on everyone for 15 s
+  (`gave_up`), then may draw again. The list, its slots and `sg_first` are gone.
+- The count of tries starts again when the enemy of the last try is dead or gone, or after 10 s without a try.
+- While given up the engine's own weapon choice takes no blade against men either (`ms_decide`): the knife row stands above the melta's in ammo.set, so
+  the nine melta + knife breeds had the knife back at once. The gun to go back to is the last one seen in his hand when the engine drew the blade itself.
+- A jump pack jump ends the giving up; he drew his chainsword beside the new enemy and put it straight back.
+- **Downed AI- and bot-owned men are no melee targets.** They were told by the tag `start_personage`, which only a human player's men get; a downed bot
+  (300-400 s on the ground, in every mode since Dec 24 2026) was a live enemy for every knife within 5 m. `is_down` also reads the engine's own state
+  (vitality byte, bit 2). The `[Downed]` refusal of every weapon still goes by the tag only.
+- The count of tries also starts again when the last enemy is down.
+- As before: men without a gun, units in the melee stance and the player's own target keep the 0.1.49 rule (another enemy, else a 4 s rest).
+Simulation change: same dll and ini on every peer. Offline self tests OK, NOT seen in a fight.
+
+0.1.52 (Dec 25 2026, second code review, of 0.1.51). No ini change.
+- **Deleted enemy read (0.1.51 fault).** `cs_has` read the enemy of the close switch through a kept pointer; a gibbed man is deleted 0.6 s later,
+  his memory still reads as "alive", so the hold came back and a reused block could crash. He is read only while the poll list's weak ref names him.
+- **Blade-only men (0.1.51 fault).** Only a man with a gun to go back to gives an enemy up for 15 s; the others keep the old 4 s rest.
+- **Gun at once.** Giving up cancels the dll's own order at that enemy and gives the take-item (`gunback_flush`, from another unit's scan, inside the
+  quant); it used to wait behind that order. Someone else's order in front is not cancelled: the gun waits behind it, as before.
+- **Given up only after a whole series at one enemy** (`sg_first`); the count carried over from the enemy before. (Replaced in 0.1.53.)
+- **Four enemies per man, running out together**; with two, three men on a ledge kept him going round. (Replaced in 0.1.53.)
+- **[Zerg] man drawn for without a gun** keeps his long charge (`auto_drawn` stayed set for the rest of the mission).
+Simulation change: same dll and ini on every peer. Offline self tests OK, NOT seen in a fight.
+
+0.1.51 (Dec 25 2026, code review of 0.1.50; needed now that every guardsman carries a knife). No ini change.
+- **Far charge after a fight.** `ranged_back` cleared `auto_drawn` with the blade still in hand, so the next enemy scan could send the
+  man at any enemy up to `[Charge] MaxDistance` (100 m) in front of the take-item order. In the old logs: 53 such runs. It is
+  cleared when the blade is away.
+- **"thrower hand".** While a grenade is in hand the engine's weapon is `thrower.hand`; it was taken for the gun to go back to and the
+  gun never came (51 of 1278 draws in the old logs). It no longer counts as a gun: the noted gun is used.
+- **Close switch hold.** `KeepMs` ends when the enemy of that switch is gone, dead or down; before, the next enemy waited up to 4 s.
+- **An enemy he cannot get at** (wall, other floor): when `[Stare]` has used up MaxSteps, that enemy neither draws the blade nor holds the
+  guns for 15 s, so the man shoots at him. Not in the melee stance, not for the player's own target.
+Simulation change: same dll and ini on every peer. Offline self tests OK, NOT run in game.
+
+0.1.50 (Dec 25 2026, Alex; on 0.1.49): the engine's own close-range switch attacks with the melee weapon, no hand fight.
+- `[CloseSwitch]` (stance.c): the infantry battle AI calls a helper when an enemy human is nearer than the def's `fight/distance`; the
+  helper gives eFight (the blow). Three patches per exe: the distance (100 units = 5 m for humans whose def says 0), the entry of
+  the helper, and the order it makes (eAttack instead of eFight).
+- At the switch: weapon in hand = the attack order; weapon on the belt = it is drawn first, guns held off; no melee weapon =
+  the unit goes on shooting. Not for linked units, direct control, downed men; a human player's units only in the melee stance or
+  with an AutoMeleeTag, as before.
+- The mod's defs must keep `fight/distance 0`: an attack order reads the same value and starts the blow below it.
+- `[Charge] NoBlow=1`: the dll itself never gives eFight, also not after EscalateMs.
+- The gun to go back to: the order poll notes the gun in every listed man's hand; a man drawn for while a repair kit, a bandage or
+  nothing is in his hand (medics, engineers) gets that gun back after the fight. A blade, grenade or mine never counts as the gun.
+- `KeepMs`: this long after the switch the poll and the charge give the unit no second order.
+- Simulation change: every multiplayer peer and the server need the same dll and ini.
+- Log lines: `close switch:`, `hb close switch`.
+- Goes with the mod's Dec 25 2026 change (no `{able "fight"}`, no melee button) and the guard knives.
+Offline: finder and patches right on game, editor and server exe, self test OK. NOT run in game.
 
 0.1.49 (Dec 21-22 2026, Alex; on 0.1.48): melee units that ran in and then stood at the enemy.
 - `[Stare]` (stance.c): the engine's hand fight walks to 45 units and asks for a blow; when it gets none (someone else on the ray,

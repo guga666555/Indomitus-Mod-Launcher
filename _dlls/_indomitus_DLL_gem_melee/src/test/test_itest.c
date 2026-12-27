@@ -29,6 +29,7 @@ extern void pf_stub_a2(void);
 extern void pf_stub_w(void);
 extern void pf_stub_p(void);
 extern void pf_stub_x(void);
+extern void cs_order(void), cs_fight(void), cs_range(void);   /* 0.1.50 close switch */
 extern void ms_ray_ok(void);
 extern void pk_pick(void), pk_s1(void), pk_s2(void), pk_s3(void), pk_geom(void);   /* 0.1.47 blow probe */                                  /* gem_melee 0.1.45: H5 stub target */
 int pf_solve(uint8_t *firer, uint8_t *aim, void *a3, void *a4, uint8_t *outrec, void *a6);
@@ -356,7 +357,7 @@ static void ir6(const char *log)
 {
     static const char want[] = "R6 player policy: direct control: stance skips (SkipDirectControl=1; IsManualControlled with the 0.7.32 component guard, "
         "or the local manual-control manager), pen skips (SkipDirectControl=1; property or DD8 bit, no manager), chase does not check | human player's "
-        "units: stance AutoDraw PlayerUnits=0, Charge PlayerUnits=1, PlayerMaxDistance=1000; pen PlayerUnits=1; chase acts on them";
+        "units: stance AutoDraw PlayerUnits=1, Charge PlayerUnits=1, PlayerMaxDistance=1000; pen PlayerUnits=1; chase acts on them";
     char l[2048];
     const char *p = find_line(log, "[link] R6 player policy:", l, sizeof l) ? strstr(l, "R6 player policy:") : NULL;
     int ok = p && !strcmp(p, want);
@@ -367,6 +368,13 @@ static void ir6(const char *log)
 /* review F1 (spec K1): where every written entry leads. The machine lines only say what was written; this follows the bytes to the
  * function they must reach. how 1 = `FF 25 00000000` + abs64 at the entry itself (stance H1, pen W), 2 = E8 / E9 rel32 that lands on
  * a `FF 25 00000000` pad whose abs64 is the function (chase redirects, pen A1 / A2 / B / P / X), 3 = the slot value (PTR); H4 is data. */
+static int cs_on(void)                                       /* gem_melee 0.1.50: the three calls of the close switch */
+{
+    int n = 0;
+    for (int i = 0; i < core_patch_count(); i++) { core_patch_t e; if (core_patch_get(i, &e) && e.state == CORE_PATCH_WRITTEN && e.mod == CORE_MOD_STANCE && e.name && (!strncmp(e.name, "P6 ", 3) || !strncmp(e.name, "P7 ", 3) || !strncmp(e.name, "P8 ", 3))) n++; }
+    EXPECT(n == 3, "close switch: %d of 3 calls written", n);
+    return 3;
+}
 /* gem_melee 0.1.14: the two hull-melee call redirects of the chase module are written together where the exe's weapon selection code
  * is recognised (the editor build so far): 0 or 2 more written CODE entries */
 static int hull_patches(void)
@@ -425,6 +433,9 @@ static int target_check(void)
         { CORE_MOD_PEN,    "P try-loop head",         2, (const void *)pf_stub_p },
         { CORE_MOD_PEN,    "X exhausted clear call",  2, (const void *)pf_stub_x },
         { CORE_MOD_STANCE, "H5 blow ray test",        4, (const void *)ms_ray_ok },
+        { CORE_MOD_STANCE, "P6 close switch order call", 2, (const void *)cs_order },
+        { CORE_MOD_STANCE, "P7 close switch call",    2, (const void *)cs_fight },
+        { CORE_MOD_STANCE, "P8 battle fight/distance read", 2, (const void *)cs_range },
         { CORE_MOD_STANCE, "P1 blow picker entry",    1, (const void *)pk_pick },
         { CORE_MOD_STANCE, "P2 blow melee-tag call",  2, (const void *)pk_s1 },
         { CORE_MOD_STANCE, "P3 blow hand-exclude call", 2, (const void *)pk_s2 },
@@ -460,7 +471,7 @@ static int target_check(void)
         else good++;
     }
     printf("targets: %d entries lead to their gem_melee function, %d data, %d wrong, %d unknown\n", good, data, bad, unknown);
-    EXPECT(good == 25 + hull_patches() + ray_on() + pk_on() && data == 1 && !bad && !unknown, "target check: want 25 (+2 hull melee, +1 H5) entries on their function + 1 data entry (H4)");
+    EXPECT(good == 25 + hull_patches() + ray_on() + pk_on() + cs_on() && data == 1 && !bad && !unknown, "target check: want 25 (+2 hull melee, +1 H5) entries on their function + 1 data entry (H4)");
     return !bad && !unknown;
 }
 
@@ -491,7 +502,7 @@ static int run_install(const char *exe)
     EXPECT(stance_order_poll_state() == 1 && find_line(log, "[link] R4 flip detector: ", l, sizeof l) && strstr(l, "inputs: stance order poll on, "),
            "R4 attach line (stance_order_poll_state %d): %s", stance_order_poll_state(), l);
     /* the dry run has no loader lock, so no attach batch: one thread walk per code write (STARTUP_batch) */
-    char cw[160]; snprintf(cw, sizeof cw, "[core] code writes: %d with the other threads suspended, %d thread walks (one per write, no attach batch, ", 13 + hull_patches() - hull_ptr_patches() + ray_on() + pk_on(), 13 + hull_patches() - hull_ptr_patches() + ray_on() + pk_on());
+    char cw[160]; snprintf(cw, sizeof cw, "[core] code writes: %d with the other threads suspended, %d thread walks (one per write, no attach batch, ", 13 + hull_patches() - hull_ptr_patches() + ray_on() + pk_on() + cs_on(), 13 + hull_patches() - hull_ptr_patches() + ray_on() + pk_on() + cs_on());
     if (!find_line(log, cw, l, sizeof l)) {
         find_line(log, "[core] code writes:", l, sizeof l);
         fail("the code writes line: want 13 code writes with 13 thread walks (no attach batch in the dry run): %s", l[0] ? l : "(missing)");
@@ -522,9 +533,9 @@ static int run_install(const char *exe)
            nk[CORE_MOD_PEN][CORE_PATCH_CODE], other);
     int hx = hull_patches();                                     /* gem_melee 0.1.14: 0, or 2 on an exe whose selection code is recognised */
     int hp = hull_ptr_patches();                                 /* gem_melee 0.1.17: 10 aimer vtable slots; 0.1.18: + 3 shooter slots; 0.1.28: + the chassis halt slot */
-    EXPECT(total == 26 + hx + ray_on() + pk_on() && other == 0 && hp == 14 && (hx == 20 || hx == 22), "want 26 + 6 range call sites + 10 aimer slots + 3 shooter slots + 1 chassis halt slot (+2 hull melee selection hooks) written, 0 refused / failed");
+    EXPECT(total == 26 + hx + ray_on() + pk_on() + cs_on() && other == 0 && hp == 14 && (hx == 20 || hx == 22), "want 26 + 6 range call sites + 10 aimer slots + 3 shooter slots + 1 chassis halt slot (+2 hull melee selection hooks) written, 0 refused / failed");
     EXPECT(nk[CORE_MOD_CHASE][CORE_PATCH_PTR] == 3 + hp && nk[CORE_MOD_CHASE][CORE_PATCH_CODE] == 6 + hx - hp && nw[CORE_MOD_CHASE] == 9 + hx, "chase: want 3 (+10 aimer slots, +3 shooter slots, +1 chassis halt slot) PTR + 6 (+ hull melee) CODE");
-    EXPECT(nk[CORE_MOD_STANCE][CORE_PATCH_CODE] == 1 + ray_on() + pk_on() && nk[CORE_MOD_STANCE][CORE_PATCH_PTR] == 9 && nk[CORE_MOD_STANCE][CORE_PATCH_DATA] == 1,
+    EXPECT(nk[CORE_MOD_STANCE][CORE_PATCH_CODE] == 1 + ray_on() + pk_on() + cs_on() && nk[CORE_MOD_STANCE][CORE_PATCH_PTR] == 9 && nk[CORE_MOD_STANCE][CORE_PATCH_DATA] == 1,
            "stance: want H1 (+H5) (CODE) + 9 x H3 (PTR) + H4 (DATA)");
     EXPECT(nk[CORE_MOD_PEN][CORE_PATCH_CODE] == 6 && nw[CORE_MOD_PEN] == 6, "pen: want 6 CODE");
     const void *cc = (const void *)core_clock_ptr();

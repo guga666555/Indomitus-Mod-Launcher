@@ -286,11 +286,13 @@ static int   cfg_ad_on = 1, cfg_ad_player = 0;
  * fight-range path - the scan (was already), the order-pick path and the order poll (were not) - and is the default. A human
  * player's unit (brain control = user, the {if user_control} test) is never probed, drawn for, held off its guns or sent back
  * to its gun by the dll; its switch is the melee toggle (stance, charge and [Zerg] are other settings and unchanged). */
+/* 0.1.54 (Alex, Dec 25 2026: "your own guys should pull out melee weapons to defend themselves"): PlayerUnits=1 again, with limits.
+ * On hold fire / return fire (brain +0x398 bits 10-11) a player's man is left alone as with 0: a hidden squad stays hidden. */
 static int ad_player_skip(const uint8_t *ent)
 {
-    if (cfg_ad_player) return 0;
     const uint8_t *br = *(const uint8_t *const *)(ent + 0xDC8);
-    return br && (br[0x398] & 3) == 1;
+    if (!br || (br[0x398] & 3) != 1) return 0;
+    return !cfg_ad_player || (*(const uint32_t *)(br + 0x398) >> 10 & 3) != 0;
 }
 static float cfg_ad_dist = 100.0f;
 static uint32_t cfg_ad_hold = 3000;
@@ -327,6 +329,16 @@ static int g_vreflines;
 static int   cfg_weapon_attack = WEAPON_ATTACK_DEFAULT;  /* gem_melee 0.1.41-g8 [Charge] WeaponAttack: 1 = a unit with its melee weapon in hand gets the attack order (eAttack) on an
                                       * enemy human too - it strikes with the weapon - instead of eFight, the engine's hand fight (the blow). 0 = eFight as before */
 static uint32_t st_weapon_attack;
+/* gem_melee 0.1.50 (Alex, Dec 25 2026: "In order to retain engine behavior could we change the fight distance and attack order at close
+ * range to just call eattack with a melee weapon instead"). See cs_fight. */
+#ifdef MS_TEST
+static int   cfg_no_blow = 0, cfg_cs_on = 0;   /* the offline tests keep the old orders unless a test sets them */
+#else
+static int   cfg_no_blow = 1, cfg_cs_on = 1;   /* [Charge] NoBlow, [CloseSwitch] Enabled */
+#endif
+static float cfg_cs_dist = 100.0f;             /* [CloseSwitch] Distance, world units */
+static uint32_t cfg_cs_keep = 4000;            /* [CloseSwitch] KeepMs */
+static uint32_t st_cs_call, st_cs_go, st_cs_draw, st_cs_no, st_cs_none, st_cs_rng, st_cs_atk, st_no_blow; static int g_cslines;
 /* gem_melee 0.1.49 [Stare] (Alex, Dec 21 2026: stance marines "bull charge towards an enemy unit and then stare into their soul for
  * multiple seconds"). eFight walks the unit to 45 units and asks the blow picker; with no blow (a squadmate or a prop on the ray, a bad
  * angle, ...) it orders the walk to 45 again, which is over at once, and asks again: nothing moves or turns the unit and the order never
@@ -399,6 +411,18 @@ typedef struct {
     uint32_t gun_ms;          /* 0.7.26: last ranged re-draw order */
     int blind_ord;            /* 0.7.26: the blind draw replaced an attack order on that enemy (given back if no melee weapon shows) */
     uint32_t fr_ms;           /* 0.7.24: last poll that found an enemy in fight range (or the unit fighting) */
+    uint32_t cs_ms;           /* 0.1.50: the engine's close switch gave this unit its attack order (0 = never) */
+    char last_gun[72];        /* 0.1.50: name words of the last gun the order poll saw in his hand */
+    uint32_t last_gun_ms;
+    const uint8_t *cs_tgt;    /* 0.1.51: the enemy of that close switch, and his entity id */
+    uint32_t cs_id;
+    uint32_t nr_until;        /* 0.1.53: [Stare] found no way to swing: until then he uses his gun on everyone (gave_up) */
+    uint32_t gb_ms;           /* 0.1.52: he is to get his gun back in place of the dll's own order, at the next scan (gunback_flush) */
+    uint32_t seat_ms, seat_last;   /* 0.1.57: knife at a seated man refused since / last time */
+    const void *wo; uint32_t wo_ms; float wx, wy; int wo_n;   /* 0.1.57: on_his_way: his front order, and when and where he last moved; 0.1.58: log lines given for it */
+    uint32_t wp_ms; int wp_r;                        /* 0.1.58: on_way_pick: tick + 1 and answer */
+    int nr_n;                 /* 0.1.57: gave up that often in a row without a blow in between */
+    int gb_try;               /* 0.1.56: ranged_back asked for that once: no scan came by, the next one is appended */
 } unit_t;
 #define NUNIT 1024                          /* 0.1.42: was 512 */
 static unit_t g_unit[NUNIT];
@@ -490,6 +514,15 @@ static struct { const uint8_t *unit; const void *tb, *te; uint32_t clk; int mm; 
 static volatile LONG st_nomm, st_mmc_hit;             /* melee candidates refused to units that may not melee; cache hits */
 static int g_nmlines, g_nm_ref;                       /* g_nm_ref: the last ms_decide REJECT was a no-melee refusal (own log line) */
 static int cfg_am_ai = 0;                  /* gem_melee 0.1.25: [MeleeStance] AutoMeleeAI */
+static int mm_tags(const uint8_t *ent);
+/* 0.1.54: a human player's man who may melee only to defend himself ([AutoDraw] PlayerUnits=1): not in the stance, no AutoMeleeTag, free
+ * to fire. Blade against men (and fauna) inside [AutoDraw] Distance only: no vehicle, no charge from further off. */
+static int pl_defend(const uint8_t *ent)
+{
+    if (!n_amtag || !cfg_ad_on || !cfg_ad_player) return 0;
+    const uint8_t *br = *(const uint8_t *const *)(ent + 0xDC8);
+    return br && (br[0x398] & 3) == 1 && !ad_player_skip(ent) && !mm_tags(ent);
+}
 static int may_melee(const uint8_t *ent)
 {
     if (!n_amtag) return 1;
@@ -497,6 +530,10 @@ static int may_melee(const uint8_t *ent)
         const uint8_t *br = *(const uint8_t *const *)(ent + 0xDC8);
         if (!br || (br[0x398] & 3) != 1) return 1;                             /* a human player's unit keeps the tag rule */
     }
+    return mm_tags(ent) || pl_defend(ent);
+}
+static int mm_tags(const uint8_t *ent)                                          /* melee stance or an AutoMeleeTag */
+{
     uint32_t stamp = g_clock ? *g_clock + 1 : 0;
     const void *tb = *(const void *const *)(ent + cfg_enttags), *te = *(const void *const *)(ent + cfg_enttags + 8);
     uint32_t h = (uint32_t)(((uintptr_t)ent >> 4) * 2654435761u) % NMMC;
@@ -505,6 +542,7 @@ static int may_melee(const uint8_t *ent)
     if (stamp) { g_mmc[h].unit = ent; g_mmc[h].tb = tb; g_mmc[h].te = te; g_mmc[h].clk = stamp; g_mmc[h].mm = r; }
     return r;
 }
+static int on_his_way(const uint8_t *u), on_way_pick(const uint8_t *u), gun_silent(unit_t *g, uint32_t n), g_gunwait; static uint32_t st_way_pick;   /* 0.1.58 */
 static void nomm_refused(const uint8_t *ctx, const char *where)
 {
     st_nomm++; g_nm_ref = 1;
@@ -650,22 +688,28 @@ static int in_manual(const uint8_t *ent)
  * not use this queue (eOutdoorsBattle keeps its own), so an eAttack / eAttackBasic / eFight at the front that the dll did
  * not add came from the player (or a script command). Target ref at order+0x40: type +0x48 (1 = entity), entity +0x58. */
 static void **g_vt_attack, **g_vt_attackb, **g_vt_fight;
-#define NMINE 256                           /* 0.7.39: was 64; 250 charging units pushed live orders out of the ring */
+#define NMINE 2048                          /* 0.7.39: was 64; 0.1.57: was 256, one ring: now 512 buckets of 4 by order address, emptied by mine_purge */
+#define MBKT 4
 /* orders the dll added (charge), newest overwrite oldest. 0.1.43: with class and unit: the address alone took a player's order
  * that was made where an old one of the dll's had been freed for the dll's own */
-typedef struct { const void *o; void **vt; const void *unit; } mine_t;
+typedef struct { const void *o; void **vt; const void *unit; uint32_t ms, seen; } mine_t;   /* seen: last poll that found it in the queue */
 static mine_t g_mine[NMINE];
 static int g_mine_i, g_vlines;
+static uint32_t mine_h(const void *o) { return (uint32_t)(((uint64_t)((uintptr_t)o >> 4) * 0x9E3779B97F4A7C15ull) >> 55) * MBKT; }   /* 0..511 */
 static void **order_vt(const void *o) { return (uintptr_t)o > 0xFFFF ? *(void **const *)o : NULL; }       /* read before the order is handed over */
 static void mine_add(const void *unit, const void *o, void **vt)
 {
     if (!o) return;
-    g_mine[g_mine_i].o = o; g_mine[g_mine_i].vt = vt; g_mine[g_mine_i].unit = unit;
-    g_mine_i = (g_mine_i + 1) % NMINE;
+    mine_t *b = &g_mine[mine_h(o)]; int k = -1;
+    for (int i = 0; i < MBKT && k < 0; i++) if (b[i].o == o || !b[i].o) k = i;
+    if (k < 0) { k = g_mine_i & (MBKT - 1); g_mine_i++; }
+    b[k].o = o; b[k].vt = vt; b[k].unit = unit; b[k].ms = b[k].seen = g_clock ? *g_clock : 0;
 }
 static int is_mine(const void *unit, const void *o)          /* o: an order in the unit's queue now */
 {
-    if (o) for (int i = 0; i < NMINE; i++) if (g_mine[i].o == o && g_mine[i].unit == unit && g_mine[i].vt == order_vt(o)) return 1;
+    if (!o) return 0;
+    const mine_t *b = &g_mine[mine_h(o)];
+    for (int i = 0; i < MBKT; i++) if (b[i].o == o && b[i].unit == unit && b[i].vt == order_vt(o)) return 1;
     return 0;
 }
 static void *front_order(const uint8_t *ent)
@@ -741,6 +785,70 @@ static uint32_t cfg_zerg_reorder = 700;    /* [Zerg] ReorderMs: how soon a repla
 static char cfg_zerg_tag[1][TLEN] = { "melee_infantry" };   /* [Zerg] Tag (empty = any AI unit holding melee, the 0.7.29 rule) */
 static volatile LONG st_zerg, st_zerg_reorder;
 static int g_zlines;
+/* 0.1.53: downed = the tag, or the engine's own state: the tag's event never fires for AI- and bot-owned men, so a downed bot (300-400 s on
+ * the ground) was a live enemy "in fight range" for every knife near him. The weapon hook's own refusal below still goes by the tag only. */
+static int is_down(const uint8_t *e)
+{
+    return cfg_down_on && (vec_has(e + cfg_enttags, cfg_downtag, 1) == 1 || ((e[0x30] & 0x04) && vs_down(e)));
+}
+static int gave_up(const uint8_t *u, uint32_t now);                              /* 0.1.53: body before enemy_within */
+/* 0.1.57 (test_knives_d, Dec 26 2026): close range was distance only. Two men with a solid wall between them, or one on a platform and one
+ * under it, both put the gun away: they ran round the wall out of cover, or stood there with the blade. Now one of the two must SEE the
+ * other (eSensor at actor+0xDD0, record lists +0x268 + k x 0x18, record +0x18 the unit, +0x10 bit 29 = in sight at the last update; the
+ * layout GEM ScriptExt {seen} reads) and they must stand on about the same level. An attacker from behind sees his man: that counts. */
+static int cfg_sight = 1;                    /* [AutoDraw] NeedSight */
+static float cfg_maxup = 40.0f;              /* [AutoDraw] MaxHeight: more than this apart in height AND steeper than 0.6 = another floor */
+static uint32_t st_nosight, st_nolevel, st_seatknife;
+static int g_reachlines, g_reachyes;
+static int rec_visible(const uint8_t *a, const uint8_t *b, uint32_t fl[2])      /* 1 = a sees b, 0 = not, -1 = a has no working sensor; fl = the record's two flag words */
+{
+    fl[0] = fl[1] = 0;
+    if (!(a[0x30] & 0x02)) return -1;
+    const uint8_t *s = *(const uint8_t *const *)(a + 0xDD0);
+    if ((uintptr_t)s < 0x10000 || s[0x18]) return -1;
+    for (int k = 0; k < 4; k++) {
+        const uint8_t *const *p = *(const uint8_t *const *const *)(s + 0x268 + k * 0x18), *const *e = *(const uint8_t *const *const *)(s + 0x270 + k * 0x18);
+        if (!p || e < p || e - p > 256) continue;
+        for (; p < e; p++) if (*p && *(const uint8_t *const *)(*p + 0x18) == b) {
+            fl[0] = *(const uint32_t *)(*p + 0x10); fl[1] = *(const uint32_t *)(*p + 0x14);
+            return (fl[0] >> 29) & 1;
+        }
+    }
+    return 0;
+}
+#define NREACH 1024
+static struct { const void *u, *t; uint32_t clk; int r; } g_rc[NREACH];         /* the answer of this quant: a pick asks once per ammo */
+static struct { const void *u, *t; int r; } g_rl[256];                          /* the answer last logged for the pair */
+static int can_reach0(const uint8_t *u, const uint8_t *t)
+{
+    float dx = *(const float *)(u + 0x74) - *(const float *)(t + 0x74), dy = *(const float *)(u + 0x78) - *(const float *)(t + 0x78),
+          dz = fabsf(*(const float *)(u + 0x7C) - *(const float *)(t + 0x7C)), d2 = dx * dx + dy * dy;
+    int lvl = cfg_maxup <= 0.0f || dz <= cfg_maxup || dz * dz <= 0.36f * d2, a = -2, b = -2, ok = lvl;
+    uint32_t fa[2] = { 0, 0 }, fb[2] = { 0, 0 };
+    if (lvl && cfg_sight) {
+        a = rec_visible(u, t, fa);
+        if (a != 1) { b = rec_visible(t, u, fb); ok = b == 1 || (a < 0 && b < 0); }
+    }
+    if (!lvl) st_nolevel++; else if (!ok) st_nosight++;
+    if (cfg_log && (ok ? g_reachyes < 40 : g_reachlines < 80)) {
+        uint32_t h = (uint32_t)(((uintptr_t)u >> 4) * 0x9E3779B1u ^ ((uintptr_t)t >> 4) * 0x85EBCA6Bu) >> 24;
+        if (g_rl[h].u != u || g_rl[h].t != t || g_rl[h].r != ok + 1) {
+            g_rl[h].u = u; g_rl[h].t = t; g_rl[h].r = ok + 1; if (ok) g_reachyes++; else g_reachlines++;
+            logf_("reach: [%u ms] unit %p and %p at %.0f, height %.0f: %s (sees him %d flags %08X %08X, is seen %d flags %08X %08X; -1 no sensor, -2 not asked)", now_ms(), (const void *)u, (const void *)t, sqrtf(d2), dz,
+                  ok ? "yes" : lvl ? "NO, not in sight" : "NO, another floor", a, fa[0], fa[1], b, fb[0], fb[1]);
+        }
+    }
+    return ok;
+}
+static int can_reach(const uint8_t *u, const uint8_t *t)
+{
+    if (!g_clock) return can_reach0(u, t);
+    uint32_t c = *g_clock, h = (uint32_t)(((uintptr_t)u >> 4) * 0x9E3779B1u ^ ((uintptr_t)t >> 4) * 0x85EBCA6Bu) >> 22;
+    if (g_rc[h].r && g_rc[h].u == u && g_rc[h].t == t && g_rc[h].clk == c) return g_rc[h].r - 1;
+    int k = can_reach0(u, t);
+    g_rc[h].u = u; g_rc[h].t = t; g_rc[h].clk = c; g_rc[h].r = k + 1;
+    return k;
+}
 static int zerg_unit(const uint8_t *ent, const uint8_t *ti)
 {
     if (!cfg_zerg_on || !ent || !ti || !(ent[0x30] & 0x04)) return 0;
@@ -778,6 +886,12 @@ static int player_owned(const uint8_t *ent)
 static int charging_infantry(const uint8_t *ent);   /* defined after the charge tables */
 
 /* what to do with this candidate: PASS (vanilla), REJECT (not melee, unit in stance), MELEE (melee ammo, unit in stance) */
+static float ti_dist2(const uint8_t *ent, const uint8_t *ti)                   /* 0.1.54: to where the sensor record has the enemy, squared */
+{
+    float dx = *(const float *)(ent + 0x74) - *(const float *)(ti + 0x28), dy = *(const float *)(ent + 0x78) - *(const float *)(ti + 0x2C),
+          dz = *(const float *)(ent + 0x7C) - *(const float *)(ti + 0x30);
+    return dx * dx + dy * dy + dz * dz;
+}
 static int ms_decide(const uint8_t *ctx)
 {
     g_nm_ref = 0;
@@ -796,6 +910,11 @@ static int ms_decide(const uint8_t *ctx)
         nomm_refused(ctx, "");
         return REJECT;
     }
+    unit_t *way = NULL;                                                         /* 0.1.58: a player's man on his way, no blade in hand: guns are his again at once (a draw or a probe begun before the click held them) */
+    if (!ts && pl_defend(ent) && vec_has(ent + cfg_enttags, g_ctagl, 1) != 1 && on_way_pick(ent)) {
+        way = unit_of(ent, 1); way->probe_ms = 0;
+        if (way->ad_until) { way->ad_until = 0; way->ad_draw_ms = 0; }
+    }
     if (m) {
         if (cfg_log && g_seenlines < 60 && !carries_melee(ent)) {                /* 0.7.15: first melee offer per unit (auto-draw arms on it) */
             g_seenlines++;
@@ -804,11 +923,30 @@ static int ms_decide(const uint8_t *ctx)
         }
         melee_seen(ent);                                                        /* any human: carried-melee record (auto-draw) */
         melee_known(ent);                                                       /* 0.7.18: long memory */
+        if (way && (way->gun[0] || way->last_gun[0]) && !gun_silent(way, now_ms())) { st_way_pick++; return REJECT; }   /* 0.1.58: the move first; no gun, or none picked for 10 s: the knife */
+        if (!ts && pl_defend(ent)) {                                            /* 0.1.54: a player's man outside the stance: the blade for men inside fight range only */
+            const uint8_t *di = *(const uint8_t *const *)(ctx + 0x10), *dt = di ? *(const uint8_t *const *)(di + 0x18) : NULL;
+            float dr = dt ? ad_dist_for(dt) * (cfg_leave > 1.0f ? cfg_leave : 1.0f) : 0.0f;
+            if (!dt || (!(dt[0x30] & 0x04) && !is_fauna(dt)) || ti_dist2(ent, di) > dr * dr || !can_reach(ent, dt)) { nomm_refused(ctx, ", a player's man defends himself in fight range only"); return REJECT; }
+        }
+    }
+    if (!ts) {                                                                  /* 0.1.53: he gave up on the blade: no melee pick against men (the knife row stands above the melta's in ammo.set), guns are the engine's */
+        const uint8_t *gi = *(const uint8_t *const *)(ctx + 0x10), *gt = gi ? *(const uint8_t *const *)(gi + 0x18) : NULL;
+        if (gt && (gt[0x30] & 0x04) && gave_up(ent, now_ms()) && !is_fauna(gt)) return m ? REJECT : PASS;
+        if (m && gt && (gt[0x30] & 0x04) && linked_raw(gt)) {                    /* 0.1.57: the engine's own pick: a knife at a man in a bunker or on a gun (they stood under the windows and were shot). He has a gun: that one */
+            unit_t *gs = unit_of(ent, 0); uint32_t sn = now_ms();
+            if (gs && (gs->gun[0] || gs->last_gun[0]) && !gun_silent(gs, sn)) { st_seatknife++; return REJECT; }   /* 10 s without any gun pick: his gun is empty, the knife then */
+        }
     }
     if (!ts && zerg_unit(ent, *(const uint8_t *const *)(ctx + 0x10))) {         /* 0.7.29: AI melee holder, enemy human within 80 m */
         st_zerg++;
         if (cfg_log && g_zlines < 40) { g_zlines++; logf_("zerg: [%u ms] unit %p holds melee, enemy %p within %.0f: treated as melee stance (picks %ld)", now_ms(), (const void *)ent, *(void *const *)(*(const uint8_t *const *)(ctx + 0x10) + 0x18), cfg_zerg_dist, (long)st_zerg); }
         return m ? MELEE : REJECT;
+    }
+    if (!ts && m) {                                                             /* 0.1.57: a man with a gun: no knife for an enemy near by whom he cannot get at (wall, other floor) */
+        const uint8_t *wi = *(const uint8_t *const *)(ctx + 0x10), *wt = wi ? *(const uint8_t *const *)(wi + 0x18) : NULL;
+        const unit_t *ws = unit_of(ent, 0); float wr = (wt ? ad_dist_for(wt) : 0.0f) * (cfg_leave > 1.0f ? cfg_leave : 1.0f);
+        if (wt && ((wt[0x30] & 0x04) || is_fauna(wt)) && ws && (ws->gun[0] || ws->last_gun[0]) && ti_dist2(ent, wi) <= wr * wr && !can_reach(ent, wt)) return REJECT;
     }
     if (cfg_veh_on && m) {                                                      /* hand melee against a vehicle */
         const uint8_t *ti = *(const uint8_t *const *)(ctx + 0x10);
@@ -889,8 +1027,8 @@ typedef struct {
     uint32_t vchk_ms, adj_until; float vux, vuy; const void *adj_tgt;   /* 0.7.3: hull-contact sample vs a vehicle, and the "pressed against it" window */
     const void *otgt; int ogo;               /* 0.7.17: last logged order-path pick (enemy, decision + 1) */
     int pl;                                  /* 0.7.39: this target is the one the player ordered: no switch to another enemy while it lives */
-    uint32_t nolead_ms, nosmooth_ms, sm_ms, wait_ms, defer_ms; float lead_s; void *run_order; int hold_why, hold_st; void *last_o, *own[16]; int own_n; uint32_t rdefer_ms;   /* gem_melee S24 / S25 (0.1.6: last_o / own[] = the newest order the dll added to this unit and the orders of the chain it is on, rdefer_ms = an order that replaces is kept for a scan; 0.1.5: hold_why / hold_st = what set nosmooth_ms, an SW_ code, and the order's state then; log only): last stall re-order (runs unled for LEAD_STALL_MS after it); last impossible in-place re-aim; last in-place re-aim; a run order seen planning; the lead time the running order was aimed with, s; the run order this unit was given last */
-    uint32_t sg_ms, sg_poll, sg_rest, sg_fix, pk_ms; float sg_x, sg_y; int sg_n, pk_why; const void *pk_by; const void *sg_vt; int sg_veh; float vreach;   /* 0.1.49: the vehicle sg_* speak of, a step at it is out, the blade's range */   /* 0.1.49 [Stare]: still since / last look / resting since / last
+    uint32_t nolead_ms, nosmooth_ms, sm_ms, wait_ms, defer_ms; float lead_s; void *run_order; int hold_why, hold_st; void *last_o, *own[16]; int own_n; uint32_t rdefer_ms; const void *up_o; uint32_t up_ms;   /* 0.1.55 */   /* gem_melee S24 / S25 (0.1.6: last_o / own[] = the newest order the dll added to this unit and the orders of the chain it is on, rdefer_ms = an order that replaces is kept for a scan; 0.1.5: hold_why / hold_st = what set nosmooth_ms, an SW_ code, and the order's state then; log only): last stall re-order (runs unled for LEAD_STALL_MS after it); last impossible in-place re-aim; last in-place re-aim; a run order seen planning; the lead time the running order was aimed with, s; the run order this unit was given last */
+    uint32_t sg_ms, sg_poll, sg_rest, sg_fix, pk_ms; float sg_x, sg_y; int sg_n, pk_why; const void *pk_by; const void *sg_vt, *sg_last; int sg_veh; float vreach;   /* 0.1.49: the vehicle sg_* speak of, a step at it is out, the blade's range */   /* 0.1.49 [Stare]: still since / last look / resting since / last
                                               * recovery, where it stood, recoveries in a row; the last blow pick (BlowProbe=1): why there was no blow, what was on the ray */
     __attribute__((aligned(16))) uint8_t tref[REFSZ];
 } last_t;
@@ -1090,7 +1228,7 @@ static void last_reset(last_t *l, const void *unit)
     l->otgt = NULL; l->ogo = 0;                                                     /* 0.7.17 */
     l->nolead_ms = l->nosmooth_ms = l->sm_ms = l->wait_ms = l->defer_ms = 0; l->lead_s = 0.0f; l->run_order = NULL; l->hold_why = l->hold_st = 0; l->last_o = NULL; l->own_n = 0; l->rdefer_ms = 0;   /* gem_melee S24 / S25 */
     l->vchk_ms = 0; l->adj_until = 0; l->vux = l->vuy = 0; l->adj_tgt = NULL;
-    l->sg_ms = l->sg_poll = l->sg_rest = l->sg_fix = l->pk_ms = 0; l->sg_x = l->sg_y = 0; l->sg_n = l->pk_why = 0; l->pk_by = NULL; l->sg_vt = NULL; l->sg_veh = 0; l->vreach = 0.0f;   /* 0.1.49 */
+    l->sg_ms = l->sg_poll = l->sg_rest = l->sg_fix = l->pk_ms = 0; l->sg_x = l->sg_y = 0; l->sg_n = l->pk_why = 0; l->pk_by = NULL; l->sg_vt = l->sg_last = NULL; l->sg_veh = 0; l->vreach = 0.0f;   /* 0.1.49 */
 }
 static last_t *last_of(const void *unit, int make)
 {
@@ -1266,7 +1404,7 @@ static int smooth_can(uint8_t *unit, const uint8_t *tgt, uint32_t now)
 {
     last_t *l = last_of(unit, 0);
     if (!l || l->phase != 1 || !l->has_ref || ref_ent(l->tref) != (const void *)tgt || !g_mkmove) return 0;
-    if (cfg_down_on && vec_has(unit + cfg_enttags, cfg_downtag, 1) == 1) return 0;
+    if (is_down(unit)) return 0;
     return smooth_front(unit, l, now) != NULL;
 }
 /* 1 = the running order took the new goal; -1 = not now (it is not moving yet, or it refused: the old limits for a while); 0 = give a new order */
@@ -1274,7 +1412,7 @@ static int smooth_reaim(uint8_t *unit, const uint8_t *tgt, const float xy[2], ui
 {
     last_t *l = last_of(unit, 0);
     if (!l || l->phase != 1 || !l->has_ref || ref_ent(l->tref) != (const void *)tgt || !g_mkmove) return 0;   /* not the re-aim of a run at this enemy */
-    if (cfg_down_on && vec_has(unit + cfg_enttags, cfg_downtag, 1) == 1) return 0;                              /* downed: nothing of its orders is touched (AddOrder refuses it) */
+    if (is_down(unit)) return 0;                              /* downed: nothing of its orders is touched (AddOrder refuses it) */
     uint8_t *fo = smooth_front(unit, l, now);
     if (!fo) return 0;
     int st = *(const int32_t *)(fo + 0x3C);
@@ -1311,7 +1449,7 @@ static int smooth_why(const pend_t *p, uint32_t now, swhy_t *w)
     w->age = (uint32_t)(now - l->ms);
     if (p->stalled) return w->why = SW_STALL;
     if (!g_mkmove || !cfg_smooth || g_smooth < 0) return w->why = SW_OFF;
-    if (cfg_down_on && vec_has(p->unit + cfg_enttags, cfg_downtag, 1) == 1) return w->why = SW_DOWN;
+    if (is_down(p->unit)) return w->why = SW_DOWN;
     if (!l->run_order) return w->why = SW_NORUN;
     if (l->nosmooth_ms && (uint32_t)(now - l->nosmooth_ms) < SMOOTH_HOLD_MS) {
         w->hold_why = l->hold_why; w->hold_st = l->hold_st; w->hold_age = (uint32_t)(now - l->nosmooth_ms);
@@ -1404,6 +1542,22 @@ static int front_kind(const uint8_t *ent, last_t *l)
     }
     return mine ? (atk ? 2 : 1) : (shoot ? 5 : atk ? 3 : 4);  /* 0.1.20: 5 = someone else's eAttack: a stance unit cannot shoot, so that order never ends and the dll's order takes its place */
 }
+/* 0.1.55 (test_knives, Dec 25 2026: six prone Blood Pact crawled up to their men, knife in hand, and never struck: 30 stares): the engine
+ * has no melee attack from the ground. A man lying down gets the engine's own stand-up order, eMovementChange(0 stand, -1 pace as it is,
+ * wait), in front of the dll's attack order; a run order stands him up with its own movement change. The posture (0 stand, 1 lie, 2 squat,
+ * 3 swim) is read where the engine reads it for that same order (find_pose). */
+static uint32_t g_pose_off, g_pose_fld;        /* human -> posture state pointer, posture field in it; 0 = not found: nobody is stood up */
+static uint32_t st_up, st_up_wait; static int g_uplines;
+static int pose_of(const uint8_t *u)
+{
+    if (!g_pose_off || !readable(u + g_pose_off, 8)) return -1;
+    const uint8_t *s = *(const uint8_t *const *)(u + g_pose_off);
+    return s && readable(s + g_pose_fld, 4) ? *(const int32_t *)(s + g_pose_fld) : -1;
+}
+static int rising(const uint8_t *u, const last_t *l, uint32_t now)        /* the dll's stand-up order is still in front */
+{
+    return l && l->up_o && (uint32_t)(now - l->up_ms) < 2500 && front_order(u) == l->up_o;
+}
 /* the charge order of p is not given: one order of the dll already waits behind the order in front (why = its front_kind, 2..4) */
 static void sw_skip(const pend_t *p, int why, uint32_t now)
 {
@@ -1414,6 +1568,113 @@ static void sw_skip(const pend_t *p, int why, uint32_t now)
     const char *nm = fo ? vt_name(*(void **const *)fo) : NULL;
     logf_("charge: [%u ms] unit %p -> enemy %p at %.0f: no order, one of the dll's already waits behind %s (%s)", now, (void *)p->unit, (void *)p->tgt, p->dist,
           why == 2 ? "its own fight order" : why == 1 ? "its own run order (no scan came by to replace it)" : "the order in front", nm ? nm : fo ? "class unknown" : "none");
+}
+/* 0.1.56 (test_knives_a, Dec 26 2026: men ordered away got a fight order behind the move order and ran back to the fight from 19 m, knife
+ * in hand): 1 = somebody else's move order is in front (its movement change comes first). No fight order is put behind it: an enemy who is
+ * still in range when he gets there is found by the next poll. */
+static uint32_t st_mv_skip, st_gb_own; static int g_gblines;
+static int is_move_name(const char *nm)
+{
+    static const char *const mv[] = { "eAdvance", "eMoveTask", "eMove", "eMoveSmooth", "eMoveToCover", "eMoveToPlace", "eCoverMove", "eBoard", "eBindForBoard", "eMovementChange" };
+    if (strncmp(nm, ".?AU", 4)) return 0;
+    for (unsigned i = 0; i < sizeof mv / sizeof *mv; i++) { size_t k = strlen(mv[i]); if (!strncmp(nm + 4, mv[i], k) && nm[4 + k] == '@') return 1; }
+    return 0;
+}
+static int moving_on(const uint8_t *u)
+{
+    const uint8_t *fo = (const uint8_t *)front_order(u);
+    if (!fo || is_mine(u, fo)) return 0;
+    const char *nm = vt_name(*(void **const *)fo);
+    if (!nm) return 0;
+    if (!strcmp(nm, ".?AUeAdvance@Order@@") || !strcmp(nm, ".?AUeMoveTask@Order@@") || !strcmp(nm, ".?AUeMovementChange@Order@@")) return 1;
+    if (!player_owned(u) || tag_stance(u)) return 0;
+    /* 0.1.57: a player's man: also on his way to cover, a place, a seat; and the men who follow their leader (the move sits inside an eComplexOrder: its own order deque at +0x30) */
+    if (!strcmp(nm, ".?AVeComplexOrder@@")) {
+        if (!readable(fo + 0x30, 0x20)) return 0;
+        void **const *map = *(void **const *const *)(fo + 0x30); uint64_t ms = *(const uint64_t *)(fo + 0x38), off = *(const uint64_t *)(fo + 0x40), n = *(const uint64_t *)(fo + 0x48);
+        if (!map || !n || n > 64 || !ms || (ms & (ms - 1)) || ms > 0x10000) return 0;
+        void **blk = map[(off >> 1) & (ms - 1)]; const uint8_t *c = blk ? (const uint8_t *)blk[off & 1] : NULL;
+        nm = c && readable(c, 8) ? vt_name(*(void **const *)c) : NULL;
+        if (!nm) return 0;
+    }
+    return is_move_name(nm);
+}
+/* a player's man outside the stance with a move order: he finishes the move first, also while he stops and shoots on the way (Alex,
+ * Dec 26 2026: no knife that costs him the rest of the move; 0.1.57 let him draw after a second on the spot). The engine takes the
+ * order away when he is there: then he defends himself. His own order counts also while an order of the engine's (grenade) is on top.
+ * In a squad the leader has the click order and the others follow him without an order of their own: such a man is on his way as long
+ * as the leader's move runs or he is not at his own place yet (brain +0x138 / +0x13C). Follower = the engine's own test (game exe+0x962C6A and +0x91B310, the same in editor and server): brain
+ * +0x39C bit 0x200, squad brain +0x100, its leader +0xA8, not he himself. Any other move (the engine's battle moves) counts for a
+ * second on the spot, as in 0.1.57. "way:" lines = he stands on such an order with a target. */
+static const uint8_t *own_move(const uint8_t *u)                                /* the move order his own queue (whatever is on top of it) begins with, not the dll's; getting out of a seat or ending an animation may stand before it */
+{
+    const uint8_t *b = *(const uint8_t *const *)(u + 0xDC8);
+    if (!b) return NULL;
+    int32_t n = *(const int32_t *)(b + 0x88);
+    uint64_t off = *(const uint64_t *)(b + 0x80), ms = *(const uint64_t *)(b + 0x78);
+    void **const *map = *(void **const *const *)(b + 0x70);
+    if (n <= 0 || n > 64 || !map || !ms || (ms & (ms - 1)) || ms > 0x100000) return NULL;
+    for (int32_t i = 0; i < n && i < 3; i++) {
+        void **blk = map[((off + (uint64_t)i) >> 1) & (ms - 1)];
+        const uint8_t *o = blk ? (const uint8_t *)blk[(off + (uint64_t)i) & 1] : NULL;
+        const char *nm = o && !is_mine(u, o) ? vt_name(*(void **const *)o) : NULL;
+        if (!nm) return NULL;
+        if (is_move_name(nm)) return o;
+        if (strcmp(nm, ".?AUeLeave@Order@@") && strcmp(nm, ".?AUePlayAnimation@Order@@")) return NULL;
+    }
+    return NULL;
+}
+#define PLACE_DIST 60.0f                                                       /* 3 m */
+static int follows_moving(const uint8_t *u)
+{
+    const uint8_t *b = *(const uint8_t *const *)(u + 0xDC8);
+    if (!b || !(*(const uint32_t *)(b + 0x39C) & 0x200)) return 0;
+    const uint8_t *q = *(const uint8_t *const *)(b + 0x100);
+    if (!q || !readable(q + 0xA8, 8)) return 0;
+    const uint8_t *l = *(const uint8_t *const *)(q + 0xA8);
+    if (!l || l == u || !readable(l, 0xDD0) || !(l[0x30] & 0x02) || l[0xDA8] != u[0xDA8]) return 0;
+    float dx = *(const float *)(u + 0x74) - *(const float *)(b + 0x138), dy = *(const float *)(u + 0x78) - *(const float *)(b + 0x13C);
+    if (dx * dx + dy * dy > PLACE_DIST * PLACE_DIST) return 1;                  /* the leader may be there: he is not */
+    const uint8_t *lb = *(const uint8_t *const *)(l + 0xDC8);
+    return lb && readable(lb, 0x3A0) && own_move(l);
+}
+static uint32_t st_way, st_way_follow; static int g_waylines;
+static int on_his_way(const uint8_t *u)
+{
+    if (!player_owned(u) || tag_stance(u)) return 0;
+    const uint8_t *own = own_move(u); int fol = !own && follows_moving(u);
+    if (!own && !fol && !moving_on(u)) return 0;
+    unit_t *s = unit_of(u, 1); uint32_t now = now_ms(); const uint8_t *fo = own ? own : (const uint8_t *)front_order(u);
+    float x = *(const float *)(u + 0x74), y = *(const float *)(u + 0x78), dx = x - s->wx, dy = y - s->wy;
+    if (!fo) return fol;                                                        /* a follower between two follow orders */
+    if (s->wo != fo || dx * dx + dy * dy > 64.0f) { s->wo = fo; s->wo_ms = now; s->wx = x; s->wy = y; s->wo_n = 0; return 1; }
+    static const uint32_t at[] = { 1000, 5000, 15000, 40000 }; uint32_t st = now - s->wo_ms;
+    int r = own || fol || st < 1000;
+    if (s->wo_n < 4 && st >= at[s->wo_n]) {
+        while (s->wo_n < 4 && st >= at[s->wo_n]) s->wo_n++;
+        if (r) { st_way++; st_way_follow += fol; }
+        if (cfg_log && g_waylines < 80) {
+            const char *nm = vt_name(*(void **const *)fo); float gd = -1.0f; g_waylines++;
+            if (nm && !strcmp(nm, ".?AUeAdvance@Order@@") && readable(fo + 0x5C, 8)) { float gx = *(const float *)(fo + 0x5C) - x, gy = *(const float *)(fo + 0x60) - y; gd = sqrtf(gx * gx + gy * gy); }
+            logf_("way: [%u ms] unit %p stands for %u ms, %s (%s, goal %.0f away): %s (%u)", now, (const void *)u, st, own ? "his own move order" : fol ? "his leader's move runs" : "a move of the engine's",
+                  nm ? nm : "?", gd, r ? "no knife, the move comes first" : "he may draw", st_way);
+        }
+    }
+    return r;
+}
+static int on_way_pick(const uint8_t *u)                                        /* for the weapon pick: asked once per unit and tick, a pick looks at many rows */
+{
+    unit_t *s = unit_of(u, 1); uint32_t now = now_ms();
+    if (s->wp_ms != now + 1) { s->wp_r = (own_move(u) || follows_moving(u)) && on_his_way(u); s->wp_ms = now + 1; }   /* a move of the engine's: the draw waits (scan_note), the pick stays the engine's */
+    return s->wp_r;
+}
+/* 0.1.57 seated men, 0.1.58 on his way: 1 = the knife was refused for 10 s and no gun was picked in between: his gun is empty or gone */
+static int g_gunwait;
+static int gun_silent(unit_t *g, uint32_t n)
+{
+    if (!g->seat_ms || (uint32_t)(n - g->seat_last) > 5000) g->seat_ms = n ? n : 1;
+    g->seat_last = n; g_gunwait = 1;
+    return (uint32_t)(n - g->seat_ms) >= 10000;
 }
 /* 0.1.7: the stance is switched off: 5 = the order given now cancels the queue first, because an order of the dll's is still in it
  * (0.1.8: also when someone else's order is in front of it; what the unit was doing ends with the stance) */
@@ -1519,6 +1780,9 @@ static int stare_busy(const uint8_t *u, const uint8_t *fo)       /* a blow is pl
 {
     return (fo && *(const uint32_t *)(fo + 0x38) == 3) || vec_has(u + cfg_enttags, cfg_stare_busy, n_stare_busy) == 1;
 }
+/* 0.1.50: the engine's close switch gave him the attack order within KeepMs */
+static int cs_has(const uint8_t *u, uint32_t now);                               /* body after known_note */
+static int gave_up(const uint8_t *u, uint32_t now);                              /* 0.1.53: body before enemy_within */
 static void charge_flush(const uint8_t *scanning)
 {
     uint32_t now = *g_clock;
@@ -1534,7 +1798,7 @@ static void charge_flush(const uint8_t *scanning)
         void *u = ref_ent(p->uref), *t = ref_ent(p->tref);
         if (u == p->unit && t == p->tgt && !is_linked(p->unit) && !in_manual(p->unit) && may_melee(p->unit) && !is_friend(p->unit, p->tgt, "order flush")
             && !vs_state(p->unit) && !((p->tgt[0x30] & 0x02) && (vs_state(p->tgt) & VS_DEAD))     /* gem_melee 0.1.41-g6: the unit takes no orders (dead / AddOrder's other state), or the enemy died since it was queued */
-            && !(cfg_down_on && vec_has(p->unit + cfg_enttags, cfg_downtag, 1) == 1)) {   /* 0.7.11: taken over since it was queued -> dropped (0.7.42: or may not melee any more; gem_melee 0.1.21: or is down, AddOrder refuses a downed unit) */
+            && !is_down(p->unit) && !((p->tgt[0x30] & 0x04) && is_down(p->tgt))) {   /* 0.1.57: nor at a man who went down since; 0.7.11: taken over since it was queued -> dropped (0.7.42: or may not melee any more; gem_melee 0.1.21: or is down, AddOrder refuses a downed unit) */
             /* a direct attack order fires whatever the unit HOLDS (it bypasses the ammo.set choice the stance filters),
              * so a unit whose melee weapon is not in hand yet (no charge tag, set by skin_weapon.inc for the held
              * melee weapon) gets a plain move order to the enemy instead; near it, the stance choice draws the melee
@@ -1551,6 +1815,8 @@ static void charge_flush(const uint8_t *scanning)
                 const uint8_t *fo_ = (const uint8_t *)front_order(p->unit);
                 if (noweap || stare_busy(p->unit, fight_order_of(fo_)) || (fo_ && front_kind(p->unit, last_of(p->unit, 1)) == 4)) { st_stare_drop++; goto pend_done; }
             }
+            if (rising(p->unit, last_of(p->unit, 0), now)) { st_up_wait++; goto pend_done; }   /* 0.1.55: the attack order waits behind it already */
+            int up = pose_of(p->unit) == 1;                             /* 0.1.55: prone */
             int mv = (g_uimove || g_mkmove) && close > 0 && p->dist > close && !(p->veh && p->stalled);
             if (p->step) { if (!(g_uimove || g_mkmove)) goto pend_done; mv = 1; xy[0] = p->sx; xy[1] = p->sy; }   /* 0.1.49 */
             float led = 0.0f, lspd = 0.0f; uint32_t lkept = 0; void *run_o = NULL; swhy_t sw; sw.why = SW_NONE; int repl = 0, waited = 0, late = 0; void *own_mc = NULL, *any_o = NULL;                    /* gem_melee S24: the run goes to where the enemy will be */
@@ -1584,6 +1850,8 @@ static void charge_flush(const uint8_t *scanning)
                     last_t *rl = last_of(p->unit, 1);
                     int fk = cfg_replace ? front_kind(p->unit, rl) : 0;
                     if (!p->force && fk >= 2 && fk != 5 && rl->last_o && front_order(p->unit) != rl->last_o) { sw_skip(p, fk, now); goto pend_done; }
+                    if (fk == 4 && (!mv || player_owned(p->unit)) && !p->force && !p->veh && !p->pl && moving_on(p->unit)) { st_mv_skip++; goto pend_done; }
+                    if (!p->force && on_his_way(p->unit)) { st_mv_skip++; goto pend_done; }   /* 0.1.58: nor at an Ogryn (veh) */   /* 0.1.56; 0.1.57: a player's man: no run order either (5 to 7.5 m) */
                     repl = fk == 1 || fk == 5 || (p->force && (fk == 2 || fk == 3)); late = fk;                 /* gem_melee 0.1.20; 0.1.49: a stuck fight order gives way */
                     if (repl && !g_flush_inquant) {
                         if (!waited) { if (!rl->rdefer_ms) rl->rdefer_ms = now ? now : 1; if ((uint32_t)(now - rl->rdefer_ms) < SMOOTH_DEFER_MS) { g_sm_defer++; continue; } }
@@ -1599,10 +1867,11 @@ static void charge_flush(const uint8_t *scanning)
                      * = the slow weapon-up walk, overriding any mode set before it. The double-click path of Action::e_move
                      * uses MakeMove = Order::eMoveTask (the AI's run order) instead, so that is the far charge now. */
                     if (g_mvchange && cfg_runmode >= 0) {
-                        void *mc = g_mvchange(-1, cfg_runmode, 0);
+                        void *mc = g_mvchange(up ? 0 : -1, cfg_runmode, (uint8_t)up);
                         void **mv_vt = order_vt(mc);
                         if (mc && g_addorder(p->unit, mc, params)) mine_add(p->unit, mc, mv_vt);   /* 0.7.29: ours too (zerg re-order test) */
                         if (mc) { params[0] = 1; own_mc = mc; }                    /* 0.1.6: the run order goes behind its own movement change */
+                        if (mc && up) { last_t *ul = last_of(p->unit, 1); ul->up_o = mc; ul->up_ms = now; st_up++; }
                     }
                     order = g_mkmove ? g_mkmove(xy, 0) : g_uimove(xy, 1);
                     if (order) *(uint16_t *)((uint8_t *)order + 0x18) = 4;   /* as Action::e_move does on every click move */
@@ -1613,6 +1882,14 @@ static void charge_flush(const uint8_t *scanning)
                      * engine's hand fight - the blow, one pair at a time. A unit that holds its melee weapon attacks with the weapon: the
                      * attack order, as against vehicles and fauna. It can still be the target of someone else's eFight. */
                     if (usefight && cfg_weapon_attack && !p->veh && vec_has(p->unit + cfg_enttags, g_ctagl, 1) == 1) { usefight = 0; st_weapon_attack++; }
+                    if (usefight && cfg_no_blow) { usefight = 0; st_no_blow++; }   /* 0.1.50: no hand fight for a man without the weapon either; guns are held off, so the attack order takes it out */
+                    if (up && g_mvchange) {                                      /* 0.1.55 */
+                        void *mc = g_mvchange(0, -1, 1);
+                        void **mv_vt = order_vt(mc);
+                        if (mc && g_addorder(p->unit, mc, params)) mine_add(p->unit, mc, mv_vt);
+                        if (mc) { last_t *ul = last_of(p->unit, 1); params[0] = 1; own_mc = mc; ul->up_o = mc; ul->up_ms = now; st_up++; }
+                        if (mc && cfg_log && g_uplines < 20) { g_uplines++; logf_("charge: [%u ms] unit %p lies prone: stands up before the attack order (%u so far)", now, (void *)p->unit, st_up); }
+                    }
                     order = usefight ? g_fight(p->tgt) : g_mkatk(p->tref, p->veh ? 1 : 0);   /* 0.7.1: vehicles get the double-click attack (flag -> order+0xC1) */
                     kind = usefight ? "melee" : (p->veh ? "attack-vehicle" : "attack"); phase = 2;
                 }
@@ -1706,14 +1983,14 @@ static void charge_note(const uint8_t *ctx, int inhand, int stance)
     const uint8_t *ammo = *(const uint8_t *const *)ctx;
     if (!ent || !ti || !ammo || !(ent[0x30] & 0x04) || is_linked(ent)) return;
     if (in_manual(ent)) return;                                /* 0.7.11: no charge orders for a unit under direct control */
-    if (cfg_down_on && vec_has(ent + cfg_enttags, cfg_downtag, 1) == 1) return;   /* gem_melee 0.1.21: the unit itself is down */
+    if (is_down(ent)) return;   /* gem_melee 0.1.21: the unit itself is down */
     uint8_t *tgt = *(uint8_t *const *)(ti + 0x18);
     if (!tgt || tgt == ent || !(tgt[0x30] & 0x02)) return;
     if (is_friend(ent, tgt, "charge")) return;               /* same owner player or (0.1.30) an ally: never charge a friend */
     if ((tgt[0x30] & 0x04) && linked_raw(tgt)) return;        /* 0.7.3: crew / passengers can't be fought, don't charge them */
     int veh = is_vehicle(tgt), ts = tag_stance(ent), stalled = 0;
     if (veh && !(cfg_veh_on && ts) && !is_fauna(tgt)) return;   /* vehicles: stance units only (ms_decide already applied infantry-first); 0.1.32: fauna as infantry */
-    if (cfg_down_on && vec_has(tgt + cfg_enttags, cfg_downtag, 1) == 1) return;   /* downed */
+    if (is_down(tgt)) return;   /* downed */
     if (ignored_target(tgt)) return;                           /* 0.7.40: IgnoreTargetTags (waiting call-ins, hidden units) are never charged */
     if (!stance && vec_has(ent + cfg_enttags, g_ctagl, 1) != 1) return;
     if (!stance && cfg_charge_inhand && !inhand) return;
@@ -1723,6 +2000,7 @@ static void charge_note(const uint8_t *ctx, int inhand, int stance)
     }
     if (vec_has(ammo + cfg_ammotags + TAGS_VEC, cfg_mtags, n_mtags) != 1) return;
     if (!ts && !may_melee(ent)) return;                        /* 0.7.42: no stance, no AutoMeleeTag: never charged */
+    if (!ts && gave_up(ent, *g_clock) && !is_fauna(tgt)) return;   /* 0.1.53 */
     float dx = *(const float *)(ent + 0x74) - *(const float *)(ti + 0x28);
     float dy = *(const float *)(ent + 0x78) - *(const float *)(ti + 0x2C);
     float dz = *(const float *)(ent + 0x7C) - *(const float *)(ti + 0x30);
@@ -1753,7 +2031,7 @@ static void charge_note(const uint8_t *ctx, int inhand, int stance)
             else if (lp->has_ref) pt = (const uint8_t *)ref_ent(lp->tref);
         }
         if (pt && pt != ent && (pt[0x30] & 0x02) && pt[0xDA8] != ent[0xDA8] && !((pt[0x30] & 0x04) && linked_raw(pt))
-            && !(cfg_down_on && vec_has(pt + cfg_enttags, cfg_downtag, 1) == 1)) {
+            && !is_down(pt)) {
             int pveh = is_vehicle(pt);
             if (!pveh || (cfg_veh_on && ts) || is_fauna(pt)) {
                 if (pt != tgt) {
@@ -1799,6 +2077,7 @@ static void charge_note(const uint8_t *ctx, int inhand, int stance)
             if (cfg_log && g_hlines < CLINES) { g_hlines++; logf_("held: [%u ms] unit %p melee weapon %s at %.0f", *g_clock, (void *)ent, h == 1 ? "IN HAND" : "PUT AWAY", d); }
         }
     }
+    if (!ts && d > ad_dist_for(tgt) && pl_defend(ent)) return;   /* 0.1.54: he defends himself, he does not charge */
     if (!ts) {                                                /* melee in hand through the auto-draw: fight what is close, no long charges */
         unit_t *us = unit_of(ent, 0);
         if (us && us->auto_drawn) {
@@ -1818,6 +2097,7 @@ static void charge_note(const uint8_t *ctx, int inhand, int stance)
             if (pc && pc != (const void *)tgt) return;
         }
         if (fight_wait(ent, fl, tgt, now)) return;           /* just ordered (or drawing) */
+        if (cs_has(ent, now)) return;                        /* 0.1.50: the engine's own close switch has him */
         st_fight_q++;
         goto queue;                                          /* flush: draw first if not in hand, else eFight (d < CloseDistance) */
     }
@@ -1958,6 +2238,9 @@ static int dpend_push(uint8_t *ent, unit_t *s, uint32_t now)
 
 static int g_rc_force;                     /* 0.7.24: reload_cancel ignores KeepTags (fight-range draws) */
 static int held_weapon_name(uint8_t *u, char *out, size_t cap);
+static int gun_for_back(uint8_t *u, char *out, size_t cap);
+static uint32_t st_gun_mem;            /* 0.1.50: draws that took the gun from the poll's note */
+static void gun_seen(uint8_t *u, uint32_t now);
 static const char *queue_info(const uint8_t *u, char *buf, size_t cap);
 static void autodraw_flush(const uint8_t *scanning)
 {
@@ -1967,11 +2250,12 @@ static void autodraw_flush(const uint8_t *scanning)
         if (!p->used || p->clock == now || p->unit == scanning) continue;
         void *u = ref_ent(p->uref);
         int done = 0;
+        if (u == p->unit && on_his_way(p->unit)) { unit_t *ws = unit_of(p->unit, 1); ws->ad_until = 0; ws->ad_draw_ms = 0; ref_free(p->uref); p->used = 0; continue; }   /* 0.1.57: sent away since: gun free again, a new draw at once when he is there */
         if (u == p->unit && !is_linked(p->unit) && !in_manual(p->unit) && vec_has(p->unit + cfg_enttags, g_ctagl, 1) != 1   /* still no melee in hand (0.7.11: not under direct control) */
             && may_melee(p->unit)) {                                                                                       /* 0.7.42: still allowed to melee */
             void *tags = melee_tags();
             unit_t *fs = unit_of(p->unit, 1);
-            { char gn[72]; if (held_weapon_name(p->unit, gn, sizeof gn)) memcpy(fs->gun, gn, sizeof fs->gun); }   /* 0.7.26 */
+            { char gn[72]; if (gun_for_back(p->unit, gn, sizeof gn)) memcpy(fs->gun, gn, sizeof fs->gun); }   /* 0.7.26; 0.1.50: or the last gun seen */
             g_rc_force = fs->fr_ms && (uint32_t)(now - fs->fr_ms) < 2000;   /* 0.7.24: fight range - heavy weapons give way too (Alex) */
             if (tags && g_takeitem) reload_cancel(p->unit);          /* 0.7.1 */
             g_rc_force = 0;
@@ -1979,9 +2263,9 @@ static void autodraw_flush(const uint8_t *scanning)
             uint32_t params[2] = { 1, *g_ordstamp };
             void *ok = o ? g_addorder(p->unit, o, params) : NULL;
             unit_t *s = unit_of(p->unit, 1);
-            if (ok) { st_ad_draw++; s->ad_draw_ms = now; s->auto_drawn = 1; }
+            if (ok) { st_ad_draw++; s->ad_draw_ms = now; s->auto_drawn = s->gun[0] || !cfg_zerg_tag[0][0] || vec_has(p->unit + cfg_enttags, cfg_zerg_tag, 1) != 1; }   /* 0.1.52: a [Zerg] man without a gun has nothing to go back to: he keeps his long charge */
             done = 1;
-            if (cfg_log && g_adlines < 40) { g_adlines++; char qi[160]; logf_("auto-draw: [%u ms] unit %p take-item order %s (auto draws %u, holds %u) | unit now has %s | gun to go back to: \"%s\"", now, (void *)p->unit, ok ? "added" : "REFUSED / no item tags", st_ad_draw, st_ad_hold, queue_info(p->unit, qi, sizeof qi), s->gun); }
+            if (cfg_log && g_adlines < 40) { g_adlines++; char qi[160]; logf_("auto-draw: [%u ms] unit %p take-item order %s (auto draws %u, holds %u) | unit now has %s | gun to go back to: \"%s\" (from memory so far: %u)", now, (void *)p->unit, ok ? "added" : "REFUSED / no item tags", st_ad_draw, st_ad_hold, queue_info(p->unit, qi, sizeof qi), s->gun, st_gun_mem); }
         }
         (void)done;
         ref_free(p->uref);
@@ -2004,19 +2288,19 @@ static void scan_note(const uint8_t *ctx)
     if (fa && is_friend(ent, tgt, "fauna scan")) return;
     if (!fa && linked_raw(tgt)) return;                                         /* 0.7.3: a gun's / vehicle's crew is not "infantry seen" (it kept stance units off cannons) */
     const float ad = fa ? cfg_ad_dist + cfg_fm_extra : cfg_ad_dist;
-    if (cfg_down_on && vec_has(tgt + cfg_enttags, cfg_downtag, 1) == 1) return;
+    if (is_down(tgt)) return;
     if (!may_melee(ent)) return;                                                /* 0.7.42: never probed, held or drawn for (infantry seen only feeds the stance vehicle rule) */
     float dx = *(const float *)(ent + 0x74) - *(const float *)(ti + 0x28);
     float dy = *(const float *)(ent + 0x78) - *(const float *)(ti + 0x2C);
     float dz = *(const float *)(ent + 0x7C) - *(const float *)(ti + 0x30);
     float d2 = dx * dx + dy * dy + dz * dz;
     uint32_t now = *g_clock;
+    if (!fa && gave_up(ent, now)) return;                                       /* 0.1.53 */
     int in_inf = cfg_veh_on && !fa && d2 <= cfg_inf_range * cfg_inf_range;
     int in_ad = cfg_ad_on && d2 <= ad * ad && has_melee(ent);   /* 0.7.18: long memory */
-    if (in_ad && !cfg_ad_player) {
-        const uint8_t *br = *(const uint8_t *const *)(ent + 0xDC8);
-        if (br && (br[0x398] & 3) == 1) in_ad = 0;
-    }
+    if (in_ad && on_his_way(ent)) in_ad = 0;   /* 0.1.57: a player's man on his way: the draw cancels every order he has */
+    if ((in_ad || (cfg_ad_on && !fa && d2 <= ad * ad && !has_melee(ent))) && !can_reach(ent, tgt)) return;   /* 0.1.57 */
+    if (in_ad && (ad_player_skip(ent) || (player_owned(ent) && tag_stance(ent)))) in_ad = 0;   /* 0.1.54: in the stance the draw is the toggle's, as with PlayerUnits=0 */
     /* gem_melee 0.1.41-g7: an enemy fauna in range counts as "an enemy in fight range" for the gun-back rule. The order poll
      * (order_poll: enemy_within, nearest hostile) lists humans only, so with a fauna in front of him a unit that had drawn its
      * melee weapon was told "nobody in fight range" in the same tick it got its attack order on the fauna, took the gun back,
@@ -2026,7 +2310,7 @@ static void scan_note(const uint8_t *ctx)
     if (fa && cfg_ad_on && has_melee(ent)) {
         unit_t *fs = unit_of(ent, 0);
         float fr = ad * ((cfg_leave > 1.0f && fs && fs->gun[0] && vec_has(ent + cfg_enttags, g_ctagl, 1) == 1) ? cfg_leave : 1.0f);
-        if (d2 <= fr * fr) { fs = unit_of(ent, 1); if (fs) { fs->fr_ms = now; st_fauna_fr++; } }
+        if (d2 <= fr * fr && can_reach(ent, tgt)) { fs = unit_of(ent, 1); if (fs) { fs->fr_ms = now; st_fauna_fr++; } }
     }
     if (cfg_log && cfg_ad_on && d2 <= ad * ad) {                               /* 0.7.15: enemy infantry in auto-draw range - log each state change */
         const uint8_t *br = *(const uint8_t *const *)(ent + 0xDC8);
@@ -2038,13 +2322,12 @@ static void scan_note(const uint8_t *ctx)
             logf_("adiag: [%u ms] unit %p enemy %p at %.0f (draw range %.0f): melee offered recently %d, melee in hand %d, player unit %d, stance %d -> %s",
                   now, (void *)ent, (const void *)tgt, sqrtf(d2), ad, st & 1, (st >> 1) & 1, (st >> 3) & 1, (st >> 4) & 1,
                   !(st & 1) ? "NO DRAW (engine never offered this unit's melee ammo in the last 20 s)"
-                  : (st & 2) ? "nothing to do (in hand)" : (st & 4) ? "draw" : "NO DRAW (PlayerUnits=0)");
+                  : (st & 2) ? "nothing to do (in hand)" : (st & 4) ? "draw" : "NO DRAW (PlayerUnits=0, hold fire or stance)");
         }
     }
     if (cfg_ad_on && cfg_probe_on && (cfg_probe_any || d2 <= ad * ad) && !has_melee(ent) && !tag_stance(ent)
         && vec_has(ent + cfg_enttags, g_ctagl, 1) != 1) {                       /* 0.7.16: enemy close (0.7.18: any enemy), melee unknown -> probe */
-        const uint8_t *br = *(const uint8_t *const *)(ent + 0xDC8);
-        if (cfg_ad_player || !(br && (br[0x398] & 3) == 1)) {
+        if (!ad_player_skip(ent) && !on_his_way(ent)) {
             unit_t *ps = unit_of(ent, 1);
             if (ps->probe_ms) {
                 uint32_t age = now - ps->probe_ms;
@@ -2179,6 +2462,7 @@ static int order_pick(const uint8_t *ctx, const uint8_t *ret)
     float d = sqrtf(dx * dx + dy * dy + dz * dz);
     if (d > (ofa ? cfg_ad_dist + cfg_fm_extra : cfg_ad_dist)) return 0;
     if (!may_melee(ent)) return 0;                                              /* 0.7.42: no probe / hold / fight order from an order's pick */
+    if (vec_has(ent + cfg_enttags, g_ctagl, 1) != 1 && !can_reach(ent, tgt)) return 0;   /* 0.1.57 */
     int po = explicit_target(ent) == tgt, st = tag_stance(ent), hv = holds_keep_weapon(ent);
     int go = order_goes_melee(ent, tgt, d, po, st, hv);
     last_t *l = last_of(ent, 1);
@@ -2260,10 +2544,25 @@ static void known_note(uint8_t *ent, uint32_t now)
     if (k->used) ref_free(k->ref);
     ref_make(k->ref, ent); k->unit = ent; k->ms = now; k->used = 1;
 }
+/* 0.1.50: he has the close switch's order (within KeepMs). 0.1.51: over when that enemy is gone, dead or down, so the next one gets his
+ * order at once. 0.1.52: that enemy is read only while the poll list's weak ref still names him: a deleted man keeps his id and
+ * reads as alive until his memory is used again. */
+static int cs_has(const uint8_t *u, uint32_t now)
+{
+    unit_t *s = cfg_cs_on ? unit_of(u, 0) : NULL;
+    if (!s || !s->cs_ms || (uint32_t)(now - s->cs_ms) >= cfg_cs_keep) return 0;
+    const uint8_t *t = NULL;
+    for (int i = 0; i < NKNOWN; i++)
+        if (g_known[i].used && g_known[i].unit == s->cs_tgt) { if (ref_ent(g_known[i].ref) == (const void *)s->cs_tgt) t = s->cs_tgt; break; }
+    if (t && readable(t, 0xDB0) && *(const uint32_t *)(t + 0xC0) == s->cs_id && !((t[0x30] & 0x02) && (vs_state(t) & VS_DEAD))
+        && !is_down(t)) return 1;
+    s->cs_ms = 0; s->cs_tgt = NULL;
+    return 0;
+}
 /* 0.7.22 wanted fights: the poll drew a melee weapon for a unit ordered onto an enemy in fight range; as soon as the weapon is
  * in hand the unit gets the fight order on that enemy, whatever became of the attack order meanwhile (the take-item order may
  * replace it). Weak refs; dropped after WANT_MS or when the unit / enemy is gone. */
-#define NWANT 32
+#define NWANT 256                         /* 0.1.57: was 32: the 33rd man ordered onto a far enemy lost his order */
 #define WANT_MS 12000
 typedef struct { __attribute__((aligned(16))) uint8_t uref[REFSZ]; __attribute__((aligned(16))) uint8_t tref[REFSZ];
                  uint8_t *unit, *tgt; uint32_t ms; int used, esc, kind; } want_t;   /* kind 1 (0.7.26): attack order once the melee weapon is away */
@@ -2293,7 +2592,7 @@ static void want_drop(const uint8_t *u)
     for (int i = 0; i < NWANT; i++)
         if (g_want[i].used && g_want[i].unit == u) { ref_free(g_want[i].uref); ref_free(g_want[i].tref); g_want[i].used = 0; }
 }
-static void want_add_k(uint8_t *u, uint8_t *tgt, uint32_t now, int kind)
+static int want_add_k(uint8_t *u, uint8_t *tgt, uint32_t now, int kind)      /* 0 = no room */
 {
     want_t *free_ = NULL;
     for (int i = 0; i < NWANT; i++) {
@@ -2301,32 +2600,56 @@ static void want_add_k(uint8_t *u, uint8_t *tgt, uint32_t now, int kind)
         if (w->used && w->unit == u) {
             if (w->tgt != tgt) { ref_free(w->tref); ref_make(w->tref, tgt); w->tgt = tgt; }
             if (w->kind != kind) { w->kind = kind; w->esc = 0; }
-            w->ms = now; return;
+            w->ms = now; return 1;
         }
         if (!w->used && !free_) free_ = w;
     }
-    if (!free_) return;
+    if (!free_) return 0;
     ref_make(free_->uref, u); ref_make(free_->tref, tgt);
     free_->unit = u; free_->tgt = tgt; free_->ms = now; free_->used = 1; free_->esc = 0; free_->kind = kind;
+    return 1;
 }
 static void want_add(uint8_t *u, uint8_t *tgt, uint32_t now) { want_add_k(u, tgt, now, 0); }
 static uint32_t st_gun_try, st_gun_draw, st_atk_back, st_gun_kept;
+/* 0.1.53: a man with a gun to go back to who tried MaxSteps ways and never swung (a wall, another floor, a trench edge) uses the gun for
+ * NOREACH_MS, on everyone: no draw, no guns held off, no charge. 0.1.51 / 0.1.52 kept a list of enemies instead: with two or more of them
+ * side by side he went from one to the next and never got the gun. Not in the melee stance, not for the player's own target. */
+static int g_gb;                             /* 0.1.52: a unit's gb_ms is set */
+#define NOREACH_MS 15000
+#define SERIES_MS 10000                      /* tries further apart than this are not one series */
+static uint32_t st_noreach;
+static int gave_up(const uint8_t *u, uint32_t now)
+{
+    const unit_t *s = unit_of(u, 0);
+    return s && s->nr_until && (int32_t)(s->nr_until - now) > 0 && !tag_stance(u);
+}
+static void give_up(unit_t *s, uint32_t now)
+{
+    if (s->nr_until && (int32_t)(now - s->nr_until) > 60000) s->nr_n = 0;       /* long ago */
+    s->nr_until = now + NOREACH_MS * (s->nr_n ? 4u : 1u); if (!s->nr_until) s->nr_until = 1;   /* 0.1.57: the second time in a row 60 s (tank traps, wire: knife, gun, knife ...) */
+    if (s->nr_n < 9) s->nr_n++;
+    if (!s->gun[0]) memcpy(s->gun, s->last_gun, sizeof s->gun);                 /* the engine drew the blade itself: the last gun seen in his hand */
+    s->ad_until = 0; s->gb_ms = now ? now : 1; g_gb = 1; st_noreach++;
+}
 /* gem_melee 0.1.26: a known hostile human (not linked, not downed, not ignored) within rng of u; live / self as in order_poll */
 static int enemy_within(uint8_t *u, int self, uint8_t *const *live, float rng)
 {
+    if (gave_up(u, *g_clock)) return 0;                           /* 0.1.53 */
     for (int j = 0; j < NKNOWN; j++) {
         uint8_t *v = live[j];
         if (!v || j == self || !hostile_is(u[0xDA8], v[0xDA8]) || !(v[0x30] & 0x04) || linked_raw(v)) continue;
         if (dist3(u, v) > rng) continue;
         if (is_friend(u, v, "blade kept")) continue;              /* gem_melee 0.1.30 */
-        if (cfg_down_on && vec_has(v + cfg_enttags, cfg_downtag, 1) == 1) continue;
+        if (is_down(v)) continue;
         if (ignored_target(v)) continue;
+        if (!can_reach(u, v)) continue;                           /* 0.1.57 */
         return 1;
     }
     return 0;
 }
 static int g_rblines;
 static int ranged_back(uint8_t *u, uint32_t now, uint8_t *atk_tgt);
+static void gunback_flush(const uint8_t *scanning);
 static void want_poll(const uint8_t *scanning, uint32_t now)
 {
     for (int i = 0; i < NWANT; i++) {
@@ -2336,8 +2659,9 @@ static void want_poll(const uint8_t *scanning, uint32_t now)
         if (u != w->unit || t != w->tgt || (uint32_t)(now - w->ms) > WANT_MS) { ref_free(w->uref); ref_free(w->tref); w->used = 0; continue; }
         if ((vs_state(u) & VS_DEAD) || ((t[0x30] & 0x02) && (vs_state(t) & VS_DEAD))) { ref_free(w->uref); ref_free(w->tref); w->used = 0; continue; }   /* gem_melee 0.1.41-g6: one of them died */
         if (u == scanning || is_linked(u) || in_manual(u)) continue;
-        if (cfg_down_on && vec_has(t + cfg_enttags, cfg_downtag, 1) == 1) { ref_free(w->uref); ref_free(w->tref); w->used = 0; continue; }
+        if (is_down(t)) { ref_free(w->uref); ref_free(w->tref); w->used = 0; continue; }
         if (w->kind == 1) {                                                     /* 0.7.26: the attack order the dll took away comes back */
+            if (on_his_way(u)) { ref_free(w->uref); ref_free(w->tref); w->used = 0; continue; }   /* 0.1.57: not behind a newer move order */
             if (vec_has(u + cfg_enttags, g_ctagl, 1) == 1 && (uint32_t)(now - w->ms) < 4000) continue;   /* melee weapon still in hand */
             uint32_t params[2] = { 1, *g_ordstamp };
             void *o = g_mkatk ? g_mkatk(w->tref, 0) : NULL, *ok = o ? g_addorder(u, o, params) : NULL;
@@ -2348,6 +2672,16 @@ static void want_poll(const uint8_t *scanning, uint32_t now)
         if (!may_melee(u)) { ref_free(w->uref); ref_free(w->tref); w->used = 0; continue; }   /* 0.7.42: no hold, no fight order */
         if (is_friend(u, t, "draw then fight")) { ref_free(w->uref); ref_free(w->tref); w->used = 0; continue; }   /* gem_melee 0.1.30 */
         unit_t *s = unit_of(u, 1);
+        if (on_his_way(u)) {                                                    /* 0.1.57: sent away in mid-draw (12 s with neither gun nor blade) */
+            if (vec_has(u + cfg_enttags, g_ctagl, 1) != 1) s->ad_until = 0;
+            ref_free(w->uref); ref_free(w->tref); w->used = 0; continue;
+        }
+        if (vec_has(u + cfg_enttags, g_ctagl, 1) != 1 && !tag_stance(u)) {      /* 0.1.57: ordered onto another enemy in mid-draw, or this one is out of reach by now: the gun */
+            const uint8_t *ot = player_owned(u) ? explicit_target(u) : NULL;
+            if ((ot && ot != t) || ((uint32_t)(now - s->fr_ms) >= cfg_ad_hold && !can_reach(u, t))) {
+                s->ad_until = 0; ref_free(w->uref); ref_free(w->tref); w->used = 0; continue;
+            }
+        }
         s->ad_until = now + cfg_ad_hold; if (!s->ad_until) s->ad_until = 1;     /* guns stay refused while the draw runs */
         if (vec_has(u + cfg_enttags, g_ctagl, 1) != 1) {                        /* not in hand yet */
             /* 0.7.24: 0.7.23 log - take-item "added" under an eAttack order, nothing in hand 2.6 s later, eAttack still in
@@ -2362,7 +2696,7 @@ static void want_poll(const uint8_t *scanning, uint32_t now)
         }
         const uint8_t *xt = explicit_target(u);
         float d = dist3(u, t);
-        if (!fight_running(u, t) && (!xt || xt == t) && d <= cfg_ad_dist * 3.0f) {
+        if (!fight_running(u, t) && (!xt || xt == t) && d <= cfg_ad_dist * 3.0f && (tag_stance(u) || can_reach(u, t))) {
             pend_push(u, t, d, 0, 0, now); st_want_fight++; st_fight_q++;
             if (cfg_log && g_polllines < 80) { g_polllines++; logf_("poll: [%u ms] unit %p melee weapon in hand: fight order on enemy %p at %.0f queued (wanted fights %u)", now, (void *)u, (void *)t, d, st_want_fight); }
         }
@@ -2382,10 +2716,12 @@ static int stare_check(uint8_t *u, int self, uint8_t *const *live, uint8_t *tgt,
     float d = dist3(u, tgt), ux = *(const float *)(u + 0x74), uy = *(const float *)(u + 0x78);
     int fresh = !l->sg_poll || (uint32_t)(now - l->sg_poll) > cfg_poll_ms * 3 + 200;          /* not looked at for a while (other orders, out of range) */
     l->sg_poll = now ? now : 1;
+    if (rising(u, l, now)) { l->sg_ms = now ? now : 1; return 0; }                            /* 0.1.55: getting up, not staring */
     int busy = stare_busy(u, fo);
     if (busy) {
         if (l->sg_fix && (uint32_t)(now - l->sg_fix) < 4000) st_stare_ok++;
         l->sg_n = 0; l->sg_fix = 0;
+        unit_t *bu = unit_of(u, 0); if (bu) bu->nr_n = 0;                                     /* 0.1.57 */
     }
     float mx = ux - l->sg_x, my = uy - l->sg_y;
     if (busy || fresh || !l->sg_ms || mx * mx + my * my > 100.0f || d > cfg_close * 1.1f) {
@@ -2399,6 +2735,14 @@ static int stare_check(uint8_t *u, int self, uint8_t *const *live, uint8_t *tgt,
     int pl = (l->pl && l->tgt == tgt) || (xt == tgt && player_owned(u));                      /* the player's own target: never swapped */
     const char *what; float xy[2]; uint8_t *to = tgt; int done;
     st_stare++;
+    if (l->sg_n && l->sg_last != tgt) {                                                       /* 0.1.53: the enemy of the last try is dead, down or gone: a new count */
+        int on = !l->sg_last;
+        for (int j = 0; !on && j < NKNOWN; j++) on = live[j] && (const void *)live[j] == l->sg_last && !vs_state(live[j]) && !is_down(live[j]);
+        if (!on) l->sg_n = 0;
+    }
+    if (l->sg_n && l->sg_fix && (uint32_t)(now - l->sg_fix) > SERIES_MS) l->sg_n = 0;
+    l->sg_last = tgt;
+    unit_t *us = unit_of(u, 0);
     if (l->sg_n < cfg_stare_max) {
         static const float turn[] = { 0.0f, 0.87f, -0.87f, 1.75f, -1.75f, 2.6f, -2.6f };      /* 0, 50, 100, 150 degrees */
         int k = l->sg_n + (d <= 60.0f ? 1 : 0); if (k > 6) k = 6;                             /* 60 = the picker's reach: closer than that, going straight in changes nothing */
@@ -2406,13 +2750,15 @@ static int stare_check(uint8_t *u, int self, uint8_t *const *live, uint8_t *tgt,
         xy[0] = tx + cfg_stare_step * cosf(a); xy[1] = ty + cfg_stare_step * sinf(a);
         done = stare_push(u, tgt, d, xy, pl, now); if (done) st_stare_step++;
         what = k ? "steps round him" : "runs right up to him";
+    } else if (!pl && us && (us->gun[0] || us->last_gun[0]) && !tag_stance(u)) {                                   /* 0.1.53: he has a gun: that, and no other enemy first */
+        give_up(us, now); done = 1; st_stare_rest++; l->sg_rest = now ? now : 1; what = "no way found: back to his gun";
     } else {
         float bd = 160.0f; uint8_t *v2 = NULL;
         for (int j = 0; !pl && j < NKNOWN; j++) {
             uint8_t *v = live[j];
             if (!v || j == self || v == tgt || !hostile_is(u[0xDA8], v[0xDA8]) || !(v[0x30] & 0x04) || linked_raw(v)) continue;
             float vd = dist3(u, v);
-            if (vd >= bd || is_friend(u, v, "stare other") || ignored_target(v) || (cfg_down_on && vec_has(v + cfg_enttags, cfg_downtag, 1) == 1)) continue;
+            if (vd >= bd || is_friend(u, v, "stare other") || ignored_target(v) || is_down(v) || !can_reach(u, v)) continue;
             v2 = v; bd = vd;
         }
         if (v2) { to = v2; done = stare_push(u, v2, bd, NULL, 0, now); if (done) { st_stare_other++; l->sg_n = 0; } what = "takes another enemy"; }
@@ -2539,6 +2885,36 @@ static int stare_veh(uint8_t *u, const uint8_t *o, uint32_t now)
     l->sg_fix = now ? now : 1; l->sg_ms = now ? now : 1; l->sg_x = ux; l->sg_y = uy;
     return done;
 }
+/* 0.1.57: an order that has left its unit's queue is no longer noted as the dll's: the engine reuses the address, and the next order there,
+ * the player's right click, was taken for the dll's own (cancelled when the gun came back). A unit off the poll list: kept 20 s. */
+static uint32_t st_mine_gone;
+static int queue_any(const uint8_t *ent, const void *o)                         /* queue_has, but the unit's own queue also while an order of the AI's is in front of it */
+{
+    const uint8_t *b = *(const uint8_t *const *)(ent + 0xDC8);
+    if (!b || !o) return 0;
+    if (*(void *const *)(b + 0xF0) == o) return 1;
+    int32_t n = *(const int32_t *)(b + 0x88);
+    uint64_t off = *(const uint64_t *)(b + 0x80), ms = *(const uint64_t *)(b + 0x78);
+    void **const *map = *(void **const *const *)(b + 0x70);
+    if (n <= 0 || n > 64 || !map || !ms || (ms & (ms - 1)) || ms > 0x100000) return 0;
+    for (int32_t i = 0; i < n; i++) {
+        void **blk = map[((off + (uint64_t)i) >> 1) & (ms - 1)];
+        if (blk && blk[(off + (uint64_t)i) & 1] == o) return 1;
+    }
+    return 0;
+}
+static void mine_purge(uint8_t *const *live, uint32_t now)
+{
+    for (int i = 0; i < NMINE; i++) {
+        mine_t *m = &g_mine[i];
+        if (!m->o || (uint32_t)(now - m->ms) < 500) continue;
+        int on = 0;
+        for (int j = 0; j < NKNOWN && !on; j++) on = (const void *)live[j] == m->unit;
+        if (on && queue_any((const uint8_t *)m->unit, m->o)) { m->seen = now; continue; }
+        if (!on && (uint32_t)(now - m->seen) < 20000) continue;
+        memset(m, 0, sizeof *m); st_mine_gone++;
+    }
+}
 static void order_poll(const uint8_t *scanning, uint32_t now)
 {
     if (!cfg_poll_on || !cfg_ad_on || (!g_vt_attack && !g_vt_attackb)) return;
@@ -2564,11 +2940,17 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
         }
         live[i] = v;
     }
+    mine_purge(live, now);                                                      /* 0.1.57 */
     for (int i = 0; i < NKNOWN; i++) {
         uint8_t *u = live[i];
         if (!u) continue;
         if (u == scanning || !(u[0x30] & 0x04) || is_linked(u) || in_manual(u)) continue;
-        if (ad_player_skip(u) && !tag_stance(u)) { st_poll_player++; continue; }   /* 0.7.36: still listed (he is others' enemy), left alone */
+        gun_seen(u, now);                                                       /* 0.1.50 */
+        if (ad_player_skip(u) && !tag_stance(u)) {                              /* 0.7.36: still listed (he is others' enemy), left alone */
+            unit_t *hs = unit_of(u, 0); st_poll_player++;
+            if (hs && hs->gun[0] && !vs_state(u) && !is_down(u)) ranged_back(u, now, NULL);   /* 0.1.54: put on hold fire with the blade out: the gun comes back */
+            continue;
+        }
         const uint8_t *o = (const uint8_t *)front_order(u);
         void **vt = o ? *(void **const *)o : NULL;
         /* 0.7.20 (0.7.19 test: no poll line for a unit on a right-click attack order): log every change of a unit's front order
@@ -2601,7 +2983,7 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
          * still goes back for the gun. Below the orders: logger (review) so a no-melee unit's front-order flips stay in the log. */
         if (!may_melee(u)) {
             unit_t *gs = unit_of(u, 0); st_poll_nomm++;
-            if (gs && gs->gun[0] && !(cfg_down_on && vec_has(u + cfg_enttags, cfg_downtag, 1) == 1)) ranged_back(u, now, NULL);
+            if (gs && gs->gun[0] && !is_down(u)) ranged_back(u, now, NULL);
             continue;
         }
         /* 0.7.24 fight-range stance (Alex: "put them in that stance when they are in fight range, then after there's no target
@@ -2609,7 +2991,7 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
          * [AutoDraw] Distance, else the nearest known hostile human within it - for a unit that is idle, on an attack order, or
          * on one of the dll's own orders (a player / AI move order is left alone). In range: guns held off, melee weapon drawn,
          * then the fight order; nobody in range any more: the hold runs out after HoldMs and the unit shoots again. */
-        if (cfg_down_on && vec_has(u + cfg_enttags, cfg_downtag, 1) == 1) continue;
+        if (is_down(u)) continue;
         if (vt && vt == g_vt_fight) {                                           /* fighting: stay in the stance */
             unit_t *fs = unit_of(u, 1); fs->ad_until = now + cfg_ad_hold; if (!fs->ad_until) fs->ad_until = 1; fs->fr_ms = now;
             stare_check(u, i, live, tgt, o, now);                               /* 0.1.49 */
@@ -2632,26 +3014,29 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
             ranged_back(u, now, NULL); continue;
         }
         uint8_t *otgt = (o && attackish && !mine && tgt && tgt != u && (tgt[0x30] & 0x04) && !is_friend(u, tgt, "attack order target") && !linked_raw(tgt)
-                         && !(cfg_down_on && vec_has(tgt + cfg_enttags, cfg_downtag, 1) == 1) && !ignored_target(tgt)) ? tgt : NULL;
+                         && !is_down(tgt) && !ignored_target(tgt)) ? tgt : NULL;
         if (otgt) { hostile_set(u[0xDA8], otgt[0xDA8]); known_note(otgt, now); }
         uint8_t *mtgt = (mine && attackish) ? tgt : NULL;                       /* 0.1.49: the enemy of the dll's own attack order */
         float d = 1e9f; tgt = NULL;
         /* 0.7.27: in at Distance, out at Distance x LeaveFactor (only for a unit holding the melee weapon the dll drew) */
         unit_t *hs = unit_of(u, 0);
         float rng = cfg_ad_dist * ((cfg_leave > 1.0f && hs && hs->gun[0] && vec_has(u + cfg_enttags, g_ctagl, 1) == 1) ? cfg_leave : 1.0f);
-        if (otgt) { float od = dist3(u, otgt); if (od <= rng) { tgt = otgt; d = od; } else if (!mine) { ranged_back(u, now, otgt); continue; } }   /* ordered onto a far enemy: his call, with his gun (0.7.26) */
-        if (!tgt && cfg_prox_on) {
+        if (otgt) { float od = dist3(u, otgt); if (od <= rng && !gave_up(u, now) && (tag_stance(u) || can_reach(u, otgt))) { tgt = otgt; d = od; }
+            else { if (od > rng || !hs || (uint32_t)(now - hs->fr_ms) >= cfg_ad_hold) ranged_back(u, now, otgt); continue; } }   /* ordered onto a far enemy: his call, with his gun (0.7.26) */
+        if (!tgt && cfg_prox_on && !gave_up(u, now)) {
             for (int j = 0; j < NKNOWN; j++) {
                 uint8_t *v = live[j];
                 if (!v || j == i || !hostile_is(u[0xDA8], v[0xDA8]) || !(v[0x30] & 0x04) || linked_raw(v)) continue;
                 float dd = dist3(u, v);
                 if (dd > rng || dd >= d) continue;
                 if (is_friend(u, v, "nearest hostile")) continue;      /* gem_melee 0.1.30 */
-                if (cfg_down_on && vec_has(v + cfg_enttags, cfg_downtag, 1) == 1) continue;
+                if (is_down(v)) continue;
                 if (ignored_target(v)) continue;                                /* 0.7.28 */
+                if (!can_reach(u, v)) continue;                                 /* 0.1.57 */
                 tgt = v; d = dd;
             }
         }
+        if (!tgt && mtgt && vec_has(u + cfg_enttags, g_ctagl, 1) == 1 && (tag_stance(u) || !(hs && (hs->gun[0] || hs->last_gun[0]))) && stare_check(u, i, live, mtgt, o, now)) continue;   /* 0.1.57: no gun to go back to: he looks for a way or for another enemy */
         if (!tgt && stare_veh(u, o, now)) continue;                            /* 0.1.49 */
         if (!tgt) { ranged_back(u, now, NULL); continue; }
         unit_of(u, 1)->fr_ms = now;
@@ -2663,9 +3048,11 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
             if (s->blind_ms) { s->blind_ms = 0; melee_known(u); }                 /* 0.7.19: the blind draw worked */
             s->ad_until = now + cfg_ad_hold; if (!s->ad_until) s->ad_until = 1;   /* 0.7.24: stance held while an enemy is in range */
             if (stare_check(u, i, live, mtgt ? mtgt : tgt, o, now)) continue;      /* 0.1.49 */
+            if (gave_up(u, now)) continue;                                        /* 0.1.53: just now: no new order, the gun comes back */
             if (fight_running(u, tgt)) continue;
             last_t *fl = last_of(u, 0);
             if (fight_wait(u, fl, tgt, now)) continue;
+            if (cs_has(u, now)) continue;                                         /* 0.1.50 */
             pend_push(u, tgt, d, 0, 0, now); st_poll_fight++; st_fight_q++;
             what = "melee in hand: fight order queued";
         } else if (has_melee(u)) {
@@ -2702,6 +3089,73 @@ static void order_poll(const uint8_t *scanning, uint32_t now)
                   now, (void *)u, (void *)tgt, d, otgt == tgt ? "his attack order's target" : "nearest hostile", what, st_poll_fight, st_poll_draw, st_poll_unknown);
         }
     }
+}
+
+/* ---------------------------------------------------------------- gem_melee 0.1.50: [CloseSwitch] */
+/* The infantry battle AI (eOutdoorsBattle, update game exe+0x963110) has a close-range switch: an enemy human it has seen within 5 s
+ * and nearer than the unit's `fight/distance` -> helper game exe+0x964520 (state, enemy): can he be reached; then for up to 10 s (or
+ * until the enemy is beyond 2 x that distance) the state runs its own chain: run mode, eFight = the hand fight (the blow), done. The mod
+ * has fight/distance 0, which switches it off, and with it the blow that eAttack starts inside that distance.
+ * Here the switch is back with the weapon: cs_range gives the battle state (only it) Distance where the def has 0, cs_fight
+ * stands before the helper, and cs_order builds the attack order (eAttack) where the helper asked for eFight. Weapon on the belt: the
+ * draw is queued, guns are held off and the switch says no; the engine asks again on its next update. No melee weapon, not allowed to melee
+ * (may_melee, a human player's unit outside the stance), linked, under direct control, a friend / downed / ignored enemy: no switch, he
+ * goes on shooting. eAttack itself still reads 0, so it never turns into the blow. */
+typedef float   (*csrange_t)(void *brain, void *name, float def);
+typedef uint8_t (*csfight_t)(uint8_t *state, uint8_t *tgt);
+float cs_range(void *brain, void *name, float def); void *cs_order(void *tgt); uint8_t cs_fight(uint8_t *state, uint8_t *tgt);   /* the install test names them */
+static csrange_t g_cs_range;
+static csfight_t g_cs_fight;
+static const uint8_t *g_cs_unit;               /* the unit whose helper runs now: its eFight becomes the attack order */
+float cs_range(void *brain, void *name, float def)
+{
+    float r = g_cs_range(brain, name, def);
+    const uint8_t *u = *(const uint8_t *const *)((uint8_t *)brain + 0x38);
+    if (r > 0.0f || !u || !(u[0x30] & 0x04)) return r;
+    st_cs_rng++;
+    return cfg_cs_dist;
+}
+void *cs_order(void *tgt)
+{
+    if (!g_cs_unit || !g_mkatk) return g_fight(tgt);
+    __attribute__((aligned(16))) uint8_t ref[REFSZ];
+    ref_make(ref, tgt);
+    void *o = g_mkatk(ref, 0);
+    ref_free(ref);
+    st_cs_atk++;
+    return o;
+}
+uint8_t cs_fight(uint8_t *state, uint8_t *tgt)
+{
+    const uint8_t *br = *(const uint8_t *const *)(state + 0x30);
+    uint8_t *u = br ? *(uint8_t *const *)(br + 0x38) : NULL;
+    if (!u || !(u[0x30] & 0x04)) return g_cs_fight(state, tgt);                 /* no human: as the engine has it */
+    uint32_t now = now_ms();
+    st_cs_call++;
+    if (!tgt || tgt == u || !may_melee(u) || (ad_player_skip(u) && !tag_stance(u)) || linked_raw(u) || linked_raw(tgt) || in_manual(u)
+        || is_friend(u, tgt, "close switch") || ignored_target(tgt) || gave_up(u, now) || vs_state(u) || dist3(u, tgt) > cfg_cs_dist * 1.5f
+        || is_down(u) || is_down(tgt) || !can_reach(u, tgt) || on_his_way(u)) { st_cs_no++; return 0; }   /* 0.1.57: can_reach; 0.1.58: the move first */
+    const uint8_t *o = (const uint8_t *)front_order(u);
+    if ((o && is_mine(u, o)) || fight_running(u, tgt)) return 0;                /* on the dll's own order, or at him already */
+    const char *what;
+    unit_t *s = unit_of(u, 1);
+    uint8_t r = 0;
+    if (vec_has(u + cfg_enttags, g_ctagl, 1) == 1) {
+        g_cs_unit = u; r = g_cs_fight(state, tgt); g_cs_unit = NULL;
+        if (!r) return 0;                                                       /* cannot be reached: the engine tries again */
+        s->cs_ms = now ? now : 1; s->cs_tgt = tgt; s->cs_id = *(const uint32_t *)(tgt + 0xC0); st_cs_go++;
+        what = "melee weapon in hand: the engine's close switch gives the attack order";
+    } else if (has_melee(u)) {
+        if (dpend_push(u, s, now)) { st_cs_draw++; what = "carries a melee weapon: draw queued"; } else what = NULL;
+    } else { st_cs_none++; return 0; }                                          /* no melee weapon known: he shoots */
+    s->ad_until = now + cfg_ad_hold; if (!s->ad_until) s->ad_until = 1;
+    s->fr_ms = now;
+    hostile_set(u[0xDA8], tgt[0xDA8]); known_note(u, now); known_note(tgt, now);
+    if (what && cfg_log && g_cslines < 80) {
+        g_cslines++;
+        logf_("close switch: [%u ms] unit %p, enemy %p at %.0f: %s (switches %u, draws %u)", now, (void *)u, (void *)tgt, dist3(u, tgt), what, st_cs_go, st_cs_draw);
+    }
+    return r;
 }
 
 /* ---------------------------------------------------------------- gem_melee 0.1.31: [Jump] AI jump pack jumps */
@@ -2905,14 +3359,14 @@ static void jump_follow(uint8_t *ent, jrec_t *r, uint32_t now)
     uint8_t *tgt = (uint8_t *)ref_ent(r->fref);
     const char *what; float d = tgt ? dist3(ent, tgt) : 0.0f;
     if (age > JUMP_FOLLOW_MAX) what = "given up: the unit was not free in time";
-    else if (!tgt || !(tgt[0x30] & 0x04) || linked_raw(tgt) || (cfg_down_on && vec_has(tgt + cfg_enttags, cfg_downtag, 1) == 1) || ignored_target(tgt)
+    else if (!tgt || !(tgt[0x30] & 0x04) || linked_raw(tgt) || is_down(tgt) || ignored_target(tgt)
              || tgt[0xDA8] == ent[0xDA8] || (core_not_ally && !core_not_ally((void *)ent, (void *)tgt))) what = "the enemy it jumped at is gone, down or no enemy any more";
     else {
         if (linked_raw(ent) || in_manual(ent)) return;                          /* still in the jump (tp_jetpack) */
         float pos[3] = { *(const float *)(ent + 0x74), *(const float *)(ent + 0x78), *(const float *)(ent + 0x7C) };
         if (g_tp_can && g_tp_can(ent, pos) == -2) return;                       /* GEM Teleport's order lock is still on */
         int inhand = vec_has(ent + cfg_enttags, g_ctagl, 1) == 1;
-        if (cfg_down_on && vec_has(ent + cfg_enttags, cfg_downtag, 1) == 1) what = "the jumper is down";
+        if (is_down(ent)) what = "the jumper is down";
         else if (d > cfg_jump_fdist) what = "the enemy is beyond FollowDistance: left to the engine";
         else if (!cfg_charge || !may_melee(ent)) what = "no melee for this unit ([Charge] off or the AutoMeleeTag rule): left to the engine";
         else if (inhand) {
@@ -2973,7 +3427,7 @@ static void jump_note(const uint8_t *ctx)
     if (veh ? !cfg_jump_veh : !cfg_jump_inf) return;
     if (!veh && linked_raw(tgt)) return;                                        /* crew and passengers are no landing spot */
     if (tgt[0xDA8] == ent[0xDA8]) return;
-    if (cfg_down_on && vec_has(tgt + cfg_enttags, cfg_downtag, 1) == 1) return;
+    if (is_down(tgt)) return;
     if (ignored_target(tgt) || (n_jump_ign && vec_has(tgt + cfg_enttags, cfg_jump_ign, n_jump_ign) == 1)) return;
     float ex = *(const float *)(ent + 0x74), ey = *(const float *)(ent + 0x78);
     float tx = *(const float *)(tgt + 0x74), ty = *(const float *)(tgt + 0x78), tz = *(const float *)(tgt + 0x7C);
@@ -3000,7 +3454,7 @@ static void jump_note(const uint8_t *ctx)
     float xyz[3] = { px + ux / ul * so, py + uy / ul * so, tz };
     if (xyz[0] * xyz[0] + xyz[1] * xyz[1] < 1.0f) return;                       /* the world origin is no goal (engine assert on a move there) */
     if (in_manual(ent)) return;                                                 /* direct control, SkipTags (tp_jetpack: in a jump), a jump just ordered */
-    if (cfg_down_on && vec_has(ent + cfg_enttags, cfg_downtag, 1) == 1) return;
+    if (is_down(ent)) return;
     if (n_jump_cdtag && vec_has(ent + cfg_enttags, cfg_jump_cdtag, 1) == 1) {
         r->retry_ms = now + cfg_jump_retry; if (!r->retry_ms) r->retry_ms = 1;
         jump_why(r, ent, tgt, de, 1, "the unit carries CooldownTag"); return;
@@ -3043,7 +3497,7 @@ static void fauna_jump_note(uint8_t *ent, uint8_t *tgt, int wide)
     if (veh ? !cfg_jump_veh : !cfg_jump_inf) return;
     if (!veh && linked_raw(tgt)) return;
     if (tgt[0xDA8] == ent[0xDA8]) return;
-    if (cfg_down_on && vec_has(tgt + cfg_enttags, cfg_downtag, 1) == 1) return;
+    if (is_down(tgt)) return;
     if (ignored_target(tgt) || (n_jump_ign && vec_has(tgt + cfg_enttags, cfg_jump_ign, n_jump_ign) == 1)) return;
     float ex = *(const float *)(ent + 0x74), ey = *(const float *)(ent + 0x78);
     float tx = *(const float *)(tgt + 0x74), ty = *(const float *)(tgt + 0x78), tz = *(const float *)(tgt + 0x7C);
@@ -3096,7 +3550,7 @@ static void jump_flush(const uint8_t *scanning)
         if (u != p->unit || t != p->tgt) drop = "the unit or the enemy is gone";
         else if (stale) drop = "no weapon pick of another unit came by in time";
         else if ((u[0x30] & 0x04) && (linked_raw(u) || in_manual(u))) drop = "the unit was seated or taken over since";   /* 0.1.33: humans only */
-        else if (cfg_down_on && (vec_has(u + cfg_enttags, cfg_downtag, 1) == 1 || vec_has(t + cfg_enttags, cfg_downtag, 1) == 1)) drop = "the unit or the enemy went down since";
+        else if (is_down(u) || is_down(t)) drop = "the unit or the enemy went down since";
         else if (n_jump_cdtag && vec_has(u + cfg_enttags, cfg_jump_cdtag, 1) == 1) drop = "the unit carries CooldownTag now";
         else if (u[0xDA8] == t[0xDA8] || (core_not_ally && !core_not_ally((void *)u, (void *)t))) drop = "no enemy any more";
         if (drop) {
@@ -3115,6 +3569,7 @@ static void jump_flush(const uint8_t *scanning)
                 for (int k = 0; k < NPEND; k++) if (g_pend[k].used && g_pend[k].unit == u) { ref_free(g_pend[k].uref); ref_free(g_pend[k].tref); g_pend[k].used = 0; }   /* its queued charge / draw would land behind the jump order */
                 for (int k = 0; k < NDPEND; k++) if (g_dpend[k].used && g_dpend[k].unit == u) { ref_free(g_dpend[k].uref); g_dpend[k].used = 0; }
                 want_drop(u);
+                { unit_t *js = unit_of(u, 0); if (js) js->nr_until = js->gb_ms = 0; last_t *jl = last_of(u, 0); if (jl) { jl->sg_n = 0; jl->sg_rest = 0; } }   /* 0.1.53: he leaves the place he gave up at */
             } else {
                 st_jump_ref++;
                 r->retry_ms = now + cfg_jump_retry; if (!r->retry_ms) r->retry_ms = 1;
@@ -3355,6 +3810,9 @@ static void stance_bg_step(void)
     LONG hmx = InterlockedExchange(&st_hook_qpc_max, 0), hn = st_hook_timed;
     long long hq = st_hook_qpc, oq = st_orig_qpc, pq = st_hpoll_qpc, f = qf.QuadPart ? qf.QuadPart : 1;
     if (st_stare) logf_("hb stare: stares %u | steps %u, other enemy %u, rests %u, dropped %u | swings after a recovery %u", st_stare, st_stare_step, st_stare_other, st_stare_rest, st_stare_drop, st_stare_ok);   /* 0.1.49 */
+    logf_("hb reach: not in sight %u, another floor %u, knife at a seated man refused %u | not put behind a move order %u, own order cancelled for the gun %u, noted orders gone %u | on his way: stood with a target %u (followers %u), knife picks refused %u",
+          st_nosight, st_nolevel, st_seatknife, st_mv_skip, st_gb_own, st_mine_gone, st_way, st_way_follow, st_way_pick);   /* 0.1.57 */
+    if (st_cs_call || st_cs_rng) logf_("hb close switch: battles with the range %u | asked %u: switched %u (attack orders %u), draws %u, not allowed %u, no melee weapon %u | blow orders replaced %u", st_cs_rng, st_cs_call, st_cs_go, st_cs_atk, st_cs_draw, st_cs_no, st_cs_none, st_no_blow);   /* 0.1.50 */
     if (st_vstare) logf_("hb stare vehicle: stares %u | steps %u, rests %u | swings after a step %u", st_vstare, st_vstare_step, st_vstare_rest, st_vstare_ok);   /* 0.1.49 */
     logf_("hb: [%u ms] hook calls %ld (scan %ld, humans %ld, human vs enemy human %ld, fast pass %ld, no-melee refused %ld, may-melee cache hits %ld) | frame hook %s, ticks %ld (gated %ld, wrong thread %ld; sim %lu ui %lu) polls %ld, order events %ld, units on the poll list %d | tick cost: %lld us total, %ld us average, %ld us worst since the last line"
           " | hook cost: %lld us total over %ld timed calls (%lld us of it the order poll), %lld ns average, %lld us worst since the last line; engine MatchAmmo %lld us total"
@@ -3446,6 +3904,7 @@ static __attribute__((noinline)) void *ms_hook_body(uint8_t *ctx, uint8_t *ret)
         }
     }
     if (from_scan && cfg_charge && (!ticking || g_sm_defer)) { g_sm_defer = 0; g_flush_inquant = 1; charge_flush(*(uint8_t **)(ctx + 8)); g_flush_inquant = 0; }   /* gem_melee S25: a scan is inside the quant */
+    if (from_scan && g_gb) gunback_flush(*(uint8_t **)(ctx + 8));                /* 0.1.52 */
     if (from_scan && (cfg_ad_on || cfg_veh_on)) { if (!ticking) autodraw_flush(*(uint8_t **)(ctx + 8)); if (!fast) scan_note(ctx); }
     if (from_scan && cfg_jump_on && g_jump_link == 1) { if (g_jpend_n) jump_flush(*(uint8_t **)(ctx + 8)); jump_note(ctx); }   /* gem_melee 0.1.31: [Jump], also on the fast pass */
     g_gate_open = 1; st_hk_all++; if (from_scan) st_hk_scan++;                  /* 0.7.21 heartbeat counters */
@@ -3523,6 +3982,10 @@ static __attribute__((noinline)) void *ms_hook_body(uint8_t *ctx, uint8_t *ret)
         float vs[3]; int vsh = veh_shift(ctx, vs);                 /* gem_melee 0.1.10: a vehicle brain's melee ammo against a wide target */
         r = orig_timed(ctx);
         if (vsh) { float *pt = (float *)(*(uint8_t **)(ctx + 0x10) + 0x28); pt[0] = vs[0]; pt[1] = vs[1]; pt[2] = vs[2]; }
+        if (r && g_gunwait) {                                      /* 0.1.57: a gun was picked: his gun works */
+            unit_t *gs = unit_of(*(void **)(ctx + 8), 0);
+            if (gs && gs->seat_ms && vec_has(*(const uint8_t *const *)ctx + cfg_ammotags + TAGS_VEC, cfg_mtags, n_mtags) != 1) gs->seat_ms = 0;
+        }
     }
     if ((from_scan || ord) && cfg_charge && r) charge_note(ctx, ready != 0, d == MELEE);
     return r;
@@ -3624,6 +4087,34 @@ static int held_weapon_name(uint8_t *u, char *out, size_t cap)
     vec_str(prm + cfg_namtags + TAGS_VEC, out, cap);
     return out[0] != 0;
 }
+/* 0.1.50 (knives for every guardsman, Dec 25 2026): a man drawn for while a repair kit, a bandage or nothing is in his hand had no gun
+ * to go back to and kept the blade. The order poll notes the gun in every listed man's hand (once a second); the draw takes the
+ * weapon in hand when it is a gun, else that note. A blade, a grenade or a mine is never "the gun". */
+static int gun_in_hand(uint8_t *u, char *out, size_t cap)
+{
+    static char no[5][TLEN] = { "melee", "grenade", "mine", "throwable", "thrower" };   /* 0.1.51: "thrower hand" = the hand that holds a grenade */
+    if (!held_weapon_name(u, out, cap)) return 0;
+    const uint8_t *w = (const uint8_t *)g_curweap(*(void **)(u + 0xDD8));
+    const uint8_t *prm = w ? *(const uint8_t *const *)(w + 0x98) : NULL;
+    if (prm && vec_has(prm + cfg_ammotags + TAGS_VEC, no, 5) != 1) return 1;
+    out[0] = 0;
+    return 0;
+}
+static void gun_seen(uint8_t *u, uint32_t now)
+{
+    unit_t *s = unit_of(u, 0); char gn[72];
+    if (!s || (s->last_gun_ms && (uint32_t)(now - s->last_gun_ms) < 1000)) return;
+    if (!gun_in_hand(u, gn, sizeof gn)) return;
+    memcpy(s->last_gun, gn, sizeof s->last_gun); s->last_gun_ms = now ? now : 1;
+}
+static int gun_for_back(uint8_t *u, char *out, size_t cap)
+{
+    if (gun_in_hand(u, out, cap)) return 1;
+    const unit_t *s = unit_of(u, 0);
+    if (!s || !s->last_gun[0]) return 0;
+    snprintf(out, cap, "%s", s->last_gun); st_gun_mem++;
+    return 1;
+}
 /* item tags for a weapon name, built once per name with the engine's TagContainer (as melee_tags) and kept for the session */
 #define NGUNTC 128                        /* gem_melee S22: was 32; the toggle's switch-off click adds names too */
 static struct { char name[72]; uint8_t *tc; } g_guntc[NGUNTC];
@@ -3653,26 +4144,64 @@ static void *gun_tags(const char *name)
  * stance, with nobody in fight range, gets a take-item order for the gun it held before: at once when it has an attack order
  * on a far enemy (atk_tgt; that order is dropped so the take-item runs first, and given back when the knife is away), else
  * HoldMs after the last enemy in range. 1 = ordered. */
+static int gun_order(uint8_t *u, unit_t *s, uint32_t now, uint8_t *atk_tgt, uint32_t flags);
 static int ranged_back(uint8_t *u, uint32_t now, uint8_t *atk_tgt)
 {
     unit_t *s = unit_of(u, 0);
     if (!s || !s->gun[0] || tag_stance(u)) return 0;
     if (vec_has(u + cfg_enttags, g_ctagl, 1) != 1) {                             /* melee weapon not in hand */
-        if (!auto_active(u) && (uint32_t)(now - s->ad_draw_ms) > 5000) s->gun[0] = 0;   /* and no draw running: he is on a gun again */
+        if (!auto_active(u) && (uint32_t)(now - s->ad_draw_ms) > 5000) { s->gun[0] = 0; s->auto_drawn = 0; }   /* and no draw running: he is on a gun again */
         return 0;
     }
     if (!atk_tgt && (uint32_t)(now - s->fr_ms) < cfg_ad_hold) return 0;         /* an enemy was in range a moment ago */
     if (s->gun_ms && (uint32_t)(now - s->gun_ms) < 2500) return 0;              /* one order per swap */
+    /* 0.1.56 (test_knives_a, Dec 26 2026): the dll's own attack order on a man who got away never ends and the take-item stood behind it
+     * (up to 12 orders deep, knife in hand): that order goes, at the next scan. No scan by the next try: appended, as before. */
+    if (!atk_tgt && cfg_replace && !s->gb_try && is_mine(u, front_order(u))) {
+        s->gb_try = 1; s->gb_ms = s->gun_ms = now ? now : 1; g_gb = 1; st_gb_own++;
+        if (cfg_log && g_gblines < 30) { g_gblines++; logf_("ranged: [%u ms] unit %p nobody in fight range, the dll's own order still in front: it goes at the next scan (%u so far, fight orders not put behind a move order %u)", now, (void *)u, st_gb_own, st_mv_skip); }
+        return 1;
+    }
+    return gun_order(u, s, now, atk_tgt, 1);
+}
+static int gun_order(uint8_t *u, unit_t *s, uint32_t now, uint8_t *atk_tgt, uint32_t flags)
+{
     st_gun_try++;
     void *tags = g_takeitem ? gun_tags(s->gun) : NULL;
     if (!tags) return 0;
-    s->gun_ms = now ? now : 1; s->ad_until = 0; s->auto_drawn = 0;
-    if (atk_tgt) { if (g_invcancel) g_invcancel(NULL, u); want_add_k(u, atk_tgt, now, 1); }
-    uint32_t params[2] = { 1, *g_ordstamp };
+    s->gb_try = 0; s->gun_ms = now ? now : 1; s->ad_until = 0;                                 /* 0.1.51: auto_drawn stays until the blade is away: cleared here, the next scan sent him on a far charge (MaxDistance 2000) in front of the take-item */
+    if (atk_tgt && want_add_k(u, atk_tgt, now, 1) && g_invcancel) g_invcancel(NULL, u);   /* 0.1.57: his order goes only when it is noted */
+    uint32_t params[2] = { flags, *g_ordstamp };
     void *o = g_takeitem(tags), *ok = o ? g_addorder(u, o, params) : NULL;
     if (ok) st_gun_draw++;
-    if (cfg_log && g_rblines < 60) { char qi[160]; g_rblines++; logf_("ranged: [%u ms] unit %p nobody in fight range%s: take-item order for \"%s\" %s | unit now has %s (re-draws %u, kept for an enemy in range %u)", now, (void *)u, atk_tgt ? " and an attack order on a far enemy" : "", s->gun, ok ? "added" : "REFUSED", queue_info(u, qi, sizeof qi), st_gun_draw, st_gun_kept); }
+    if (cfg_log && g_rblines < 60) { char qi[160]; g_rblines++; logf_("ranged: [%u ms] unit %p nobody in fight range%s: take-item order for \"%s\" %s | unit now has %s (re-draws %u, kept for an enemy in range %u)", now, (void *)u, atk_tgt ? " and an attack order on a far enemy" : flags == 5 ? " he can get at (his own order cancelled)" : "", s->gun, ok ? "added" : "REFUSED", queue_info(u, qi, sizeof qi), st_gun_draw, st_gun_kept); }
     return ok != NULL;
+}
+/* 0.1.52: the men [Stare] gave up for get the gun now. The take-item stood behind the dll's own attack / step order at the enemy he cannot
+ * reach (old log: 18 s, 9 orders deep), so that order is cancelled (flags 5). Only from another unit's weapon-pick scan, as charge_flush:
+ * a cancel belongs inside the quant. No scan within 3 s: ranged_back's appended order is all he gets. */
+static void gunback_flush(const uint8_t *scanning)
+{
+    uint32_t now = *g_clock; int left = 0;
+    if (!g_addorder || !g_ordstamp) return;
+    g_gb = 0;
+    for (int i = 0; i < NKNOWN; i++) {
+        known_t *k = &g_known[i];
+        if (!k->used) continue;
+        uint8_t *u = (uint8_t *)ref_ent(k->ref);
+        if (!u || u != k->unit || !readable(u, 0xDE0)) continue;
+        unit_t *s = unit_of(u, 0);
+        if (!s || !s->gb_ms) continue;
+        if ((uint32_t)(now - s->gb_ms) > 3000) { s->gb_ms = 0; continue; }
+        if (u == scanning) { left = 1; continue; }
+        s->gb_ms = 0;
+        if (!s->gun[0] || is_linked(u) || in_manual(u) || vs_state(u) || tag_stance(u) || vec_has(u + cfg_enttags, g_ctagl, 1) != 1
+            || is_down(u)) continue;
+        uint32_t fl = 1;
+        if (is_mine(u, front_order(u))) { stop_flags(u); fl = cfg_replace ? 5 : 1; }   /* 0.1.56: 5 also when the last noted order has gone and an older one of the dll's is in front */
+        gun_order(u, s, now, NULL, fl);
+    }
+    if (left) g_gb = 1;
 }
 /* 0.7.17: the weapon in hand carries a [ReloadCancel] KeepTags tag (heavy weapon) */
 static int holds_keep_weapon(uint8_t *u)
@@ -3717,6 +4246,7 @@ static void mission_flush(void)
     memset(g_dpend, 0, sizeof g_dpend);
     memset(g_known, 0, sizeof g_known);
     memset(g_kcache, 0, sizeof g_kcache);
+    memset(g_rc, 0, sizeof g_rc); memset(g_rl, 0, sizeof g_rl);                     /* 0.1.57 */
     memset(g_mmc, 0, sizeof g_mmc);                                                 /* 0.7.42: the clock restarts, a new entity may reuse an address */
     memset(g_vc, 0, sizeof g_vc);                                                   /* gem_melee 0.1.11: the same for the tag-scan cache */
     memset(g_want, 0, sizeof g_want);
@@ -3742,7 +4272,7 @@ static void log_epoch(uint32_t now)
         g_nmlines = 0;                                                             /* 0.7.42 */
         g_frlines = 0;                                                             /* gem_melee 0.1.30 */
         g_deadlines = g_downlines = 0;                                             /* gem_melee 0.1.41-g6 */
-        g_starelines = g_vstarelines = 0;                                                          /* 0.1.49 */
+        g_starelines = g_vstarelines = g_cslines = g_gblines = g_rblines = g_reachlines = g_reachyes = g_waylines = 0;                                                          /* 0.1.49 */
         g_lines = g_clines = g_hlines = g_vlines = g_vreflines = g_adjlines = g_adlines = g_rclines = g_dlines = g_mlines = g_mdiag = g_seenlines = g_addiag = g_plines = g_skiplines = g_olines = g_rawlines = g_polllines = g_ovtlines = g_rblines = g_reflines = 0;
         if (cfg_log) logf_("--- clock %u -> %u: new mission, log line caps reset, unit tables cleared (%u weak refs released, %u of them stale so far)", g_epoch_last, now, st_flush_refs, st_ref_stale);
         st_epoch_flushes++;                                     /* gem_melee: stance_epoch_probe */
@@ -3837,7 +4367,7 @@ static int tgun_slot(const uint8_t *u, int make)
 static int toggle_pre(uint8_t *u, int d)
 {
     if (!u || !(u[0x30] & 0x04)) return 0;
-    if (d) { char gn[72]; if (held_weapon_name(u, gn, sizeof gn)) memcpy(g_tgun[tgun_slot(u, 1)].gun, gn, sizeof gn); return 0; }   /* the switch-on click that draws */
+    if (d) { char gn[72]; if (gun_for_back(u, gn, sizeof gn)) memcpy(g_tgun[tgun_slot(u, 1)].gun, gn, sizeof gn); return 0; }   /* the switch-on click that draws */
     if (!g_takeitem || !g_addorder || !g_ordstamp || is_linked(u)) return 0;
     if (vec_has(u + cfg_enttags, g_tagl, 1) != 1 || (n_tagl > 1 && vec_has(u + cfg_enttags, g_tagl + 1, 1) == 1)) return 0;      /* no stance to end (AlwaysTag stays) */
     if (n_skiptags && vec_has(u + cfg_enttags, cfg_skiptags, n_skiptags) == 1) return 0;                                       /* another dll drives him (mid jump) */
@@ -4102,6 +4632,7 @@ typedef struct {
     uint8_t *fn; uint32_t ammotags; int linksites;
     /* charge */
     uint8_t *mkmove;
+    uint32_t pose_off, pose_fld;             /* 0.1.55 */
     uint8_t *fight, *mvchange, *uimove;      /* 0.6.9: eFight factory, eMovementChange factory, the UI click-move factory */
     uint8_t *range, *scan_lo, *scan_hi, *mkatk, *addorder, *mkref, *setent, *refinit, *tagctor, *refvt,
             *refdtor, *tagdtor, *ordstamp, *clock;
@@ -4121,6 +4652,7 @@ typedef struct {
     uint8_t *ismanual; const char *manual_err;                     /* 0.7.11 direct control */
     uint8_t **mgr; const char *mgr_err;                            /* 0.7.12 manual-control manager global */
     uint8_t *pk_fn, *pk_s[3], *pk_geom; const char *pk_err;          /* 0.1.47 blow probe: picker entry, tag-check calls, reach call */
+    uint8_t *cs_call, *cs_fn, *cs_inner, *cs_rcall, *cs_rfn; uint32_t cs_off; const char *cs_err;   /* 0.1.50 close switch: the three calls and what two of them reach */
 } sites_t;
 
 typedef struct { uint8_t *base, *lo, *hi; RUNTIME_FUNCTION *rf; size_t nrf; } img_t;
@@ -4261,6 +4793,20 @@ static const char *find_charge(img_t *im, sites_t *s)
         if (!alloc) continue;
         if (s->mvchange && s->mvchange != f) { s->mvchange = NULL; break; }
         s->mvchange = f;
+    }
+    /* 0.1.55 posture: the engine's "not standing: eMovementChange(0, -1, 1)": mov r8d,<human off>; test rax,rax; cmove rcx,r8;
+     * mov rax,[rcx]; cmp dword [rax+<field>],0; je; mov r8b,1; mov edx,-1; xor ecx,ecx; call mvchange. Every such site must agree */
+    for (uint8_t *p = lo + 0x20; s->mvchange && p + 15 <= hi; p++) {
+        if (memcmp(p, "\x41\xB0\x01\xBA\xFF\xFF\xFF\xFF\x33\xC9\xE8", 11) || rel32(p + 11) != s->mvchange) continue;
+        if (p[-2] != 0x74) continue;
+        uint32_t off, fld;
+        if (p[-6] == 0x83 && p[-5] == 0x78 && p[-3] == 0 && !memcmp(p - 9, "\x48\x8B\x01", 3)                        /* editor: cmp [rax+fld],0 */
+            && !memcmp(p - 16, "\x48\x85\xC0\x49\x0F\x44\xC8", 7) && !memcmp(p - 22, "\x41\xB8", 2)) { fld = p[-4]; memcpy(&off, p - 20, 4); }
+        else if (p[-5] == 0x39 && (p[-4] & 0xC7) == 0x40 && !memcmp(p - 12, "\x49\x0F\x44\xC8\x48\x8B\x01", 7)        /* game, server: cmp [rax+fld],<zero reg>, the lea after the test */
+            && !memcmp(p - 22, "\x48\x85\xC0\x48\x8D\x88", 6) && !memcmp(p - 28, "\x41\xB8", 2)) { fld = p[-3]; memcpy(&off, p - 26, 4); }
+        else continue;
+        if (off < 0x800 || off > 0x1500 || (off & 7) || (s->pose_off && (s->pose_off != off || s->pose_fld != fld))) { s->pose_off = 0; break; }
+        s->pose_off = off; s->pose_fld = fld;
     }
     /* UI click-move factory: alloc 0xF8, then within 0x40 bytes "movsd [rax+5Ch],xmm0", "mov qword [rax+40h],0", "mov [rax+38h],bl" */
     for (uint8_t *p = lo; p + 0x50 <= hi; p++) {
@@ -4461,6 +5007,42 @@ static void **find_vtable_rtti(img_t *im, const char *name)
     return NULL;
 }
 
+/* 0.1.50 close switch: (1) the battle update's call of the helper, (2) the helper's one eFight call, (3) the battle state's own read of
+ * fight/distance: mov rcx,[rdi+30h]; call getter; ... movss [rdi+X],xmm0, X = the field the update compares */
+static const char *find_close(img_t *im, sites_t *s)
+{
+    static const uint8_t A[] = { 0x44,0x0F,0x2F,0xC0, 0x76,0x1F, 0x48,0x8B,0x57,0x18, 0x48,0x85,0xD2, 0x74,0x16, 0xF6,0x42,0x30,0x04, 0x74,0x10, 0x48,0x8B,0xCE, 0xE8 };
+    int n = 0;
+    for (uint8_t *p = im->lo; p + 40 <= im->hi; p++)
+        if (!memcmp(p, A, sizeof A) && p[29] == 0x84 && p[30] == 0xC0 && p[31] == 0x0F && p[32] == 0x85) { s->cs_call = p + 24; n++; }
+    if (n != 1) return n ? "battle switch call not unique" : "battle switch call not found";
+    s->cs_fn = rel32(s->cs_call + 1);
+    RUNTIME_FUNCTION *f = in_text(im, s->cs_fn) ? func_of(im, s->cs_fn) : NULL;
+    if (!f || im->base + f->BeginAddress != s->cs_fn) return "battle switch helper is no function start";
+    if (!s->fight) return "no eFight factory";
+    n = 0;
+    for (uint8_t *p = s->cs_fn; p + 5 <= im->base + f->EndAddress; p++)
+        if (p[0] == 0xE8 && rel32(p + 1) == s->fight) { s->cs_inner = p; n++; }
+    if (n != 1) return n ? "helper's eFight call not unique" : "helper's eFight call not found";
+    /* the update's compare, a little before the call: movss xmm1,[rsi+X]; comiss xmm1,xmm6 */
+    for (uint8_t *p = s->cs_call - 0x80; p < s->cs_call && !s->cs_off; p++)
+        if (!memcmp(p, "\xF3\x0F\x10\x8E", 4) && !memcmp(p + 8, "\x0F\x2F\xCE", 3)) s->cs_off = *(uint32_t *)(p + 4);
+    if (!s->cs_off) return "battle state's fight distance field not found";
+    n = 0;
+    for (uint8_t *p = im->lo; p + 0x28 <= im->hi; p++) {
+        if (memcmp(p, "\x48\x8B\x4F\x30\xE8", 5)) continue;
+        for (uint8_t *q = p + 9; q < p + 9 + 8; q++)
+            if (!memcmp(q, "\xF3\x0F\x11\x87", 4) && *(uint32_t *)(q + 4) == s->cs_off) {
+                int name = 0;                                                   /* lea rdx,["fight/distance"] just before */
+                for (uint8_t *l = p - 0x40; l < p; l++) if (l[0] == 0x48 && l[1] == 0x8D && l[2] == 0x15 && !memcmp(rel32(l + 3), "fight/distance", 15)) name = 1;
+                if (name) { s->cs_rcall = p + 4; n++; }
+                break;
+            }
+    }
+    if (n != 1) return n ? "fight/distance read not unique" : "fight/distance read not found";
+    s->cs_rfn = rel32(s->cs_rcall + 1);
+    return in_text(im, s->cs_rfn) ? NULL : "fight/distance getter not in the code";
+}
 static const char *find_all(uint8_t *base, sites_t *s)
 {
     IMAGE_DOS_HEADER *d = (IMAGE_DOS_HEADER *)base;
@@ -4502,6 +5084,7 @@ static const char *find_all(uint8_t *base, sites_t *s)
     s->vt_attack  = find_vtable_rtti(&im, ".?AUeAttack@Order@@");
     s->vt_attackb = find_vtable_rtti(&im, ".?AUeAttackBasic@Order@@");
     s->vt_fight   = find_vtable_rtti(&im, ".?AUeFight@Order@@");
+    s->cs_err = s->charge_err ? s->charge_err : find_close(&im, s);             /* 0.1.50 */
     /* MakeMove(xy, flag): the function holding the "Moving to zero bug!" assert (game exe+0x8F3600,
      * editor 0x779730 opens mov [rsp+10h],rbx, server 0x708330) */
     {
@@ -4735,6 +5318,8 @@ static void load_ini(const char *ini)
     cfg_poll_on    = GetPrivateProfileIntA("AutoDraw", "OrderPoll", 1, ini);
     cfg_poll_ms    = (uint32_t)GetPrivateProfileIntA("AutoDraw", "PollMs", 250, ini);
     cfg_blind_ms   = (uint32_t)GetPrivateProfileIntA("AutoDraw", "BlindCheckMs", 8000, ini);      /* 0.7.19; 0.7.24: 8000 */
+    cfg_sight      = GetPrivateProfileIntA("AutoDraw", "NeedSight", 1, ini);                        /* 0.1.57 */
+    cfg_maxup      = (float)GetPrivateProfileIntA("AutoDraw", "MaxHeight", 40, ini);
     cfg_prox_on    = GetPrivateProfileIntA("AutoDraw", "Proximity", 1, ini);                        /* 0.7.24 */
     cfg_esc_ms     = (uint32_t)GetPrivateProfileIntA("AutoDraw", "EscalateMs", 1500, ini);
     { char lf[32]; GetPrivateProfileStringA("AutoDraw", "LeaveFactor", "1.5", lf, sizeof lf, ini); cfg_leave = (float)atof(lf); if (cfg_leave < 1.0f) cfg_leave = 1.0f; }   /* 0.7.27 */
@@ -4742,6 +5327,10 @@ static void load_ini(const char *ini)
     cfg_tick_ms    = (uint32_t)GetPrivateProfileIntA("AutoDraw", "TickMs", 100, ini);
     if (cfg_tick_ms < 20) cfg_tick_ms = 20;
     cfg_fight_on   = GetPrivateProfileIntA("AutoDraw", "FightOrder", 1, ini);
+    cfg_no_blow    = GetPrivateProfileIntA("Charge", "NoBlow", 1, ini);                             /* 0.1.50 */
+    cfg_cs_on      = GetPrivateProfileIntA("CloseSwitch", "Enabled", 1, ini);
+    cfg_cs_keep    = (uint32_t)GetPrivateProfileIntA("CloseSwitch", "KeepMs", 4000, ini);
+    { char cd[32]; GetPrivateProfileStringA("CloseSwitch", "Distance", "100", cd, sizeof cd, ini); cfg_cs_dist = (float)atof(cd); if (!(cfg_cs_dist > 0.0f)) cfg_cs_on = 0; }
     cfg_fight_cd   = (uint32_t)GetPrivateProfileIntA("AutoDraw", "FightCooldownMs", 1500, ini);
     if (!cfg_probe_ms) cfg_probe_ms = 1;
     cfg_veh_on     = GetPrivateProfileIntA("Vehicles", "Enabled", 1, ini);
@@ -4808,6 +5397,43 @@ static uint8_t *emit_absjmp(uint8_t *p, const void *to)
     return emit(p, &t, 8);
 }
 
+/* one page within 2 GB of the exe, for call thunks */
+static uint8_t *near_page(uint8_t *at)
+{
+    SYSTEM_INFO si; GetSystemInfo(&si);
+    uintptr_t gran = si.dwAllocationGranularity, start = (uintptr_t)at;
+    for (uintptr_t d = gran; d < 0x70000000; d += gran)
+        for (int sg = -1; sg <= 1; sg += 2) {
+            uintptr_t a = sg < 0 ? (start > d ? (start - d) & ~(gran - 1) : 0) : (start + d) & ~(gran - 1);
+            MEMORY_BASIC_INFORMATION mb;
+            if (!a || !VirtualQuery((void *)a, &mb, sizeof mb) || mb.State != MEM_FREE) continue;
+            uint8_t *pg = (uint8_t *)VirtualAlloc((void *)a, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+            if (pg) return pg;
+        }
+    return NULL;
+}
+static void install_close(const sites_t *s, const uint8_t *base)              /* 0.1.50 */
+{
+    if (!cfg_cs_on) { logf_("  close switch OFF ([CloseSwitch] Enabled=0 or Distance 0)"); return; }
+    const char *why = s->cs_err ? s->cs_err : !cfg_ad_on ? "auto-draw is off" : NULL;
+    uint8_t *pg = why ? NULL : near_page(s->cs_call);
+    if (!why && !pg) why = "no memory within 2 GB of the exe";
+    if (why) { cfg_cs_on = 0; logf_("  close switch OFF: %s", why); return; }
+    g_cs_range = (csrange_t)s->cs_rfn; g_cs_fight = (csfight_t)s->cs_fn;
+    /* the range goes in last: without it the engine never asks, so a refused patch leaves the switch off */
+    static const char *nm[3] = { "P6 close switch order call", "P7 close switch call", "P8 battle fight/distance read" };
+    void *to[3] = { (void *)cs_order, (void *)cs_fight, (void *)cs_range };
+    uint8_t *site[3] = { s->cs_inner, s->cs_call, s->cs_rcall };
+    for (int i = 0; i < 3; i++) emit_absjmp(pg + 16 * i, to[i]);
+    FlushInstructionCache(GetCurrentProcess(), pg, 64);
+    for (int i = 0; i < 3; i++) {
+        uint8_t cp[5]; cp[0] = 0xE8; int32_t d = (int32_t)(pg + 16 * i - (site[i] + 5)); memcpy(cp + 1, &d, 4);
+        if (!core_patch_code(CORE_MOD_STANCE, nm[i], site[i], 5, site[i], cp)) { cfg_cs_on = 0; logf_("  close switch OFF: %s refused (see the core patch table)", nm[i]); return; }
+    }
+    logf_("  close switch ON: Distance=%.0f KeepMs=%u | battle AI call exe+0x%llX -> helper exe+0x%llX, its eFight call exe+0x%llX gives eAttack, fight/distance read exe+0x%llX (state +0x%X)%s",
+          cfg_cs_dist, cfg_cs_keep, (unsigned long long)(s->cs_call - base), (unsigned long long)(s->cs_fn - base), (unsigned long long)(s->cs_inner - base),
+          (unsigned long long)(s->cs_rcall - base), s->cs_off, cfg_no_blow ? " | NoBlow: the dll gives no eFight either" : "");
+}
 static void install(void)
 {
     uint8_t *base = core_exe_base();                            /* gem_melee: the core's exe image (the itest dry run maps one) */
@@ -4836,6 +5462,8 @@ static void install(void)
         }
         g_mkmove = (mkmove_t)s.mkmove;
         g_fight = (fight_t)s.fight; g_mvchange = (mvchange_t)s.mvchange; g_uimove = (uimove_t)s.uimove;
+        g_pose_off = s.pose_off; g_pose_fld = s.pose_fld;                                          /* 0.1.55 */
+        logf_("  prone men stand up before a melee order %s (0.1.55): posture human+0x%X -> +0x%X", g_pose_off && g_mvchange ? "ON" : "off: posture not found", g_pose_off, g_pose_fld);
         logf_("  stare watchdog %s (0.1.49): StareMs=%u StepUnits=%.0f MaxSteps=%d RestMs=%u BusyTags=%s%s%s | close order from %.0f units", cfg_stare ? "ON" : "off", cfg_stare_ms, cfg_stare_step, cfg_stare_max, cfg_stare_rest,
               n_stare_busy ? cfg_stare_busy[0] : "", n_stare_busy > 1 ? "," : "", n_stare_busy > 1 ? cfg_stare_busy[1] : "", cfg_stare && cfg_weapon_attack && cfg_fight_on && cfg_ad_dist < cfg_close ? cfg_ad_dist : cfg_close);
         logf_("  stare watchdog against vehicles %s (0.1.49): VehicleStareMs=%u ClearUnits=%.0f, hull outline %s", cfg_stare && cfg_stare_veh && cfg_veh_on ? "ON" : "off", cfg_stare_vms, cfg_stare_clear, core_hull_near ? "known" : "not known (yet)");
@@ -4990,6 +5618,7 @@ static void install(void)
                           "hull contact: a unit tagged %s (script: touching a ram volume) or stalled within AdjacentMax=%.0f of the vehicle centre has its melee range measured from where it stands for AdjacentMs=%u",
                           cfg_vtags[0], cfg_inf_ms, cfg_inf_range, cfg_veh_attack ? "attack" : "eFight", cfg_close_veh, n_contacttag ? cfg_contacttag[0] : "-", cfg_adj_extra, cfg_adj_ms);
     if (cfg_fm_on && cfg_fm_prop[0]) logf_("  fauna as infantry ON (0.1.32): an enemy vehicle-class unit with the def prop %s is meleed like infantry (auto-draw within Distance+%.0f, probe, order picks, charge; attack order, no eFight)", cfg_fm_prop, cfg_fm_extra);
+    install_close(&s, base);                                  /* 0.1.50 */
     /* 0.7.1 reload cancel */
     if (cfg_rc_on) {
         if (s.rc_err) logf_("  reload cancel OFF: %s", s.rc_err);
@@ -5070,6 +5699,12 @@ static __attribute__((ms_abi)) void *f_mkatk(void *ref, uint8_t flag) { (void)fl
 static uint32_t f_fl[8]; static int f_nfl;                                       /* 0.1.6: the AddOrder flags of the last orders */
 static __attribute__((ms_abi)) void *f_add(void *a, void *o, void *pr) { uint32_t fl = ((uint32_t *)pr)[0]; f_orders++; f_last_unit = a; if (f_nfl < 8) f_fl[f_nfl++] = fl; return (fl == 1 || fl == 5) && ((uint32_t *)pr)[1] == 77 ? o : NULL; }
 static __attribute__((ms_abi)) float f_range(void *s) { (void)s; return 3.5f; }
+/* 0.1.50: the engine around the close switch: the distance getter, the helper (asks for its order through the patched call), eFight, take item */
+static float f_cs_r; static int f_cs_n, f_cs_ret = 1, f_fights; static void *f_cs_o;
+static float f_cs_range(void *b, void *n, float d) { (void)b; (void)n; (void)d; return f_cs_r; }
+static void *f_cs_fight(void *t) { (void)t; f_fights++; return (void *)0x88; }
+static uint8_t f_cs_helper(uint8_t *st, uint8_t *t) { (void)st; f_cs_n++; if (f_cs_ret) f_cs_o = cs_order(t); return (uint8_t)f_cs_ret; }
+static __attribute__((ms_abi)) void *f_cs_take(void *t) { (void)t; return (void *)0x77; }
 /* fake inventory for the reload cancel */
 static int f_busy_v, f_cancels; static void *f_weap;
 static __attribute__((ms_abi)) int   f_busy(const void *h) { (void)h; return f_busy_v; }
@@ -5079,7 +5714,7 @@ static int f_manual_v; static __attribute__((ms_abi)) unsigned char f_manual(con
 static __attribute__((ms_abi)) void *f_take(void *t) { (void)t; return (void *)0x98; }   /* 0.7.42: take-item order factory */
 static uint8_t f_mvord[0x40]; static float f_mv_xy[2]; static int f_moves;                /* gem_melee S24: move order factory that keeps the goal */
 static __attribute__((ms_abi)) void *f_mkmove(const float *xy, int flag) { (void)flag; f_mv_xy[0] = xy[0]; f_mv_xy[1] = xy[1]; f_moves++; return f_mvord; }
-static uint8_t f_mcord[0x48]; static __attribute__((ms_abi)) void *f_mvch(int pose, int mode, uint8_t wait) { (void)pose; (void)mode; (void)wait; return f_mcord; }   /* 0.1.6: the movement change in front of a run order */
+static uint8_t f_mcord[0x48]; static int f_mcp[3], f_nmc; static __attribute__((ms_abi)) void *f_mvch(int pose, int mode, uint8_t wait) { f_mcp[0] = pose; f_mcp[1] = mode; f_mcp[2] = wait; f_nmc++; return f_mcord; }   /* 0.1.6: the movement change in front of a run order */
 static int f_cm_ret = 1, f_cms, f_merges, f_rels, f_dels; static void *f_merge_other;      /* gem_melee S25: fake eMoveTask methods (slots 13, 14, 4, 0) */
 static __attribute__((ms_abi)) unsigned char f_canmerge(void *s, void *o) { (void)s; (void)o; f_cms++; return (unsigned char)f_cm_ret; }
 static __attribute__((ms_abi)) void f_merge(void *s, void *o) { (void)s; f_merge_other = o; f_merges++; }
@@ -5157,8 +5792,14 @@ int main(int argc, char **argv)
         else printf("  melee: eFight exe+0x%llX\n", (unsigned long long)(s.fight - base));
         if (!s.mvchange) { printf("  FAIL eMovementChange factory not found\n"); bad = 1; }
         else printf("  mode: eMovementChange exe+0x%llX\n", (unsigned long long)(s.mvchange - base));
+        if (!s.pose_off) { printf("  FAIL posture field not found\n"); bad = 1; }
+        else printf("  posture: human+0x%X -> +0x%X\n", s.pose_off, s.pose_fld);
         if (!s.uimove) { printf("  FAIL UI click-move factory not found\n"); bad = 1; }
         else printf("  click move: exe+0x%llX\n", (unsigned long long)(s.uimove - base));
+        if (s.cs_err) { printf("  FAIL close switch: %s\n", s.cs_err); bad = 1; }
+        else printf("  close switch: call exe+0x%llX -> helper exe+0x%llX, eFight call exe+0x%llX, distance read exe+0x%llX -> exe+0x%llX, state +0x%X\n",
+                    (unsigned long long)(s.cs_call - base), (unsigned long long)(s.cs_fn - base), (unsigned long long)(s.cs_inner - base),
+                    (unsigned long long)(s.cs_rcall - base), (unsigned long long)(s.cs_rfn - base), s.cs_off);
         if (s.rc_err) { printf("  FAIL reload cancel: %s\n", s.rc_err); bad = 1; }
         else printf("  reload cancel: InventoryBusy exe+0x%llX CancelInventoryOps exe+0x%llX GetCurrentWeapon exe+0x%llX\n",
                     (unsigned long long)(s.invbusy - base), (unsigned long long)(s.invcancel - base), (unsigned long long)(s.curweap - base));
@@ -5479,6 +6120,25 @@ int main(int argc, char **argv)
                     sl->last_o = ford; sl->own[0] = ford; sl->own_n = 1; f_nfl = 0; o1 = f_orders;                          /* a melee order (inside CloseDistance) on its own run order: cancel, fight now */
                     pend_push(lc.obj, la.obj, 100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
                     if (f_orders != o1 + 1 || f_fl[0] != 5 || st_repl != r1 + 2 || sl->phase != 2 || sl->own_n != 1) lf |= 0x80000000u;
+                    {   /* 0.1.55: prone: stand-up order, then the attack order; none for a man standing, squatting or of unknown posture; one at a time */
+                        static uint8_t ps[0x40]; uint32_t po = g_pose_off, pf = g_pose_fld, u0 = st_up, w0 = st_up_wait, r0 = st_repl; const uint32_t at = 0xDE0; void *k0_ = *(void **)(lc.obj + at);
+                        *(void **)(lc.obj + at) = ps; g_pose_off = at; g_pose_fld = 0x2C;
+                        for (int q = 0; q < 6; q++) {                      /* 0 stand 1 lie 2 squat 3 down | 4 posture not found | 5 lie, a run */
+                            *(int32_t *)(ps + 0x2C) = q == 4 || q == 5 ? 1 : q; g_pose_off = q == 4 ? 0 : at;
+                            sl->up_o = NULL; sl->last_o = ford; sl->own[0] = ford; sl->own_n = 1; f_nfl = 0; o1 = f_orders; f_nmc = 0;
+                            pend_push(lc.obj, la.obj, q == 5 ? 1100.0f : 100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
+                            int want = q == 1 || q == 5;
+                            if (f_nmc != want || f_orders != o1 + 1 + want || f_fl[0] != 5 || (want && (f_fl[1] != 1 || f_mcp[0] != 0 || f_mcp[1] != (q == 5 ? 2 : -1) || f_mcp[2] != 1 || sl->up_o != (void *)f_mcord
+                                || sl->own_n != 2 || sl->own[0] != (void *)f_mcord)) || (!want && sl->up_o)) { lf |= 0x80000000u; fprintf(stderr, "0.1.55 posture case %d: changes %d orders %d flags %d %d pose %d mode %d wait %d\n", q, f_nmc, f_orders - o1, f_fl[0], f_fl[1], f_mcp[0], f_mcp[1], f_mcp[2]); }
+                        }
+                        if (st_up != u0 + 2) { lf |= 0x80000000u; fprintf(stderr, "0.1.55 stood up %u, want 2\n", st_up - u0); }
+                        *(void ***)f_mcord = (void **)0x5555; fblk[0] = f_mcord; sl->up_o = f_mcord; sl->up_ms = f_clock; o1 = f_orders;                          /* still getting up: nothing new; no longer: the next order */
+                        pend_push(lc.obj, la.obj, 100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
+                        if (f_orders != o1 || st_up_wait != w0 + 1) { lf |= 0x80000000u; fprintf(stderr, "0.1.55 getting up: orders %d waits %u\n", f_orders - o1, st_up_wait - w0); }
+                        sl->up_ms = f_clock - 2600; pend_push(lc.obj, la.obj, 100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
+                        if (f_orders == o1 || st_up_wait != w0 + 1) { lf |= 0x80000000u; fprintf(stderr, "0.1.55 after getting up: orders %d waits %u\n", f_orders - o1, st_up_wait - w0); }
+                        fblk[0] = ford; *(void ***)f_mcord = NULL; sl->up_o = NULL; sl->up_ms = 0; *(void **)(lc.obj + at) = k0_; g_pose_off = po; g_pose_fld = pf; st_up = u0; st_up_wait = w0; st_repl = r0; sl->rdefer_ms = 0;
+                    }
                     g_vt_fight = fvt; sl->last_o = ford; sl->own[0] = ford; sl->own_n = 1; f_nfl = 0; o1 = f_orders;        /* the dll's own fight order in front: appended behind it, never cancelled */
                     pend_push(lc.obj, la.obj, 1100.0f, 0, 0, f_clock); f_clock += 50; charge_flush(NULL);
                     if (f_orders != o1 + 2 || f_fl[0] != 1 || f_fl[1] != 1 || st_repl != r1 + 2 || st_skip[1] != k1) lf |= 0x80000000u;
@@ -5746,6 +6406,27 @@ int main(int argc, char **argv)
         *(void **)(weapon + 0x98) = bolter.obj; int r3 = reload_cancel(gunner.obj) == 1 && f_cancels == 1;
         *(uint32_t *)(rrec + 0x10) = 0; int r3b = reload_cancel(gunner.obj) == 1 && f_cancels == 2;   /* 0.7.7: busy -> cancel whatever the record says */
         *(uint32_t *)(rrec + 0x10) = 1234;
+        {                                                                              /* 0.1.50: the gun to go back to */
+            static fake_t gn_, bl_, u2; char o1[72], o2[72], o3[72], o4[72]; memset(&gn_, 0, sizeof gn_); memset(&bl_, 0, sizeof bl_); memset(&u2, 0, sizeof u2);
+            u2.obj[0x30] = 6; *(void **)(u2.obj + 0xDD8) = (void *)0x1;
+            fake_vec(gn_.obj + cfg_ammotags + TAGS_VEC, gn_.tags, "rifle", "guard_weapon", NULL);
+            fake_vec(bl_.obj + cfg_ammotags + TAGS_VEC, bl_.tags, "weapon_guardknife", "melee", NULL);
+            static fake_t nmg, nmb; memset(&nmg, 0, sizeof nmg); memset(&nmb, 0, sizeof nmb);
+            fake_vec(gn_.obj + cfg_namtags + TAGS_VEC, nmg.tags, "lasgun_kantrael", NULL, NULL);
+            fake_vec(bl_.obj + cfg_namtags + TAGS_VEC, nmb.tags, "ig_knife", NULL, NULL);
+            void *keepw = f_weap, *keepp = *(void **)(weapon + 0x98); f_weap = weapon;
+            unit_of(u2.obj, 1);
+            *(void **)(weapon + 0x98) = bl_.obj; gun_seen(u2.obj, 1000); int a1 = !gun_for_back(u2.obj, o1, sizeof o1);      /* a blade is no gun */
+            *(void **)(weapon + 0x98) = gn_.obj; gun_seen(u2.obj, 2000); int a2 = gun_for_back(u2.obj, o2, sizeof o2) && !strcmp(o2, "lasgun_kantrael");
+            f_weap = NULL; gun_seen(u2.obj, 4000); int a3 = gun_for_back(u2.obj, o3, sizeof o3) && !strcmp(o3, "lasgun_kantrael");   /* nothing in hand: the note */
+            f_weap = weapon; *(void **)(weapon + 0x98) = bl_.obj; gun_seen(u2.obj, 6000); int a4 = gun_for_back(u2.obj, o4, sizeof o4) && !strcmp(o4, "lasgun_kantrael");
+            static fake_t th_, nmt; memset(&th_, 0, sizeof th_); memset(&nmt, 0, sizeof nmt); char o5[72];                          /* 0.1.51: a grenade in the hand */
+            fake_vec(th_.obj + cfg_ammotags + TAGS_VEC, th_.tags, "thrower", "hand", NULL); fake_vec(th_.obj + cfg_namtags + TAGS_VEC, nmt.tags, "thrower", "hand", NULL);
+            *(void **)(weapon + 0x98) = th_.obj; gun_seen(u2.obj, 8000); int a5 = gun_for_back(u2.obj, o5, sizeof o5) && !strcmp(o5, "lasgun_kantrael");
+            f_weap = keepw; *(void **)(weapon + 0x98) = keepp;
+            fprintf(stderr, "0.1.50 last gun: blade refused %d held gun %d empty hand %d blade in hand %d grenade in hand %d -> %s\n", a1, a2, a3, a4, a5, a1 && a2 && a3 && a4 && a5 ? "OK" : "FAIL");
+            if (!(a1 && a2 && a3 && a4 && a5)) fails++;
+        }
         f_weap = NULL; int r4 = reload_cancel(gunner.obj) == 1 && f_cancels == 3;      /* nothing in hand: cancel */
         cfg_rc_on = 0; int r5 = reload_cancel(gunner.obj) == 0 && f_cancels == 3; cfg_rc_on = 1;
         int ok = r1 && r2 && r3 && r3b && r4 && r5;
@@ -5910,6 +6591,23 @@ int main(int argc, char **argv)
             *(float *)(pg.obj + 0x78) = 170.0f; f_clock += 10000; g_poll_last = 0; order_poll(NULL, f_clock);   /* at 170: out, the gun is asked for */
             int y5 = st_gun_try == g1 + 1;
             printf("back to the gun: held %d asked %d state kept %d | range edge: stays at 130 %d leaves at 170 %d\n", y1, y2, y3, y4, y5);
+            {   /* 0.1.51: the swap back keeps auto_drawn while the blade is in hand; an enemy he cannot get at does not keep it there */
+                gs2->auto_drawn = 1; f_clock += 10000; g_poll_last = 0; uint32_t g2 = st_gun_try; order_poll(NULL, f_clock);
+                int z1 = st_gun_try == g2 + 1 && gs2->auto_drawn == 1;
+                *(float *)(pg.obj + 0x78) = 90.0f; f_clock += 10000; g_poll_last = 0; g2 = st_gun_try; order_poll(NULL, f_clock); int z2 = st_gun_try == g2;      /* in range: the blade stays */
+                give_up(gs2, f_clock); f_clock += 5000; g_poll_last = 0; order_poll(NULL, f_clock); int z3 = st_gun_try == g2 + 1;              /* cannot be reached: the gun */
+                int z4 = gave_up(pg.obj, f_clock) && !gave_up(enemy.obj, f_clock) && !gave_up(pg.obj, f_clock + NOREACH_MS); gs2->nr_until = gs2->gb_ms = 0; g_gb = 0;
+                {   /* 0.1.53: the only enemy near is downed, no tag on him (AI-owned): the gun; stunned: still an enemy */
+                    static uint8_t ab[0x40], vb[0x200]; vs_off_t gv = g_vs; void *k = *(void **)(enemy.obj + 0x578); memset(vb, 0, sizeof vb);
+                    g_vs.act = 0x578; g_vs.vit = 0x18; g_vs.st = 0x174; g_vs.mask = 3; *(void **)(ab + 0x18) = vb; *(void **)(enemy.obj + 0x578) = ab;
+                    vb[0x174] = 2; f_clock += 10000; g_poll_last = 0; g2 = st_gun_try; order_poll(NULL, f_clock); int w1 = st_gun_try == g2 && !is_down(enemy.obj);
+                    vb[0x174] = 6; f_clock += 10000; g_poll_last = 0; g2 = st_gun_try; order_poll(NULL, f_clock); int w2 = st_gun_try == g2 + 1 && is_down(enemy.obj);
+                    *(void **)(enemy.obj + 0x578) = k; g_vs = gv;
+                    fprintf(stderr, "0.1.53 downed enemy without the tag: stunned kept %d downed left %d -> %s\n", w1, w2, w1 && w2 ? "OK" : "FAIL"); if (!(w1 && w2)) q1 = 0;
+                }
+                fprintf(stderr, "0.1.51 back to the gun: far charge blocked %d in range kept %d no way to him %d memory %d -> %s\n", z1, z2, z3, z4, z1 && z2 && z3 && z4 ? "OK" : "FAIL");
+                if (!(z1 && z2 && z3 && z4)) q1 = 0;
+            }
             if (!(y1 && y2 && y3 && y4 && y5)) q1 = 0;
             cfg_prox_on = 0; cfg_esc_ms = 0;
         }
@@ -6182,6 +6880,157 @@ int main(int argc, char **argv)
         /* (c) stance */
         int c1 = ms_decide(t42_ctx(cx, &sword, &sn, tn)) == MELEE && ms_decide(t42_ctx(cx, &bolter, &sn, tn)) == REJECT;
         int c2 = ms_decide(t42_ctx(cx, &hvy, &sn, tv)) == MELEE;
+        {   /* 0.1.53: given up: no blade from the engine's own choice, guns free, also for a [Zerg] man */
+            unit_t *g1 = unit_of(mi.obj, 1), *g2 = unit_of(mz.obj, 1); uint32_t a1_ = g1->ad_until, a2_ = g2->ad_until; give_up(g1, f_clock); give_up(g2, f_clock);
+            int g = ms_decide(t42_ctx(cx, &sword, &mi, tn)) == REJECT && ms_decide(t42_ctx(cx, &bolter, &mi, tn)) == PASS && ms_decide(t42_ctx(cx, &sword, &mz, tn)) == REJECT && ms_decide(t42_ctx(cx, &bolter, &mz, tn)) == PASS;
+            g1->nr_until = g1->gb_ms = g2->nr_until = g2->gb_ms = 0; g_gb = 0; g1->ad_until = a1_; g2->ad_until = a2_;
+            g = g && ms_decide(t42_ctx(cx, &sword, &mi, tn)) == PASS && ms_decide(t42_ctx(cx, &sword, &mz, tn)) == MELEE;
+            fprintf(stderr, "0.1.53 weapon choice while given up: %s\n", g ? "OK" : "FAIL"); if (!g) fails++;
+        }
+        {   /* 0.1.54: a human player's man outside the stance, [AutoDraw] PlayerUnits=1 */
+            static fake_t pd, ph; static uint8_t pb[0x400], tf[0x40]; int sv = cfg_ad_player;
+            memset(&pd, 0, sizeof pd); memset(&ph, 0, sizeof ph); memset(pb, 0, sizeof pb); pd.obj[0x30] = ph.obj[0x30] = 6; pb[0x398] = 1;
+            fake_vec(pd.obj + cfg_enttags, pd.tags, "faction_ig", NULL, NULL); fake_vec(ph.obj + cfg_enttags, ph.tags, "faction_ig", "has_melee_weapon", NULL);
+            *(uint8_t **)(pd.obj + 0xDC8) = *(uint8_t **)(ph.obj + 0xDC8) = pb;
+            float ex = *(float *)(enemy.obj + 0x74); unit_t *ps_ = unit_of(pd.obj, 1);
+#define P54_LEFT (st_probe == q0 && !ps_->ad_until && !ps_->probe_ms && !ps_->blind_ms)
+            memset(tf, 0, sizeof tf); *(void **)(tf + 0x18) = enemy.obj; *(float *)(tf + 0x28) = 200.0f;     /* 10 m */
+            f_clock += 5000; cfg_ad_player = 1;
+            int p1 = ms_decide(t42_ctx(cx, &sword, &pd, tn)) == PASS && ms_decide(t42_ctx(cx, &bolter, &pd, tn)) == PASS;
+            int p2 = ms_decide(t42_ctx(cx, &sword, &pd, tf)) == REJECT && ms_decide(t42_ctx(cx, &bolter, &pd, tf)) == PASS;
+            int p3 = ms_decide(t42_ctx(cx, &sword, &pd, tv)) == REJECT && ms_decide(t42_ctx(cx, &hvy, &pd, tv)) == REJECT;
+            uint32_t q0 = st_probe; scan_note(t42_ctx(cx, &bolter, &pd, tf)); int p4 = P54_LEFT && has_melee(pd.obj);        /* 10 m: left alone */
+            pb[0x399] |= 1 << 2;                                                                               /* hold fire */
+            scan_note(t42_ctx(cx, &bolter, &pd, tn)); int p5 = P54_LEFT && ms_decide(t42_ctx(cx, &sword, &pd, tn)) == REJECT;
+            pb[0x399] = 2 << 2;                                                                                /* return fire */
+            scan_note(t42_ctx(cx, &bolter, &pd, tn)); p5 = p5 && P54_LEFT && ms_decide(t42_ctx(cx, &sword, &pd, tn)) == REJECT;
+            pb[0x399] = 1 << 4;                                                                                /* hold position, free to fire */
+            scan_note(t42_ctx(cx, &bolter, &pd, tn)); int p6 = ps_->ad_until != 0 && ms_decide(t42_ctx(cx, &bolter, &pd, tn)) == REJECT;
+            ps_->ad_until = 0;
+            pb[0x399] = 0;
+            /* blade in hand: 10 m off no charge, at 2 m the fight order */
+            memset(g_pend, 0, sizeof g_pend); *(float *)(enemy.obj + 0x74) = 200.0f;
+            uint32_t c0 = st_charge_q, h0_ = st_fight_q; charge_note(t42_ctx(cx, &sword, &ph, tf), 1, 0); int p7 = st_charge_q == c0 && st_fight_q == h0_;
+            *(float *)(enemy.obj + 0x74) = 40.0f; f_clock += 5000; charge_note(t42_ctx(cx, &sword, &ph, tn), 1, 0); int p8 = st_charge_q + st_fight_q > c0 + h0_;
+            memset(g_pend, 0, sizeof g_pend);
+            /* put on hold fire with the dll's blade out: the gun comes back; free to fire with the enemy at 2 m: it stays */
+            unit_t *hs = unit_of(ph.obj, 1); void *tc_ = g_melee_tc; takeitem_t ti_ = g_takeitem; g_takeitem = (takeitem_t)f_take; g_melee_tc = ftc;
+            strcpy(hs->gun, "lasgun"); hs->gun_ms = hs->fr_ms = 0; hs->ad_until = 0; hs->ad_draw_ms = f_clock; memset(g_known, 0, sizeof g_known); known_note(ph.obj, f_clock);
+            pb[0x399] = 1 << 2; uint32_t g0 = st_gun_try; f_clock += 6000; g_poll_last = 0; order_poll(NULL, f_clock); int p9 = st_gun_try == g0 + 1;
+            pb[0x399] = 0; hs->gun_ms = 0; hs->fr_ms = f_clock + 6000; g0 = st_gun_try; f_clock += 6000; g_poll_last = 0; order_poll(NULL, f_clock); int p10 = st_gun_try == g0;
+            hs->gun[0] = 0; memset(g_known, 0, sizeof g_known); memset(g_want, 0, sizeof g_want); memset(g_dpend, 0, sizeof g_dpend); memset(g_pend, 0, sizeof g_pend);
+            g_takeitem = ti_; g_melee_tc = tc_;
+            /* in the stance nothing changes; PlayerUnits=0 = 0.1.53 */
+            fake_vec(pd.obj + cfg_enttags, pd.tags, "faction_ig", "melee_stance", NULL); f_clock += 5000;
+            int p11 = ms_decide(t42_ctx(cx, &sword, &pd, tf)) == MELEE && !pl_defend(pd.obj);
+            fake_vec(pd.obj + cfg_enttags, pd.tags, "faction_ig", NULL, NULL); cfg_ad_player = 0; f_clock += 5000;
+            q0 = st_probe; scan_note(t42_ctx(cx, &bolter, &pd, tn)); int p12 = P54_LEFT && ms_decide(t42_ctx(cx, &sword, &pd, tn)) == REJECT;
+            cfg_ad_player = sv; *(float *)(enemy.obj + 0x74) = ex;
+            int ok = p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && p9 && p10 && p11 && p12;
+            {   /* 0.1.57: sight and level */
+                static fake_t ra, rb; static uint8_t sa_[0x300], sb2[0x300], qa[0x40], qb[0x40]; static uint8_t *la[1], *lb[1]; int xf = 0;
+                memset(&ra, 0, sizeof ra); memset(&rb, 0, sizeof rb); memset(sa_, 0, sizeof sa_); memset(sb2, 0, sizeof sb2); memset(qa, 0, sizeof qa); memset(qb, 0, sizeof qb);
+                ra.obj[0x30] = rb.obj[0x30] = 6; *(float *)(rb.obj + 0x74) = 60.0f;
+                if (!can_reach0(ra.obj, rb.obj)) xf |= 1;                                                       /* no sensor on either: as before */
+                *(uint8_t **)(ra.obj + 0xDD0) = sa_; *(uint8_t **)(rb.obj + 0xDD0) = sb2;
+                if (can_reach0(ra.obj, rb.obj)) xf |= 2;                                                        /* nobody knows of the other */
+                la[0] = qa; lb[0] = qb; *(void **)(qa + 0x18) = rb.obj; *(void **)(qb + 0x18) = ra.obj;
+                *(uint8_t ***)(sa_ + 0x280) = la; *(uint8_t ***)(sa_ + 0x288) = la + 1; *(uint8_t ***)(sb2 + 0x280) = lb; *(uint8_t ***)(sb2 + 0x288) = lb + 1;
+                *(uint32_t *)(qa + 0x10) = 1u << 28 | 1u << 17; if (can_reach0(ra.obj, rb.obj)) xf |= 4;        /* knows where he is, does not see him */
+                *(uint32_t *)(qa + 0x10) |= 1u << 29; if (!can_reach0(ra.obj, rb.obj) || !can_reach0(rb.obj, ra.obj)) xf |= 8;
+                *(uint32_t *)(qa + 0x10) = 0; *(uint32_t *)(qb + 0x10) = 1u << 29; if (!can_reach0(ra.obj, rb.obj)) xf |= 16;   /* only the other one sees */
+                sb2[0x18] = 1; if (can_reach0(ra.obj, rb.obj)) xf |= 32;                                        /* a sensor that is off tells nothing */
+                sb2[0x18] = 0; cfg_sight = 0; *(uint32_t *)(qb + 0x10) = 0; if (!can_reach0(ra.obj, rb.obj)) xf |= 64; cfg_sight = 1;
+                *(uint32_t *)(qa + 0x10) = 1u << 29; *(float *)(ra.obj + 0x7C) = 56.0f; if (can_reach0(ra.obj, rb.obj)) xf |= 128;   /* 2.8 m up, 3 m off */
+                *(float *)(ra.obj + 0x7C) = 30.0f; if (!can_reach0(ra.obj, rb.obj)) xf |= 256;                  /* a step / slope */
+                *(float *)(ra.obj + 0x7C) = 56.0f; *(float *)(rb.obj + 0x74) = 98.0f; if (!can_reach0(ra.obj, rb.obj)) xf |= 512;    /* a steep hill, 30 degrees */
+                f_clock += 50; if (!can_reach(ra.obj, rb.obj)) xf |= 32768; *(float *)(ra.obj + 0x7C) = 400.0f; if (!can_reach(ra.obj, rb.obj)) xf |= 32768; f_clock += 50; if (can_reach(ra.obj, rb.obj)) xf |= 32768;   /* one answer per quant */
+                {   /* knife at a seated man: refused for 10 s without a gun pick, then his */
+                    static fake_t sd; memset(&sd, 0, sizeof sd); sd.obj[0x30] = 6; *(uint32_t *)(sd.obj + cfg_linkoff) |= 1u << cfg_linkbit; static uint8_t ts_[0x40]; memset(ts_, 0, sizeof ts_); *(void **)(ts_ + 0x18) = sd.obj; *(float *)(ts_ + 0x28) = *(float *)(sd.obj + 0x74) = 40.0f;
+                    static fake_t ai; memset(&ai, 0, sizeof ai); ai.obj[0x30] = 6; fake_vec(ai.obj + cfg_enttags, ai.tags, "faction_ig", NULL, NULL); int am_ = cfg_am_ai; cfg_am_ai = 1; if (!may_melee(ai.obj)) xf |= 1 << 23; unit_t *au = unit_of(ai.obj, 1); strcpy(au->last_gun, "lasgun"); au->nr_until = 0;
+                    if (ms_decide(t42_ctx(cx, &sword, &ai, ts_)) != REJECT) xf |= 1 << 16;
+                    for (int q = 0; q < 9; q++) { f_clock += 1000; if (ms_decide(t42_ctx(cx, &sword, &ai, ts_)) != REJECT) xf |= 1 << 17; }
+                    f_clock += 1500; if (ms_decide(t42_ctx(cx, &sword, &ai, ts_)) == REJECT) xf |= 1 << 18;
+                    f_clock += 9000; if (ms_decide(t42_ctx(cx, &sword, &ai, ts_)) != REJECT) xf |= 1 << 19;                /* a new fight later: from the start */
+                    au->last_gun[0] = 0; if (ms_decide(t42_ctx(cx, &sword, &ai, ts_)) == REJECT) xf |= 1 << 20;            /* no gun at all: the knife */
+                    /* a wall: an AI man with a gun does not take the knife for the man behind it, one without a gun does */
+                    static fake_t wl; memset(&wl, 0, sizeof wl); wl.obj[0x30] = 6; *(float *)(wl.obj + 0x74) = 40.0f; memset(qa, 0, sizeof qa); memset(sa_, 0, 0x280); *(uint8_t **)(ai.obj + 0xDD0) = sa_; *(uint8_t **)(wl.obj + 0xDD0) = sb2; memset(qb, 0, sizeof qb);
+                    *(void **)(ts_ + 0x18) = wl.obj; strcpy(au->last_gun, "lasgun"); f_clock += 50; if (ms_decide(t42_ctx(cx, &sword, &ai, ts_)) != REJECT) xf |= 1 << 21;
+                    au->last_gun[0] = 0; f_clock += 50; if (ms_decide(t42_ctx(cx, &sword, &ai, ts_)) == REJECT) xf |= 1 << 22; cfg_am_ai = am_;
+                }
+                {   /* on his way: a move in front, standing or not; a follower's move inside an eComplexOrder; the stance: front order only */
+                    static uint8_t oa[0x80], oc[0x80], ch[0x80]; static void *bl_[2], *mp_[1]; uint8_t *qb_ = *(uint8_t **)(pd.obj + 0xDC8); void *of = *(void **)(qb_ + 0xF0); uint32_t f39 = *(uint32_t *)(qb_ + 0x39C); int vn = g_vtn_n;
+                    float px = *(float *)(pd.obj + 0x74); void **vm = (void **)0xA008, **vc = (void **)0xA010, **vr = (void **)0xA018;
+                    g_vtn_vt[g_vtn_n] = vm; g_vtn_nm[g_vtn_n++] = ".?AUeMoveTask@Order@@"; g_vtn_vt[g_vtn_n] = vc; g_vtn_nm[g_vtn_n++] = ".?AVeComplexOrder@@"; g_vtn_vt[g_vtn_n] = vr; g_vtn_nm[g_vtn_n++] = ".?AUeRepair@Order@@";
+                    *(uint32_t *)(qb_ + 0x39C) &= ~0x1000u; *(void **)(qb_ + 0xF0) = NULL; if (on_his_way(pd.obj)) xf |= 1 << 24;
+                    *(void ***)oa = vm; *(void **)(qb_ + 0xF0) = oa; if (!on_his_way(pd.obj)) xf |= 1 << 25;    /* just sent */
+                    f_clock += 500; if (!on_his_way(pd.obj)) xf |= 1 << 25;
+                    f_clock += 600; if (on_his_way(pd.obj)) xf |= 1 << 26;                                     /* a move of the engine's (not in his own queue): a second on the spot */
+                    *(void **)(qb_ + 0xF0) = NULL; if (on_his_way(pd.obj)) xf |= 1 << 26; *(void **)(qb_ + 0xF0) = oa;   /* there: the order is gone */
+                    *(float *)(pd.obj + 0x74) += 10.0f; if (!on_his_way(pd.obj)) xf |= 1 << 27;                /* runs on */
+                    *(void ***)oc = vc; *(void ***)ch = vm; bl_[0] = ch; mp_[0] = bl_; *(void **)(oc + 0x30) = mp_; *(uint64_t *)(oc + 0x38) = 1; *(uint64_t *)(oc + 0x40) = 0; *(uint64_t *)(oc + 0x48) = 1;
+                    *(void **)(qb_ + 0xF0) = oc; if (!on_his_way(pd.obj)) xf |= 1 << 28;                       /* follows his leader */
+                    *(void ***)ch = vr; if (on_his_way(pd.obj)) xf |= 1 << 29;                                 /* repairs: defends himself */
+                    *(void ***)ch = vm; fake_vec(pd.obj + cfg_enttags, pd.tags, "faction_ig", "melee_stance", NULL); f_clock += 50; if (on_his_way(pd.obj) || moving_on(pd.obj)) xf |= 1 << 30;   /* in the stance: the front order only, as before */
+                    fake_vec(pd.obj + cfg_enttags, pd.tags, "faction_ig", NULL, NULL); f_clock += 50;
+                    *(void **)(qb_ + 0xF0) = of; *(uint32_t *)(qb_ + 0x39C) = f39; *(float *)(pd.obj + 0x74) = px; g_vtn_n = vn;
+                }
+                {   /* noted orders: an order gone from the queue is forgotten, one still in it stays; more than 4 in a bucket: the ring goes on */
+                    static mine_t kp[NMINE]; memcpy(kp, g_mine, sizeof kp); static uint8_t o1[0x40], o2[0x40]; *(void **)o1 = *(void **)o2 = (void *)0x8888;
+                    uint8_t *qb_ = *(uint8_t **)(pd.obj + 0xDC8); void *of = *(void **)(qb_ + 0xF0); uint32_t f39 = *(uint32_t *)(qb_ + 0x39C); *(uint32_t *)(qb_ + 0x39C) &= ~0x1000u; *(void **)(qb_ + 0xF0) = o1;
+                    memset(g_mine, 0, sizeof g_mine); memset(g_known, 0, sizeof g_known); static uint8_t *lv[NKNOWN]; memset(lv, 0, sizeof lv); lv[3] = pd.obj; mine_add(pd.obj, o1, (void **)0x8888); mine_add(pd.obj, o2, (void **)0x8888);
+                    if (!is_mine(pd.obj, o1) || !is_mine(pd.obj, o2) || is_mine(ph.obj, o1)) xf |= 1024;
+                    mine_purge(lv, f_clock + 100); if (!is_mine(pd.obj, o2)) xf |= 2048;
+                    mine_purge(lv, f_clock + 600); if (!is_mine(pd.obj, o1) || is_mine(pd.obj, o2)) xf |= 4096;
+                    lv[3] = NULL; mine_purge(lv, f_clock + 5000); if (!is_mine(pd.obj, o1)) xf |= 8192;
+                    mine_purge(lv, f_clock + 21000); if (is_mine(pd.obj, o1)) xf |= 16384;
+                    *(void **)(qb_ + 0xF0) = of; *(uint32_t *)(qb_ + 0x39C) = f39; memcpy(g_mine, kp, sizeof kp);
+                }
+                fprintf(stderr, "0.1.57 sight, level, noted orders: failures 0x%X -> %s\n", xf, xf ? "FAIL" : "OK"); if (xf) fails++;
+                {   /* 0.1.58: the move comes first */
+                    uint32_t wf = 0; int vn = g_vtn_n, aa = cfg_ad_on, apl = cfg_ad_player, nam = n_amtag; cfg_ad_on = cfg_ad_player = 1; if (!n_amtag) n_amtag = 1; static fake_t wm, wl; static uint8_t wb[0x400], lb[0x400], sq[0x200], oa[0x80], oc[0x80], oh[0x80], ch[0x80], ol[0x80]; static void *qk[2], *qm[1], *lk[2], *lm[1], *ck_[2], *cm_[1];
+                    void **vm = (void **)0xB008, **vc = (void **)0xB010, **vr = (void **)0xB018, **va = (void **)0xB020, **vl = (void **)0xB028;
+                    g_vtn_vt[g_vtn_n] = vm; g_vtn_nm[g_vtn_n++] = ".?AUeMoveTask@Order@@"; g_vtn_vt[g_vtn_n] = vc; g_vtn_nm[g_vtn_n++] = ".?AVeComplexOrder@@"; g_vtn_vt[g_vtn_n] = vr; g_vtn_nm[g_vtn_n++] = ".?AUeAvoidGrenade@Order@@"; g_vtn_vt[g_vtn_n] = va; g_vtn_nm[g_vtn_n++] = ".?AUeAdvance@Order@@"; g_vtn_vt[g_vtn_n] = vl; g_vtn_nm[g_vtn_n++] = ".?AUeLeave@Order@@";
+                    memset(&wm, 0, sizeof wm); memset(&wl, 0, sizeof wl); memset(wb, 0, sizeof wb); memset(lb, 0, sizeof lb); memset(sq, 0, sizeof sq); wm.obj[0x30] = wl.obj[0x30] = 6;
+                    memcpy(wm.obj + 0xDA8, pd.obj + 0xDA8, 8); memcpy(wl.obj + 0xDA8, pd.obj + 0xDA8, 8); fake_vec(wm.obj + cfg_enttags, wm.tags, "faction_ig", NULL, NULL); fake_vec(wl.obj + cfg_enttags, wl.tags, "faction_ig", NULL, NULL);
+                    *(uint8_t **)(wm.obj + 0xDC8) = wb; *(uint8_t **)(wl.obj + 0xDC8) = lb; *(uint32_t *)(wb + 0x398) = *(uint32_t *)(lb + 0x398) = 1; *(uint8_t **)(wb + 0x38) = wm.obj; *(uint8_t **)(lb + 0x38) = wl.obj;
+                    *(uint8_t **)(wb + 0x100) = *(uint8_t **)(lb + 0x100) = sq; *(uint8_t **)(sq + 0xA8) = wl.obj;
+                    *(void ***)oa = va; *(void ***)oc = vc; *(void ***)oh = vr; *(void ***)ch = vm;
+                    #define QUE(b_, k_, m_, o_) (k_[0] = (o_), m_[0] = k_, *(void **)((b_) + 0x70) = m_, *(uint64_t *)((b_) + 0x78) = 1, *(uint64_t *)((b_) + 0x80) = 0, *(int32_t *)((b_) + 0x88) = (o_) ? 1 : 0, *(uint32_t *)((b_) + 0x39C) = (o_) ? 0x1000 : 0)
+                    #define LONG20 (f_clock += 50, on_his_way(wm.obj), f_clock += 20000, on_his_way(wm.obj))
+                    QUE(lb, lk, lm, (void *)oa); QUE(wb, qk, qm, NULL); *(uint32_t *)(wb + 0x39C) = 0x200; *(void **)(wb + 0xF0) = oc;                              /* the leader on a click order, he follows */
+                    if (!LONG20) wf |= 1;
+                    *(uint32_t *)(wb + 0x39C) = 0; if (LONG20) wf |= 2; *(uint32_t *)(wb + 0x39C) = 0x200;                             /* in the squad, does not follow */
+                    *(uint8_t **)(sq + 0xA8) = wm.obj; if (LONG20) wf |= 2; *(uint8_t **)(sq + 0xA8) = NULL; if (LONG20) wf |= 2; *(uint8_t **)(sq + 0xA8) = wl.obj; *(void **)(wb + 0x100) = NULL; if (LONG20) wf |= 2; *(void **)(wb + 0x100) = sq;   /* leader himself, no leader, no squad */
+                    QUE(lb, lk, lm, NULL); if (LONG20) wf |= 4;                                                                    /* the leader is there, he too */
+                    *(float *)(wb + 0x138) = *(float *)(wm.obj + 0x74) + 100.0f; if (!LONG20) wf |= 4; *(float *)(wb + 0x138) = *(float *)(wm.obj + 0x74);   /* the leader is there, he is 5 m behind */
+                    QUE(lb, lk, lm, (void *)oa); lb[0x398] = 2; *(uint32_t *)(lb + 0x398) = 1; wl.obj[0xDA8] ^= 1; if (LONG20) wf |= 8; wl.obj[0xDA8] ^= 1;   /* somebody else's leader */
+                    QUE(lb, lk, lm, NULL); ck_[0] = ch; cm_[0] = ck_; *(void **)(oc + 0x30) = cm_; *(uint64_t *)(oc + 0x38) = 1; *(uint64_t *)(oc + 0x40) = 0; *(uint64_t *)(oc + 0x48) = 1;
+                    unit_of(wm.obj, 1)->wo = NULL; f_clock += 50; if (!on_his_way(wm.obj)) wf |= 16; f_clock += 900; if (!on_his_way(wm.obj)) wf |= 16; f_clock += 300; if (on_his_way(wm.obj)) wf |= 32;   /* a move of the engine's: a second */
+                    unit_of(wm.obj, 1)->wo = NULL; unit_of(wm.obj, 1)->wp_ms = 0; f_clock += 50; if (!on_his_way(wm.obj) || on_way_pick(wm.obj)) wf |= 65536;              /* and never for the weapon pick */
+                    *(uint64_t *)(oc + 0x48) = 0;
+                    QUE(wb, qk, qm, (void *)oa); if (!LONG20) wf |= 64; *(void ***)ol = vl; qk[0] = ol; qk[1] = oa; *(int32_t *)(wb + 0x88) = 2; if (!LONG20) wf |= 64; qk[1] = oh; if (LONG20) wf |= 64; QUE(wb, qk, qm, (void *)oa);   /* also behind getting out of a seat */                                                            /* his own click order */
+                    *(uint32_t *)(wb + 0x39C) = 0; *(void **)(wb + 0xF0) = oh; if (!LONG20) wf |= 128;                             /* a grenade: the engine's order on top */
+                    /* the weapon pick: guns free at once, the knife refused, after 10 s without a gun the knife */
+                    unit_t *wu = unit_of(wm.obj, 1); strcpy(wu->last_gun, "lasgun"); wu->seat_ms = 0; f_clock += 50; wu->ad_until = f_clock + 2000; wu->probe_ms = f_clock; uint32_t wp0 = st_way_pick;
+                    if (mm_tags(wm.obj)) goto wf_done;                                                                             /* the --amtag run: he may melee anyway */
+                    if (!pl_defend(wm.obj)) wf |= 256;
+                    if (ms_decide(t42_ctx(cx, &bolter, &wm, tn)) != PASS || wu->ad_until || wu->probe_ms) wf |= 512;
+                    if (ms_decide(t42_ctx(cx, &sword, &wm, tn)) != REJECT || st_way_pick != wp0 + 1) wf |= 1024;
+                    for (int q = 0; q < 9; q++) { f_clock += 1000; ms_decide(t42_ctx(cx, &sword, &wm, tn)); } if (st_way_pick != wp0 + 10) wf |= 2048;
+                    f_clock += 1500; ms_decide(t42_ctx(cx, &sword, &wm, tn)); if (st_way_pick != wp0 + 10) wf |= 4096;             /* empty gun */
+                    wu->last_gun[0] = 0; wu->seat_ms = 0; f_clock += 50; ms_decide(t42_ctx(cx, &sword, &wm, tn)); if (st_way_pick != wp0 + 10) wf |= 8192;   /* no gun */
+                    strcpy(wu->last_gun, "lasgun"); *(void **)(wb + 0xF0) = NULL; QUE(wb, qk, qm, NULL); wu->ad_until = f_clock + 3000; f_clock += 50; ms_decide(t42_ctx(cx, &sword, &wm, tn)); if (st_way_pick != wp0 + 10 || !wu->ad_until) wf |= 16384;   /* there: as before */
+                    *(uint32_t *)(wb + 0x398) = 2; QUE(wb, qk, qm, (void *)oa); if (on_his_way(wm.obj)) wf |= 32768;               /* an AI man: never */
+                wf_done:
+                    g_vtn_n = vn; cfg_ad_on = aa; cfg_ad_player = apl; n_amtag = nam; wu->ad_until = 0; wu->last_gun[0] = 0;
+                    fprintf(stderr, "0.1.58 the move comes first: failures 0x%X -> %s\n", wf, wf ? "FAIL" : "OK"); if (wf) fails++;
+                }
+            }
+            fprintf(stderr, "0.1.54 player's man defends himself: near %d far %d vehicle %d far scan %d hold/return fire %d draw %d | no far charge %d near fight %d | gun back on hold fire %d kept %d | stance %d off %d -> %s\n",
+                    p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, ok ? "OK" : "FAIL"); if (!ok) fails++;
+#undef P54_LEFT
+        }
         int okb = b1 && b2 && b3 && b4 && b5 && c1 && c2;
         printf("0.7.42 (b) melee_infantry: knife engine's choice %d gun %d zerg %d zerg fight order issued %d probed %d | (c) stance: knife %d vehicle %d -> %s\n",
                b1, b2, b3, b4, b5, c1, c2, okb ? "OK" : "FAIL");
@@ -6275,6 +7124,61 @@ int main(int argc, char **argv)
         /* (h) WeaponAttack: the run goes on to fight range, the old distance without it or without the weapon in hand */
         if (close_of(sm.obj, 0) != cfg_ad_dist || close_of(se.obj, 0) != cfg_close || close_of(sm.obj, 1) != cfg_close_veh) fail |= 32768;
         cfg_weapon_attack = 0; if (close_of(sm.obj, 0) != cfg_close) fail |= 65536;
+        {   /* (j) 0.1.52: given up on: only by a man with a gun, only after a whole series at that enemy; the gun order cancels the dll's own */
+            int jf = 0, aa = cfg_am_ai; takeitem_t ti = g_takeitem; unit_t *mu = unit_of(sm.obj, 1); float sfy = *(float *)(sf.obj + 0x78); char gk[72]; memcpy(gk, mu->gun, sizeof gk);
+            cfg_am_ai = 1; g_takeitem = (takeitem_t)f_cs_take; *(void **)so = (void *)0x8888; *(uint32_t *)(so + 0x38) = 1; *(void **)(so + 0x58) = se.obj; sk[0] = so; *(int32_t *)(sb_ + 0x88) = 1;
+            fake_vec(sm.obj + cfg_enttags, sm.tags, "faction_sm", "has_melee_weapon", NULL); *(float *)(sf.obj + 0x78) = 9000.0f;
+#define GIVEUP(g) do { snprintf(mu->gun, sizeof mu->gun, "%s", g); mu->nr_until = mu->gb_ms = 0; g_gb = 0; sl->pl = 0; f_clock += 9000; known_note(sm.obj, f_clock); known_note(se.obj, f_clock); known_note(sf.obj, f_clock); \
+            sl->sg_rest = 0; SPOLL(250); sl->sg_n = cfg_stare_max; sl->sg_last = se.obj; sl->sg_fix = f_clock; for (int i = 0; i < 5 && !sl->sg_rest && sl->sg_n; i++) SPOLL(250); } while (0)
+            static uint8_t gt_[0x10]; int gn0 = n_guntc; snprintf(g_guntc[gn0].name, sizeof g_guntc[gn0].name, "lasgun"); g_guntc[gn0].tc = gt_; n_guntc = gn0 + 1;   /* item tags: the engine's builder is not here */
+            mine_add(sm.obj, so, order_vt(so));
+            mu->last_gun[0] = 0; GIVEUP(""); if (gave_up(sm.obj, f_clock) || mu->gb_ms || !sl->sg_rest) jf |= 1;                                          /* no gun: the old rest */
+            fake_vec(sm.obj + cfg_enttags, sm.tags, "melee_stance", "has_melee_weapon", NULL); GIVEUP("lasgun"); if (mu->nr_until || mu->gb_ms || !sl->sg_rest) jf |= 2;   /* in the stance: the old rest */
+            fake_vec(sm.obj + cfg_enttags, sm.tags, "faction_sm", "has_melee_weapon", NULL);
+            GIVEUP("lasgun"); if (!gave_up(sm.obj, f_clock) || !mu->gb_ms || !g_gb || !sl->sg_rest) jf |= 4;
+            own_note(sl, so); f_nfl = 0; int o0 = f_orders; gunback_flush(sm.obj); if (f_orders != o0 || !g_gb || !mu->gb_ms) jf |= 8;   /* never in his own scan */
+            gunback_flush(NULL); if (f_orders != o0 + 1 || f_nfl != 1 || f_fl[0] != 5 || g_gb || mu->gb_ms) jf |= 16;
+            gunback_flush(NULL); if (f_orders != o0 + 1) jf |= 32;
+            mu->gb_ms = f_clock; g_gb = 1; f_nfl = 0; *(void **)so = (void *)0x9999; gunback_flush(NULL); if (f_nfl != 1 || f_fl[0] != 1) jf |= 64;   /* someone else's order in front: not cancelled */
+            *(void **)so = (void *)0x8888; mu->gb_ms = f_clock; g_gb = 1; f_nfl = 0; f_clock += 3100; gunback_flush(NULL); if (f_nfl || mu->gb_ms || g_gb) jf |= 128;
+            {   /* 0.1.56: the enemy got away, the dll's own attack order still in front: asked for once, then given with flags 5; no scan: appended */
+                int kf = 0; float ey = *(float *)(se.obj + 0x78); unit_t *u_ = unit_of(sm.obj, 1); last_t *kl = last_of(sm.obj, 1); void *lo = kl->last_o; int on = kl->own_n;
+                *(float *)(se.obj + 0x78) = 8000.0f; *(void **)so = (void *)0x8888; own_note(kl, so); u_->nr_until = u_->gb_ms = 0; g_gb = 0; u_->gb_try = 0; u_->gun_ms = 0; snprintf(u_->gun, sizeof u_->gun, "lasgun");
+                f_clock += 9000; int q0 = f_orders; f_nfl = 0;
+                if (ranged_back(sm.obj, f_clock, NULL) != 1 || f_orders != q0 || !u_->gb_ms || !g_gb) kf |= 1;
+                gunback_flush(NULL); if (f_orders != q0 + 1 || f_nfl != 1 || f_fl[0] != 5 || u_->gb_try) kf |= 2;
+                f_clock += 9000; f_nfl = 0; own_note(kl, so); ranged_back(sm.obj, f_clock, NULL); f_clock += 3100; gunback_flush(NULL); if (f_nfl) kf |= 4;
+                ranged_back(sm.obj, f_clock, NULL); if (f_nfl != 1 || f_fl[0] != 1) kf |= 8;                       /* no scan came by: appended */
+                f_clock += 9000; f_nfl = 0; *(void **)so = (void *)0x9999; ranged_back(sm.obj, f_clock, NULL); if (f_nfl != 1 || f_fl[0] != 1) kf |= 16;   /* somebody else's order: never cancelled */
+                if (moving_on(sm.obj)) kf |= 32;
+                *(void **)so = (void *)0x8888; if (moving_on(sm.obj)) kf |= 64;
+                *(float *)(se.obj + 0x78) = ey; kl->last_o = lo; kl->own_n = on; u_->gb_ms = 0; g_gb = 0; u_->gb_try = 0; f_nfl = 0;
+                fprintf(stderr, "0.1.56 own order gives way to the gun: failures 0x%X -> %s\n", kf, kf ? "FAIL" : "OK"); if (kf) fails++;
+            }
+            /* two men behind a wall, the nearest changes at every look: he gets the gun after one series */
+            *(float *)(sf.obj + 0x74) = 1000.0f; *(float *)(sf.obj + 0x78) = 1030.0f; mu->nr_until = mu->gb_ms = 0; g_gb = 0; sl->sg_n = 0; sl->sg_rest = 0; sl->sg_last = NULL;
+            { int n = 0; for (; n < 60 && !gave_up(sm.obj, f_clock); n++) { *(void **)(so + 0x58) = (n / 5) & 1 ? sf.obj : se.obj; memset(g_pend, 0, sizeof g_pend); known_note(sm.obj, f_clock); known_note(se.obj, f_clock); known_note(sf.obj, f_clock); SPOLL(250); }
+              if (n >= 60 || !mu->gb_ms) jf |= 256; else if (n > 32) jf |= 512; }
+            /* the enemy of the earlier tries is dead, or they were long ago: a new count, no giving up */
+            *(void **)(so + 0x58) = se.obj; *(float *)(sf.obj + 0x78) = 9000.0f; mu->nr_until = mu->gb_ms = 0; g_gb = 0;
+#define ONESTARE(last, ago) do { mu->nr_until = mu->gb_ms = 0; sl->sg_rest = 0; memset(g_pend, 0, sizeof g_pend); known_note(sm.obj, f_clock); known_note(se.obj, f_clock); SPOLL(250); sl->sg_ms = f_clock; sl->sg_n = cfg_stare_max; sl->sg_last = (last); \
+            uint32_t q0 = st_stare; for (int i = 0; i < 8 && st_stare == q0; i++) { sl->sg_fix = f_clock + 250 - (ago); SPOLL(250); } } while (0)
+            ONESTARE((void *)0x1234, 500); if (gave_up(sm.obj, f_clock) || sl->sg_n != 1) jf |= 1024;
+            ONESTARE(se.obj, SERIES_MS + 500); if (gave_up(sm.obj, f_clock) || sl->sg_n != 1) jf |= 2048;
+            ONESTARE(se.obj, 500); if (!gave_up(sm.obj, f_clock)) jf |= 4096;
+            {   /* the last enemy is down but listed: a new count; standing: the old one. The engine drew the blade: the last gun seen */
+                static uint8_t ab[0x40], vb[0x200]; vs_off_t gv = g_vs; void *k = *(void **)(sf.obj + 0x578); char lg[72]; memcpy(lg, mu->last_gun, sizeof lg); memset(vb, 0, sizeof vb);
+                g_vs.act = 0x578; g_vs.vit = 0x18; g_vs.st = 0x174; g_vs.mask = 3; *(void **)(ab + 0x18) = vb; *(void **)(sf.obj + 0x578) = ab;
+                vb[0x174] = 6; known_note(sf.obj, f_clock); ONESTARE(sf.obj, 500); if (gave_up(sm.obj, f_clock) || sl->sg_n != 1) jf |= 8192;
+                vb[0x174] = 0; known_note(sf.obj, f_clock); mu->gun[0] = 0; snprintf(mu->last_gun, sizeof mu->last_gun, "lasgun"); ONESTARE(sf.obj, 500); if (!gave_up(sm.obj, f_clock) || strcmp(mu->gun, "lasgun")) jf |= 16384;
+                *(void **)(sf.obj + 0x578) = k; g_vs = gv; memcpy(mu->last_gun, lg, sizeof lg);
+            }
+#undef ONESTARE
+            fprintf(stderr, "0.1.53 given up on: failures 0x%X -> %s\n", jf, jf ? "FAIL" : "OK"); if (jf) fails++;
+#undef GIVEUP
+            n_guntc = gn0; memset(&g_guntc[gn0], 0, sizeof g_guntc[gn0]);
+            mu->nr_until = mu->gb_ms = 0; g_gb = 0; *(float *)(sf.obj + 0x74) = 1045.0f; memcpy(mu->gun, gk, sizeof gk); cfg_am_ai = aa; g_takeitem = ti; *(float *)(sf.obj + 0x78) = sfy; memset(g_pend, 0, sizeof g_pend);
+        }
         /* (i) off: nothing */
         cfg_stare = 0; sl->sg_rest = 0; n0 = st_stare; for (int i = 0; i < 12; i++) SPOLL(250);
         if (st_stare != n0) fail |= 131072;
@@ -6283,6 +7187,80 @@ int main(int argc, char **argv)
 #undef SFLUSH
         g_vt_fight = vf; g_vt_attack = va; g_mkmove = mk; g_mvchange = mc; cfg_weapon_attack = wa; cfg_prox_on = pr; cfg_replace = rp; core_not_ally = na_; g_flush_inquant = 0; g_sm_defer = 0;
         memset(g_pend, 0, sizeof g_pend); memset(g_known, 0, sizeof g_known); memset(g_want, 0, sizeof g_want); *(uint8_t **)(sm.obj + 0xDC8) = NULL;
+    }
+    {   /* 0.1.50 [CloseSwitch] */
+        static fake_t cu, ce; static uint8_t cb[0x400], cst[0x500], cfo[0x100]; static void *ck[2], *cp_[1]; int fail = 0;
+        void **vf = g_vt_fight, **va = g_vt_attack; fight_t gf_ = g_fight; takeitem_t ti_ = g_takeitem; int wa = cfg_weapon_attack, nb = cfg_no_blow, pl = cfg_ad_player, ads = cfg_ad_on; uint8_t (*na_)(void *, void *) = core_not_ally;
+        char am[sizeof cfg_amtag]; memcpy(am, cfg_amtag, sizeof am); int ai = cfg_am_ai;
+        memset(&cu, 0, sizeof cu); memset(&ce, 0, sizeof ce); memset(cb, 0, sizeof cb); memset(cst, 0, sizeof cst); memset(cfo, 0, sizeof cfo);
+        memset(g_pend, 0, sizeof g_pend); memset(g_dpend, 0, sizeof g_dpend); memset(g_known, 0, sizeof g_known); memset(g_want, 0, sizeof g_want); core_not_ally = NULL;
+        cu.obj[0x30] = ce.obj[0x30] = 6; cu.obj[0xDA8] = 1; ce.obj[0xDA8] = 2; *(uint32_t *)(cu.obj + 0xC0) = 50; *(uint32_t *)(ce.obj + 0xC0) = 51;
+        *(float *)(cu.obj + 0x74) = 1080.0f; *(float *)(cu.obj + 0x78) = 1000.0f; *(float *)(ce.obj + 0x74) = 1000.0f; *(float *)(ce.obj + 0x78) = 1000.0f;
+        *(void **)(cst + 0x30) = cb; *(void **)(cb + 0x38) = cu.obj; *(uint8_t **)(cu.obj + 0xDC8) = cb;
+        ck[0] = cfo; cp_[0] = ck; *(uint32_t *)(cb + 0x39C) = 0x1000; *(void **)(cb + 0x70) = cp_; *(uint64_t *)(cb + 0x78) = 1; *(int32_t *)(cb + 0x88) = 0;
+        g_vt_fight = (void **)0x8888; g_vt_attack = (void **)0x7777; g_takeitem = (takeitem_t)f_cs_take; g_cs_range = f_cs_range; g_cs_fight = f_cs_helper; g_fight = (fight_t)f_cs_fight;
+        cfg_cs_on = 1; cfg_ad_on = 1; cfg_ad_player = 0; cfg_am_ai = 1; strcpy(cfg_amtag, "melee_infantry"); init_tag(); f_clock += 200000;
+#define CSRUN() (f_clock += 1000, f_cs_n = 0, f_cs_o = NULL, f_last_tgt = NULL, cs_fight(cst, ce.obj))
+#define CSPEND() ({ int n_ = 0; for (int i_ = 0; i_ < NDPEND; i_++) n_ += g_dpend[i_].used; n_; })
+        /* (a) the range: 0 in the def -> Distance, a value of its own stays, no human -> untouched */
+        f_cs_r = 0.0f; if (cs_range(cb, NULL, 1.0f) != cfg_cs_dist) fail |= 1;
+        f_cs_r = 60.0f; if (cs_range(cb, NULL, 1.0f) != 60.0f) fail |= 2;
+        f_cs_r = 0.0f; cu.obj[0x30] = 2; if (cs_range(cb, NULL, 1.0f) != 0.0f) fail |= 4;
+        /* (b) no human: the engine's helper, with its own eFight */
+        f_fights = 0; if (CSRUN() != 1 || f_cs_n != 1 || f_cs_o != (void *)0x88 || f_fights != 1) fail |= 8;
+        cu.obj[0x30] = 6;
+        /* (c) weapon in hand: the helper runs, its order is the attack order on that enemy, guns held off */
+        fake_vec(cu.obj + cfg_enttags, cu.tags, "faction_x", "has_melee_weapon", NULL); fake_vec(ce.obj + cfg_enttags, ce.tags, "faction_y", NULL, NULL);
+        f_fights = 0; uint32_t g0 = st_cs_go;
+        if (CSRUN() != 1 || f_cs_n != 1 || f_cs_o != (void *)0x99 || f_last_tgt != ce.obj || f_fights || st_cs_go != g0 + 1 || g_cs_unit) fail |= 16;
+        if (!cs_has(cu.obj, f_clock) || cs_has(cu.obj, f_clock + cfg_cs_keep) || !auto_active(cu.obj)) fail |= 32;
+        {   /* 0.1.51: the hold ends with its enemy; one he cannot get at is not switched to */
+            unit_t *hu = unit_of(cu.obj, 1); known_t *kk = NULL; for (int i = 0; i < NKNOWN; i++) if (g_known[i].used && g_known[i].unit == ce.obj) kk = &g_known[i];
+#define CSHOLD() (hu->cs_ms = f_clock, hu->cs_tgt = ce.obj, hu->cs_id = 51)
+            if (!kk) fail |= 1 << 19;
+            fake_vec(ce.obj + cfg_enttags, ce.tags, "faction_y", cfg_downtag[0], NULL); if (cfg_down_on && (cs_has(cu.obj, f_clock) || hu->cs_ms)) fail |= 1 << 20;
+            fake_vec(ce.obj + cfg_enttags, ce.tags, "faction_y", NULL, NULL); CSHOLD(); if (!cs_has(cu.obj, f_clock)) fail |= 1 << 21;
+            *(uint32_t *)(ce.obj + 0xC0) = 99; if (cs_has(cu.obj, f_clock)) fail |= 1 << 22; *(uint32_t *)(ce.obj + 0xC0) = 51;
+            if (kk) { uint32_t r8 = *(uint32_t *)(kk->ref + 8); CSHOLD(); *(uint32_t *)(kk->ref + 8) = 0; if (cs_has(cu.obj, f_clock)) fail |= 1 << 24; *(uint32_t *)(kk->ref + 8) = r8; }   /* deleted: his memory and id are still there */
+#undef CSHOLD
+            unit_t *nu = unit_of(cu.obj, 1); uint32_t ka = nu->ad_until; give_up(nu, f_clock); if (CSRUN() != 0 || f_cs_n) fail |= 1 << 23;
+            nu->nr_until = nu->gb_ms = 0; g_gb = 0; nu->ad_until = ka;
+        }
+        /* (d) he cannot be reached: no switch, nothing marked */
+        f_cs_ret = 0; unit_of(cu.obj, 1)->cs_ms = 0; if (CSRUN() != 0 || f_cs_n != 1 || cs_has(cu.obj, f_clock)) fail |= 64; f_cs_ret = 1;
+        /* (e) weapon on the belt: one draw, helper not run, guns held off */
+        fake_vec(cu.obj + cfg_enttags, cu.tags, "faction_x", NULL, NULL); melee_known(cu.obj); unit_of(cu.obj, 1)->ad_until = 0; unit_of(cu.obj, 1)->ad_draw_ms = 0;
+        if (CSRUN() != 0 || f_cs_n || CSPEND() != 1 || !auto_active(cu.obj)) fail |= 128;
+        if (CSRUN() != 0 || CSPEND() != 1) fail |= 256;
+        memset(g_dpend, 0, sizeof g_dpend);
+        /* (f) no melee weapon: nothing, and his guns are not held off */
+        { unit_t *us = unit_of(cu.obj, 1); us->melee_until = 0; us->nomelee_until = f_clock + 60000; us->ad_until = 0; us->ad_draw_ms = 0; }
+        if (CSRUN() != 0 || f_cs_n || CSPEND() || auto_active(cu.obj)) fail |= 512;
+        /* (g) a human player's unit outside the stance: nothing; in the stance: yes */
+        *(uint32_t *)(cb + 0x398) = 1; fake_vec(cu.obj + cfg_enttags, cu.tags, "faction_x", "has_melee_weapon", NULL);
+        if (CSRUN() != 0 || f_cs_n) fail |= 1024;
+        fake_vec(cu.obj + cfg_enttags, cu.tags, "melee_stance", "has_melee_weapon", NULL); if (CSRUN() != 1 || f_cs_o != (void *)0x99) fail |= 2048;
+        *(uint32_t *)(cb + 0x398) = 0;
+        /* (h) downed enemy, same owner, too far away (the engine's record is old) */
+        { int dn = cfg_down_on; cfg_down_on = 1; fake_vec(ce.obj + cfg_enttags, ce.tags, cfg_downtag[0], NULL, NULL); if (CSRUN() != 0 || f_cs_n) fail |= 4096; cfg_down_on = dn; }
+        fake_vec(ce.obj + cfg_enttags, ce.tags, "faction_y", NULL, NULL);
+        ce.obj[0xDA8] = 1; if (CSRUN() != 0 || f_cs_n) fail |= 8192; ce.obj[0xDA8] = 2;
+        *(float *)(cu.obj + 0x74) = 1160.0f; if (CSRUN() != 0 || f_cs_n) fail |= 16384; *(float *)(cu.obj + 0x74) = 1080.0f;
+        /* (i) already on an attack order at him: not again */
+        *(void **)cfo = (void *)0x7777; *(uint32_t *)(cfo + 0x48) = 1; *(void **)(cfo + 0x58) = ce.obj; *(int32_t *)(cb + 0x88) = 1; cfg_weapon_attack = 1;
+        if (CSRUN() != 0 || f_cs_n) fail |= 32768; *(int32_t *)(cb + 0x88) = 0;
+        /* (j) NoBlow: a man without the weapon in hand gets the attack order from the dll, not eFight; without NoBlow eFight as before */
+        fake_vec(cu.obj + cfg_enttags, cu.tags, "faction_x", NULL, NULL); melee_known(cu.obj);
+        for (int k = 0; k < 2; k++) {
+            cfg_no_blow = k; f_fights = 0; f_last_tgt = NULL; memset(g_pend, 0, sizeof g_pend); f_clock += 5000;
+            g_pend_ff = 1; pend_push(cu.obj, ce.obj, 80.0f, 0, 0, f_clock); g_pend_ff = 0; f_clock += 50; charge_flush(NULL);
+            if (k ? (f_fights || f_last_tgt != ce.obj) : f_fights != 1) fail |= 65536 << k;
+        }
+        printf("0.1.50 close switch: failures 0x%X -> %s\n", fail, fail ? "FAIL" : "OK"); if (fail) fails++;
+#undef CSRUN
+#undef CSPEND
+        g_vt_fight = vf; g_vt_attack = va; g_takeitem = ti_; g_fight = gf_; cfg_cs_on = 0; cfg_weapon_attack = wa; cfg_no_blow = nb; cfg_ad_player = pl; cfg_ad_on = ads; cfg_am_ai = ai; memcpy(cfg_amtag, am, sizeof am); init_tag(); core_not_ally = na_;
+        memset(g_pend, 0, sizeof g_pend); memset(g_dpend, 0, sizeof g_dpend); memset(g_known, 0, sizeof g_known); memset(g_want, 0, sizeof g_want); *(uint8_t **)(cu.obj + 0xDC8) = NULL;
     }
     {   /* 0.1.49 [Stare] Vehicles: a hull of 140 x 72 round (1000, 1000), its long side along x */
         static fake_t vm, vt_; static uint8_t vb[0x400], vo[0x100]; static void *vk[2], *vp[1];
@@ -6365,8 +7343,9 @@ int main(int argc, char **argv)
         /* (b) given only by a later pick of another unit */
         int n0 = t_jumps; jump_flush(je.obj); int b1 = t_jumps == n0 && g_jpend_n == 1;       /* the clock value it was queued at */
         f_clock += 50; jump_flush(jm.obj); int b2 = t_jumps == n0 && g_jpend_n == 1;          /* its own scan */
+        unit_t *ju = unit_of(jm.obj, 1); give_up(ju, f_clock);                                  /* 0.1.53: the jump ends the giving up */
         jump_flush(je.obj);
-        int b3 = t_jumps == n0 + 1 && t_jump_ent == jm.obj && fabsf(t_jump_xyz[0] - 5550.0f) < 0.01f && g_jpend_n == 0 && st_jump_go >= 1 && in_manual(jm.obj);
+        int b3 = !ju->nr_until && !ju->gb_ms && t_jumps == n0 + 1 && t_jump_ent == jm.obj && fabsf(t_jump_xyz[0] - 5550.0f) < 0.01f && g_jpend_n == 0 && st_jump_go >= 1 && in_manual(jm.obj);
         /* (c) the landing: too early, GEM Teleport's lock still on, then the charge / fight order for a unit with its blade out */
         jrec_t *jr = jrec_of(jm.obj, 0);
         JPOS(jm, 5560.0f, 5000.0f); fake_vec(jm.obj + cfg_enttags, jm.tags, "jetpack_unit", "has_melee_weapon", NULL);

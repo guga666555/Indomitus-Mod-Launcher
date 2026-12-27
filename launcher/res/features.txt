@@ -21,9 +21,11 @@ summary=Melee stance, charges and the automatic melee draw for infantry, melee c
 - A soldier with the tag `melee_stance` (set by the melee toggle button) refuses his guns and fights hand to hand.
 - Soldiers in stance, or whose breed carries the tag `melee_infantry` or `melee_auto`, charge the enemies they see while their melee weapon is in hand.
 - AI melee infantry (`melee_infantry`) run in on enemy infantry from up to 80 m.
-- Every AI soldier with a melee weapon draws it when an enemy comes within about 5 m and takes the gun back 2 s after. A player's own units only follow the toggle.
+- Every AI soldier with a melee weapon draws it when an enemy comes within about 5 m and takes the gun back 2 s after. A player's own soldiers do the same against infantry and creatures while they are free to fire: not on hold fire or return fire, and a move order comes first (0.1.54, ini section `[AutoDraw]`).
 - Soldiers in stance can attack vehicles with melee ammo that carries a vehicle melee tag.
 - Creatures (units whose def has the prop `fauna_main`: Ogryns, Terminators, daemons) are meleed like infantry: the automatic draw, the charge and ordered attacks work on them without the stance (0.1.32, ini section `[FaunaMelee]`).
+- Infantry attacks with its melee weapon instead of the game's own hand fight; soldiers without a melee weapon keep shooting (0.1.50, ini section `[CloseSwitch]`).
+- The melee weapon is only drawn for an enemy the soldier can see and who is not on another floor (0.1.57).
 - Paired melee blows start from further away (45 world units instead of the vanilla 17 / 29 / 35).
 - Buttons with `{instant}` and `{apply_to_all}` (melee toggle, overcharge, jetpack) work on several selected units at once.
 - Downed units (tag `start_personage`) are ignored by the AI and are not charged.

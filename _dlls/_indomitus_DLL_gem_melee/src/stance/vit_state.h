@@ -31,6 +31,7 @@
 
 #define VS_DEAD 1u                          /* bit 0 of the state byte: what {if dead} tests */
 
+#define VS_DOWN 4u                          /* bit 2: downed, waiting for a medic (only SetDowned, game exe+0x93CE50, sets it; cleared on revive / death); bit 1 is also stun */
 typedef struct { uint32_t act, vit, st; uint8_t mask; } vs_off_t;
 static vs_off_t g_vs;                       /* all 0 = not found: vs_state() answers 0 */
 
@@ -79,5 +80,13 @@ __attribute__((unused)) static unsigned vs_state(const uint8_t *u)
     const uint8_t *a = *(const uint8_t *const *)(u + g_vs.act);
     const uint8_t *v = a ? *(const uint8_t *const *)(a + g_vs.vit) : NULL;
     return v ? (unsigned)(v[g_vs.st] & g_vs.mask) : 0;
+}
+/* 0.1.53: u is downed, whoever owns him (the start_personage tag only reaches a human player's men). u as for vs_state. */
+__attribute__((unused)) static int vs_down(const uint8_t *u)
+{
+    if (!g_vs.act) return 0;
+    const uint8_t *a = *(const uint8_t *const *)(u + g_vs.act);
+    const uint8_t *v = a ? *(const uint8_t *const *)(a + g_vs.vit) : NULL;
+    return v && (v[g_vs.st] & VS_DOWN);
 }
 #endif
