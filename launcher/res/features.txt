@@ -396,7 +396,7 @@ summary=Conquest: the campaign and the battle can read and change each other.
 - 0.2: free campaign map. Every enemy point next to one of yours can be attacked, and the enemy can attack any of your points next to one of its own (the game: front columns only). Extra map links from the ini.
 - 0.3 / 0.4: garrisons. Every enemy map point holds a fixed garrison: a regiment, a primary and a secondary force and a strength (the skulls). A scout between two battles reveals the selected point's garrison on the campaign map. A won battle on an airfield point banks an extra scout. Enemy air and artillery support assets roam the map and show on scouted points.
 - 0.5: the campaign map opens in a layout made for the game window (large from 2280 x 1390, medium from 1700 x 1050) and shows NATO-style symbols beside the enemy points: primary force and strength, secondary force, air and artillery support in reach, "?" on an unscouted point that can be attacked.
-- 0.6: the campaign map is a star cluster. The warp lanes come from the ini ([Lanes]); a world with no chain of its owner's worlds to his capital changes sides without a battle and without a reward (the game's own rule), and the map's bottom line says how many did.
+- 0.6: the campaign map is a star cluster. The warp lanes come from the ini ([Lanes]); a world with no chain of its owner's worlds to his capital changes sides without a battle or resource payout, and the map's bottom line says how many did.
 - 0.7: worlds. A new campaign deals every system of the star cluster one world type (agri / forge / hive) at random; the chart shows each world as a planet of its type with its reward as a badge; every world has a name; now and then a warp storm closes one world at the front for a few battles.
 - 0.8: the campaign map's popup opens beside its world, not over it, with the world's name and garrison in bigger text; the garrison symbols and the reward badge (now under the world's name) tell what they mean when the mouse rests on them.
 - 0.9: enemy air and off-map artillery in reach of a world read as warnings on the campaign map ("Warning: Enemy Air Assets operating in this AO", "Warning: Enemy Fires active in this AO"), one per row in the popup and on the symbols.
@@ -419,8 +419,9 @@ summary=Conquest: the campaign and the battle can read and change each other.
 - 0.27: a sector under an invasion warning no longer loses a defender per wave, the relic you win is the one that was shown, and a sold relic squad stays sold.
 - 0.28: after loading an older campaign save, relics and supply caches won later than that save can be won again.
 - 0.35: a relic squad is no longer given a second time after the game is restarted or a save is loaded again; two campaigns with the same name no longer wipe each other's scouted worlds and relics; opening an older save no longer loses warp storms and invasion warnings.
-- 0.38: supply caches pay more as the campaign goes on (300 to 1000 manpower). New: ammo caches, on about one world in twelve, pay 1500 to 3000 ammo for the first battle you win there. About one world in seven holds a relic.
+- 0.38: supply caches pay more as the campaign goes on (300 to 1000 manpower). New: ammo caches, on about one world in twelve, pay 1500 to 3000 ammo for the first battle you win there. About one eligible world in seven holds a relic.
 - 0.39: the screen after a battle says when you won a supply cache, an ammo cache or a relic. Needs the new mod version.
+- 0.40: starting worlds cannot have relics. When you cut off enemy worlds, you get each captured STC once, with no extra resources, caches or scouts.
 
 [gem_unithistory]
 name=UnitHistory

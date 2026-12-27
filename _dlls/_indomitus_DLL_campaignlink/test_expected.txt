@@ -248,6 +248,7 @@ garrisons: the store file is there but could NOT be read: nothing is written to 
   0.35: a store file that is locked for a moment is not written over; read at the next campaign load OK
 garrisons: the store file is there but could NOT be read: nothing is written to it until the campaign is loaded again
 garrisons: the store file is there but could NOT be read: nothing is written to it until the campaign is loaded again
+garrisons: the store file is there but could NOT be read: nothing is written to it until the campaign is loaded again
   0.35: the same while something else holds that file for 0 to 420 ms: the first campaign's file is never written over OK
   0.35: the store folder: beside payload, the same for the host server's copy (read only), else beside the dll OK
   0.35: read only: the store is read, a save leaves the file as it is            OK
@@ -314,10 +315,11 @@ names: 2 shown name(s) for world type forge
   0.37: AmmoChance=10: one blank world in ten gets an ammo cache, the old conditions stay, no headquarters OK
   0.37: the ammo cache pays its AP once on the first win, nothing on a loss, no MP, kept in the store OK
   the map shows a condition on the user's own worlds and on scouted enemy worlds only; the battle uses it either way OK
-  relics: Chance=7: about one world in 14 holds a relic of the user's army pool, every pool unit drawn; never a headquarters; the same at every call; every other world keeps its condition OK
+  relics: Chance=7: about one world in 14 holds a relic of the user's army pool, every pool unit drawn; never HQ or column one; the same at every call; every other world keeps its condition OK
   relics: Chance=0: none                                                         OK
   relics: Relics=0: none                                                         OK
   relics: an army without a pool: none                                           OK
+  0.40: even at 100 percent, no HQ or starting rows roll STCs, columns 2 and 10 still can OK
   relics: the regiment's pool (Pool_<tag> of the researched prog_hq_<tag>_doctrine) before the army's; looked up again at the next campaign call; no regiment and no army pool: none OK
   relics: two regiments researched: the most research points under one doctrine (rows reached through requirements, rows under two doctrines count for none), then the most rows; none: the army's pool OK
   relics: exact newest-first shares at all ten unlock counts                     OK
@@ -358,6 +360,13 @@ the last battle's campaign session is gone: no campaign values outside a campaig
   0.34: inspection leaves point and session bytes intact, rejects enemies and active defence OK
   0.34: unscouted first win on a seeded world awards the starting unit exactly once OK
   0.34: reload preserves seed and claim without a duplicate squad                OK
+  0.40: a won attack cuts off two worlds and no squad is bought before the army arrives OK
+  0.40: battle plus two unscouted cutoffs grant three pre-battle STCs, no extra resources, caches or scouts OK
+  0.40: viewing an older handover keeps newer claims intact and adds no second record OK
+  0.40: reloading, replaying the handover and winning a later defence do not duplicate an STC OK
+  0.40: cutoffs with supply or ammunition caches pay nothing                     OK
+  0.40: no STC when the AI cuts the player off                                   OK
+  0.40: cutoff unlocks research even with free squads disabled                   OK
   Chance=0: never a storm                                                        OK
   Chance=100, 2 battles, Gap=1, FirstBattle=3: storms over battles 3-4, 6-7, 9-10 ... OK
   the ini's default: a few storms a campaign, 2-3 battles each, none in the first two battles, a pause between two OK

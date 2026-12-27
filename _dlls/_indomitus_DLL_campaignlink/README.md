@@ -1,4 +1,6 @@
-# GEM CampaignLink 0.39
+# GEM CampaignLink 0.40
+
+0.40 (Dec 27 2026). Starting worlds and both headquarters are excluded from the relic roll. Each enemy world handed over after a cutoff grants its STC once. Cutoffs still pay no resources, caches or scouts. Existing holdings are not scanned for missed rewards. No new INI settings. Offline tests passed. Live Conquest and co-op are untested.
 
 0.39 (Dec 25 2026): the result screen names what the battle won: supply cache, ammo cache or relic (STC). It fills the text `cl_battle_prize` of the mod's `views\GameResult.xml` (keys `gem_cl_won_cache`, `gem_cl_won_ammo`, `gem_cl_won_relic`); without that text field nothing is shown. No new ini keys. Offline tests ALL OK, **not run in game**.
 
@@ -363,10 +365,10 @@ each headquarters it floods through that side's points along the links; every ot
 its own side's flood did not reach gets the other side as owner. Both floods are done before anything changes, one
 pass. It runs at every campaign load, so right after a battle. `finish` (exe+0xF8720 -> exe+0xE5150) pays the round
 gain and, on a win, the fought point's reward: nothing for points that change hands this way. So: take a choke world
-and everything behind it is yours, for no reward. It cuts both ways: lose the world that joins your spearhead to your
+and everything behind it is yours. CampaignLink claims any STCs there without awarding resources, caches or scouts. It cuts both ways: lose the world that joins your spearhead to your
 capital and the spearhead is the enemy's again. Duration Unlimited: `finish` never changes an owner at all.
-The dll only reports it: it compares the owners before and after the game's function. Log line
-`map: cut off from their headquarters, handed over by the engine without a battle and without a reward: N to the
+The DLL compares owners before and after the handover. Look for this line in the log.
+`map: cut off from their headquarters, handed over by the engine without a battle or resource rewards: N to the
 user (names), M to the enemy (names)`; the map's bottom line (`garrison_info`) starts with
 `Cut off, taken without a battle: N` / `Cut off, lost without a battle: N` until the next battle of that campaign
 (loc keys `main_menu2/dynamic_campaign/gem_cl_cut_won` / `gem_cl_cut_lost`, English built in).
@@ -478,10 +480,10 @@ scouting on, and is emptied otherwise. No patch, no ini key.
 
 ## Relic worlds (0.24)
 Alex, Dec 14 2026: "capture a planet with a rare unit on it" -> research unlock + one free squad. `[Relics]` in the ini:
-`Chance` % (20 since Dec 20 2026 (0.32), 10 since Dec 15, was 7) of non-HQ worlds hold one entry of the user's pool: `Pool_<regiment>` (cad / dk / ely / sl / bp / dg: 0.24c, the one with the most
+`Chance` % (15 by default) of worlds outside the starting column and both headquarters hold one entry of the user's pool: `Pool_<regiment>` (cad / dk / ely / sl / bp / dg: 0.24c, the one with the most
 research points under its `prog_*_<regiment>_doctrine` rows, counted as GEM DefDoctrine counts the user's defenders), else `Pool_<army>` (own hashed roll; a relic world has no other condition,
 the others keep theirs). Battle condition 3 (`cl_cond` 3), "Relic: <unit>" (key `gem_cl_cond_relic`), badge
-`sector\badge\cond_relic.png`. The first battle the user wins there claims it: `Unlock=1` unlocks the research row
+`sector\badge\cond_relic.png`. The first victory there or a cutoff that transfers it to the player claims it. `Unlock=1` unlocks the research row
 (`<entry>` or `<entry>(<army>)`), `Grant=1` gives one free squad on the next campaign map screen through the army
 page's own buy (cost added first, resources written back after). Store line
 `relic=<games>=<state>=<world>=<entry>=<pid>=<squad id>=<witness squad ids>`, state 0 waiting / 1 given / 2 no grant /

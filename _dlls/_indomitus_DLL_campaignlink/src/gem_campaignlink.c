@@ -1,4 +1,4 @@
-/* GEM CampaignLink 0.8 - conquest: the campaign (research, resources, map point) and the battle talk to each other
+/* GEM CampaignLink 0.40 - conquest: the campaign (research, resources, map point) and the battle talk to each other
  * (Call to Arms: Gates of Hell, GEM 2, 1.069; game exe and call_to_arms_server.exe)
  *
  * Campaign -> battle. At battle start the dll writes mission vars (prefix cl_, ini Prefix):
@@ -258,6 +258,9 @@
  * 0.39, the result screen names what the battle won (Alex, Dec 25 2026): hk_finish notes a paid cache or a claimed relic; the Update
  *   slot of eGUI_GameResult writes it into StaticText cl_battle_prize of GameResult.xml. Without the class or the text: no line.
  *
+ * 0.40: column one never holds an STC. A cutoff claims each transferred STC at the pre-battle tier.
+ *   No world income, cache, scout, battle result or extra turn for the handover.
+ *
  * Build: build.bat    Offline test: build.bat test <binaries\x64>
  */
 #define WIN32_LEAN_AND_MEAN
@@ -269,8 +272,8 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define CL_VERSION "0.39"
-#define CL_VERNUM  310
+#define CL_VERSION "0.40"
+#define CL_VERNUM  400
 #define CL_SECT    "CampaignLink"
 #define CL_LINKS   "Links"
 #define CL_LANES   "Lanes"
@@ -1568,6 +1571,12 @@ static uint64_t rl_roll(uint64_t key, const char *nm, size_t n)
 {
     return mix64(key ^ mix64(0x52454C4943ull ^ h64(FNV0, nm, n)));
 }
+/* All Invictus durations start with InitiallyConqueredColumns 1. Battle sessions can lack P_COL.
+   Use the permanent world id, even after a start world is lost or an enemy world is captured. */
+static int rl_site(const char *nm, size_t n)
+{
+    return n && !(n >= 3 && !memcmp(nm, "hq_", 3)) && !(n >= 8 && !memcmp(nm, "point_1_", 8));
+}
 static void rl_seed(const uint8_t *ses, uint64_t key)
 {
     uint8_t *p, *end;
@@ -1578,7 +1587,7 @@ static void rl_seed(const uint8_t *ses, uint64_t key)
         const MsString *pn = (const MsString *)(p + P_NAME);
         if (!ms_ok(pn) || !pn->size || pn->size >= SC_NAME) continue;
         const char *nm = ms_cstr(pn);
-        if (pn->size >= 3 && !memcmp(nm, "hq_", 3)) continue;
+        if (!rl_site(nm, pn->size)) continue;
         int i = g_rl_count++;
         memcpy(g_rl_world[i].name, nm, pn->size);
         g_rl_world[i].name[pn->size] = 0;
@@ -1943,9 +1952,9 @@ static int rl_choose(uint64_t roll, int m)
     }
     return 0;
 }
-static const char *rl_raw(const char *nm, size_t n)
+static const char *rl_at(const char *nm, size_t n, int games)
 {
-    if (!cfg_relic || cfg_rl_chance <= 0 || !n || (n >= 3 && !memcmp(nm, "hq_", 3)) || !g_gs.uarmy[0]) return NULL;
+    if (!cfg_relic || cfg_rl_chance <= 0 || !rl_site(nm, n) || !g_gs.uarmy[0]) return NULL;
     uint64_t r = rl_seeded_roll(nm, n);
     if ((int)(r % 100) >= cfg_rl_chance) return NULL;
     int pi = -1;
@@ -1953,7 +1962,7 @@ static const char *rl_raw(const char *nm, size_t n)
     for (int i = 0; i < cfg_nrpool; i++) if (!strcmp(cfg_rpool[i].army, tag)) { pi = i; break; }
     if (pi < 0 || !cfg_rpool[pi].n) return NULL;
     int ok[MAX_RENT], m = 0;                                    /* 0.24b: only entries open by the played games (entry@N) */
-    for (int j = 0; j < cfg_rpool[pi].n; j++) if (g_gs_games >= cfg_rpool[pi].g[j]) ok[m++] = j;
+    for (int j = 0; j < cfg_rpool[pi].n; j++) if (games >= cfg_rpool[pi].g[j]) ok[m++] = j;
     if (!m) return NULL;
     /* Only the six Guard regiments use the new, chronological reward tables. */
     if (strcmp(tag, "cad") && strcmp(tag, "dk") && strcmp(tag, "ely") &&
@@ -1961,6 +1970,7 @@ static const char *rl_raw(const char *nm, size_t n)
         return cfg_rpool[pi].e[ok[(r >> 16) % (uint64_t)m]];
     return cfg_rpool[pi].e[ok[rl_choose(r >> 16, m)]];
 }
+static const char *rl_raw(const char *nm, size_t n) { return rl_at(nm, n, g_gs_games); }
 /* 0.28: an older save of the campaign is open: what was won in its later battles has not happened there. Such a relic or cache
    is open again (the save has neither the research row nor the manpower); the store keeps the entry until a battle is fought from
    the older save (later_drop), so looking into an old save costs the newest one nothing. */
@@ -2091,8 +2101,8 @@ static int rl_award(uint8_t *ses, int won, int cond, const char *pt, int games, 
         return 0;
     }
     char row[RL_NAME + 16] = "";
-    int u = cfg_rl_unlock ? rl_unlock(ses, e, row, sizeof row) : -2;
     if (g_gs.nrl >= MAX_RL) { if (cfg_log) logf_("battle %d: relic %s on %s: the store holds %d relics already, NOT claimed", g_battles, e, pt, MAX_RL); return 0; }
+    int u = cfg_rl_unlock ? rl_unlock(ses, e, row, sizeof row) : -2;
     int k = g_gs.nrl++;
     memset(&g_gs.rl[k], 0, sizeof g_gs.rl[k]);
     strcpy(g_gs.rl[k].pt, pt); snprintf(g_gs.rl[k].e, RL_NAME, "%s", e);
@@ -2104,6 +2114,47 @@ static int rl_award(uint8_t *ses, int won, int cond, const char *pt, int games, 
               u > 0 ? row : "", cfg_rl_grant ? "given on the next map screen" : "Grant=0",
               saved || !g_gs.file[0] ? "" : " | the store file could not be written (the relic could be claimed again)");
     return 1;
+}
+
+/* 0.40: the map loads before the army and regiment. Keep only names of actual b -> a
+   handovers until the army page is ready. No engine pointers survive the load. */
+static struct { uint64_t key; int games, n; char pt[MAX_PTS][SC_NAME]; } g_rl_cut;
+static void rl_cut_claim(uint8_t *ses)
+{
+    if (!g_rl_cut.n || !cfg_relic || g_garRo || g_gs.locked ||
+        g_rl_cut.key != g_gs.key || g_rl_cut.games != g_gs_games) return;
+    int count = g_rl_cut.n, games = g_rl_cut.games;
+    g_rl_cut.n = 0;
+    /* Choose the entire batch before its first research unlock can change the regiment. */
+    const char *units[MAX_PTS] = { 0 };
+    for (int i = 0; i < count; i++) {
+        MsString id; ms_set(&id, g_rl_cut.pt[i]);
+        uint8_t *p = point_of(ses, &id);
+        if (!p) continue;
+        const MsString *o = (const MsString *)(p + P_OWNER + NAME_STR);
+        if (ms_ok(o) && o->size == 1 && ms_cstr(o)[0] == 'a')
+            units[i] = rl_at(g_rl_cut.pt[i], id.size, games - 1);
+    }
+    for (int i = 0; i < count; i++) {
+        if (!units[i]) continue;
+        const char *pt = g_rl_cut.pt[i];
+        int k = rl_find(pt, strlen(pt));
+        if (k >= 0) {
+            /* The same post-battle save can predate the transfer and its research unlock.
+               Restore that row only. The normal grant code checks the loaded squads. */
+            if (cfg_rl_unlock && g_gs.rl[k].games == games) {
+                char row[RL_NAME + 16];
+                rl_unlock(ses, g_gs.rl[k].e, row, sizeof row);
+            }
+            continue;
+        }
+        /* Merely inspecting a pre-transfer save must not append a second claim to a newer campaign. */
+        int future = 0;
+        for (int j = 0; j < g_gs.nrl; j++)
+            if (later(g_gs.rl[j].games) && !strcmp(g_gs.rl[j].pt, pt)) { future = 1; break; }
+        if (!future && rl_award(ses, 1, CD_RELIC, pt, games, units[i]) && cfg_log)
+            logf_("map: cutoff STC %s on %s, turn %d", units[i], pt, games);
+    }
 }
 
 /* after the engine's risk / reward roll (rng % 5 at every load): every point that can be fought over gets its fixed
@@ -2729,6 +2780,7 @@ static int rl_grant(uint8_t *cv)
     uint8_t *b, *e;
     int army = rl_squads(&b, &e) && b != e;                         /* 0.35: the army arrives after the session. Until then nothing can be said about
                                                                        its squads: every load took a given squad for missing and gave a second one */
+    if (army) rl_cut_claim(ses);
     for (int k = 0; k < g_gs.nrl; k++) {
         if (later(g_gs.rl[k].games)) continue;                      /* 0.28 */
         if (g_gs.rl[k].given == 0) { due++; continue; }
@@ -3116,7 +3168,7 @@ static int lanes_apply(uint8_t *ses)
 
 /* ---------------------------------------------------------------- 0.6: cut off points
    The engine's availability function hands a point with no chain of own points to its headquarters to the other side.
-   The dll only notes it: who gained how many in this call, for the log and the map's bottom line. */
+   Report the changes and collect STCs only on worlds gained by the player. */
 static struct { int games, won, lost; char camp[64]; } g_cut = { -1, 0, 0, "" };
 
 static int own_snapshot(const uint8_t *ses, char *own)
@@ -3137,7 +3189,7 @@ static void camp_name(const uint8_t *ses, char *out, size_t cap)
     out[0] = 0;
     if (ms_ok(nm) && nm->size) snprintf(out, cap, "%.*s", (int)nm->size, ms_cstr(nm));
 }
-static void cut_note(const uint8_t *ses, const char *before, int n)
+static void cut_note(uint8_t *ses, const char *before, int n)
 {
     char now[MAX_PTS], names[2][400] = { "", "" };
     int won = 0, lost = 0;
@@ -3154,8 +3206,26 @@ static void cut_note(const uint8_t *ses, const char *before, int n)
     if (!won && !lost) return;
     g_cut.games = *(const int32_t *)(ses + S_GAMES); g_cut.won = won; g_cut.lost = lost;
     camp_name(ses, g_cut.camp, sizeof g_cut.camp);
+    if (won && g_cut.games > 0 && cfg_relic && !g_garRo && gar_ensure(ses) && !g_gs.locked) {
+        if (g_rl_cut.key != g_gs.key || g_rl_cut.games != g_cut.games) g_rl_cut.n = 0;
+        g_rl_cut.key = g_gs.key; g_rl_cut.games = g_cut.games;
+        for (int i = 0; i < n && g_rl_cut.n < MAX_PTS; i++) {
+            if (before[i] != 'b' || now[i] != 'a') continue;
+            const MsString *id = pt_name(first + (size_t)i * P_SIZE);
+            if (!ms_ok(id) || id->size >= SC_NAME || !rl_site(ms_cstr(id), id->size)) continue;
+            int j = 0;
+            while (j < g_rl_cut.n && (strlen(g_rl_cut.pt[j]) != id->size || memcmp(g_rl_cut.pt[j], ms_cstr(id), id->size))) j++;
+            if (j == g_rl_cut.n) {
+                memcpy(g_rl_cut.pt[j], ms_cstr(id), id->size);
+                g_rl_cut.pt[j][id->size] = 0;
+                g_rl_cut.n++;
+            }
+        }
+        if (!cfg_rl_grant || !f_buy) rl_cut_claim(ses);
+        else if (g_rl_cut.n) { g_rl_armed = 1; g_rl_at = 0; }
+    }
     if (cfg_log)
-        logf_("map: cut off from their headquarters, handed over by the engine without a battle and without a reward: %d to the user%s%s%s, %d to the enemy%s%s%s",
+        logf_("map: cut off from their headquarters, handed over by the engine without a battle or resource rewards: %d to the user%s%s%s, %d to the enemy%s%s%s",
               won, won ? " (" : "", names[1], won ? ")" : "", lost, lost ? " (" : "", names[0], lost ? ")" : "");
 }
 /* 1 = points changed hands by being cut off since the last battle of this campaign: *won / *lost */
@@ -3534,6 +3604,7 @@ static int sup_update(uint8_t *ses)
     }
     for (int i = 0; i < n; i++) if (2 * (long long)g_pt[ord[i]].col >= (long long)lo + hi + 1) start[ns++] = ord[i];
     if (!ns) for (int i = 0; i < n; i++) start[ns++] = ord[i];
+    if (!ns) return 0;                                         /* never take a remainder with an empty start set */
     int turns = *(int32_t *)(ses + S_GAMES);
     if (turns < 0) turns = 0;
     if (turns > 2000) turns = 2000;
@@ -6061,7 +6132,9 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
                                      "noui" = everything but the map screen: the server exe) */
 #define NR 16
 #define NV 200
-static __attribute__((aligned(16))) uint8_t t_rhead[0x78], t_rnode[NR][0x78], t_robj[0x40], t_ses[0x400], t_pts[3][P_SIZE];
+static __attribute__((aligned(16))) uint8_t t_rhead[0x78], t_rnode[NR][0x78], t_robj[0x40], t_pts[3][P_SIZE];
+static __attribute__((aligned(16))) struct { uint8_t head[0x1D8], session[0x400]; } t_page;
+#define t_ses t_page.session
 static char t_keys[NR][64];
 static int t_nr;
 static MsString t_list[16];
@@ -6161,7 +6234,7 @@ static uint8_t *t_mp(const char *name, char owner, int col)
     t_ms((MsString *)(p + P_OWNER + NAME_STR), t_mst[t_nmap][1], o);
     *(int32_t *)(p + P_COL) = col;
     t_nmap++;
-    *(uint8_t **)(t_ses + S_POINTS + 8) = t_map[0] + (size_t)t_nmap * P_SIZE;
+    *(uint8_t **)(t_ses + S_POINTS + 8) = (uint8_t *)(t_map + t_nmap);
     return p;
 }
 static uint8_t *t_find(const char *name)
@@ -6296,7 +6369,7 @@ static int t_gar_ok(const Gar *g, int lo, int hi)        /* doctrine in lo..hi, 
            && !(g->prim == 2 && g->sec == 1);
 }
 /* 0.24: the relic grant's engine functions */
-static __attribute__((aligned(16))) uint8_t t_sqobj[0x40], t_sqs[16][SQ_REC], t_unitA[0x60], t_unitB[0x60];
+static __attribute__((aligned(16))) uint8_t t_sqobj[0x40], t_sqs[MAX_RL + 4][SQ_REC], t_unitA[0x60], t_unitB[0x60];
 static int t_nsq, t_buys, t_buy_refuse;
 static uint32_t t_sqid = 100;
 static void t_sq_sync(void) { *(uint8_t **)(t_sqobj + SQ_VEC) = t_sqs[0]; *(uint8_t **)(t_sqobj + SQ_VEC + 8) = t_sqs[t_nsq]; }
@@ -6714,7 +6787,7 @@ int main(int argc, char **argv)
     ms_set((MsString *)(t_ses + S_DIFFN + NAME_STR), "hard"); *(int32_t *)(t_ses + S_DUR) = 3;
     static char selst[64]; t_ms((MsString *)(t_ses + S_POINT), selst, "point_3_2");
     t_point(0, "hq_a", "a", 7, 5); t_point(1, "point_3_2", "b", 1, 3); t_point(2, "a_long_map_point_name_1_1", "a", 0, 0);
-    *(uint8_t **)(t_ses + S_POINTS) = t_pts[0]; *(uint8_t **)(t_ses + S_POINTS + 8) = t_pts[0] + 3 * P_SIZE;
+    *(uint8_t **)(t_ses + S_POINTS) = t_pts[0]; *(uint8_t **)(t_ses + S_POINTS + 8) = (uint8_t *)(t_pts + 3);
 
     printf("campaign -> battle\n");
     /* a stale var from an earlier battle, and a locked entry that never had one */
@@ -8237,18 +8310,27 @@ int main(int argc, char **argv)
                             stable &= e == rl_raw(ms_cstr(pn), pn->size);
                             cfg_relic = 0; int c0 = cd_raw(ms_cstr(pn), pn->size); cfg_relic = 1;
                             same &= e ? c == CD_RELIC : c == c0;
-                            if (!strncmp(ms_cstr(pn), "hq_", 3)) { hq += e != NULL; continue; }
+                            if (!strncmp(ms_cstr(pn), "hq_", 3) || !strncmp(ms_cstr(pn), "point_1_", 8)) { hq += e != NULL; continue; }
                             nall++; nr += e != NULL;
                             if (e) pick[e[6] - 'a']++;
                         }
                     }
                     g_gs.key = key0;
                     ok(pool_ok && stable && same && !hq && nr * 1000 > nall * 55 && nr * 1000 < nall * 85 && pick[0] * 5 > nr && pick[1] * 5 > nr && pick[2] * 5 > nr,
-                       "relics: Chance=7: about one world in 14 holds a relic of the user's army pool, every pool unit drawn; never a headquarters; "
+                       "relics: Chance=7: about one world in 14 holds a relic of the user's army pool, every pool unit drawn; never HQ or column one; "
                        "the same at every call; every other world keeps its condition");
                     cfg_rl_chance = 0; ok(!rl_raw("point_3_1", 9), "relics: Chance=0: none");
                     cfg_rl_chance = 100; cfg_relic = 0; ok(!rl_raw("point_3_1", 9), "relics: Relics=0: none"); cfg_relic = 1;
                     snprintf(g_gs.uarmy, sizeof g_gs.uarmy, "csm"); g_rl_tagok = 0; ok(!rl_raw("point_3_1", 9), "relics: an army without a pool: none"); gar_ensure(t_ses);
+                    {   /* 0.40: all starting rows, including fallback rolls outside the seed cache. */
+                        int start_ok = !rl_raw("hq_a",4) && !rl_raw("hq_b",4) && rl_raw("point_10_1",10) && rl_raw("point_2_1",9);
+                        for (int i = 1; i <= 5; i++) {
+                            char nm[20]; snprintf(nm, sizeof nm, "point_1_%d", i);
+                            start_ok &= !rl_raw(nm, strlen(nm)) && cd_of(nm, strlen(nm)) != CD_RELIC;
+                        }
+                        for (int i = 0; i < g_rl_count; i++) start_ok &= strncmp(g_rl_world[i].name, "point_1_", 8) != 0;
+                        ok(start_ok, "0.40: even at 100 percent, no HQ or starting rows roll STCs, columns 2 and 10 still can");
+                    }
                     {   /* 0.24b: regiment pools */
                         cfg_nrpool = 0; parse_rpool(ua, "army_unit"); parse_rpool("cad", "cad_unit"); parse_rpool("dk", "dk_unit");
                         collect_research();
@@ -8386,13 +8468,15 @@ int main(int argc, char **argv)
                     char ct[160];
                     cd_line(t_map[0], ct, sizeof ct);
                     {
-                        int own = -1;
-                        for (int i = 0; i < t_nmap; i++) { const MsString *pn = pt_name(t_map[i]); if (strncmp(ms_cstr(pn), "hq_", 3) && !pt_enemy(t_map[i]) && rl_find(ms_cstr(pn), pn->size) < 0) { own = i; break; } }
-                        if (own >= 0) cd_line(t_map[own], ct, sizeof ct);
+                        uint8_t *held = t_find("point_2_2"); char was = T_OWN(held);
+                        t_own("point_2_2", 'a');
+                        int own = (int)((held - t_map[0]) / P_SIZE);
+                        cd_line(held, ct, sizeof ct);
                         ok(own >= 0 && !strcmp(ct, "STC PRESENT: prog_stc_cache"), "relics: the map's line \"STC PRESENT: <unit>\"");
                         char lg[117]; memset(lg, 'x', 111); strcpy(lg + 111, "</c>)"); t_label = lg;
                         if (own >= 0) cd_line(t_map[own], ct, sizeof ct);
                         t_label = NULL;
+                        t_own("point_2_2", was);
                         ok(strlen(ct) == 13 + 116 && !strcmp(ct + strlen(ct) - 5, "</c>)"), "0.35: a 116-byte unit name (ru / ua) is not cut");
                     }
                     {   /* 0.27: the unit the map named is the one won: the engine counts the battle before the claim, and that opens more entries */
@@ -8417,7 +8501,7 @@ int main(int argc, char **argv)
                     f_nameCtor = t_nameCtor; f_nameDtor = t_nameDtor;
                     f_buy = t_buy; f_cost = t_cost; f_lookup = t_lookup; f_squads = t_squads;
                     g_buy_ses = 0x1D8; g_buy_res = g_buy_ses + S_RES;
-                    uint8_t *cv = t_ses - g_buy_ses;
+                    uint8_t *cv = (uint8_t *)&t_page;
                     float *res = (float *)(t_ses + S_RES);
                     res[0] = 50; res[1] = 0; res[2] = 7; res[3] = 3;
                     g_gs.nrl = 0;
@@ -8568,6 +8652,68 @@ int main(int argc, char **argv)
                            !rl_grant(cv) && cd_shown(p)==CD_NONE, "0.34: reload preserves seed and claim without a duplicate squad");
                         t_sqid=savedid; orig_finish=(void *)oldfinish; t_own("point_3_1",side);
                         t_ses[S_ATTACK]=(uint8_t)att; *(int32_t *)(t_ses + S_GAMES)=savedgames;
+                    }
+                    {   /* 0.40: the engine hands over two enemy worlds when the route through 5_1 falls.
+                           The attack itself and both cut-off worlds have the same STC. */
+                        int gm = *(int32_t *)(t_ses + S_GAMES), att = t_ses[S_ATTACK], oldid = t_sqid;
+                        int bank = g_gs.bank, caches = g_gs.ncu;
+                        float keep[4]; memcpy(keep, res, sizeof keep);
+                        void *of = (void *)orig_finish; orig_finish = t_finish_take;
+                        cfg_nrpool = 0; parse_rpool(ua, "relic_a@0, relic_b@6");
+                        cfg_rl_chance = 100; g_gs.nsc = g_gs.nrl = 0; gar_save();
+                        *(int32_t *)(t_ses + S_GAMES) = 5; t_ses[S_ATTACK] = 1;
+                        t_own("point_2_1 point_2_2 point_3_2 point_4_2", 'a');
+                        t_own("point_3_1 point_4_1 point_5_1", 'b');
+                        t_cutoff = 1; t_relink(t_ses);
+                        int pre = !g_gs.nrl && T_OWN(t_find("point_3_1")) == 'b';
+                        t_ms((MsString *)(t_ses + S_POINT), wst[3], "point_5_1");
+                        t_nsq = 0; t_sq_sync(); t_buys = 0;
+                        hk_finish(t_ses,1); t_ses[S_ATTACK] = 0;
+                        int direct = g_gs.nrl == 1 && rl_find("point_5_1",9) >= 0;
+                        t_relink(t_ses);
+                        int w=0, l=0;
+                        ok(pre && direct && cut_shown(t_ses,&w,&l) && w==2 && !l && !rl_grant(cv) && !t_buys,
+                           "0.40: a won attack cuts off two worlds and no squad is bought before the army arrives");
+                        t_sq_add(11,t_unitB);
+                        int gifts = rl_grant(cv);
+                        int claims = g_gs.nrl == 3 && rl_find("point_4_1",9)>=0 && rl_find("point_3_1",9)>=0;
+                        for (int i=0;i<g_gs.nrl;i++) claims &= g_gs.rl[i].games==6 && g_gs.rl[i].given==1 && !strcmp(g_gs.rl[i].e,"relic_a");
+                        ok(claims && gifts==3 && rl_sq_unit(t_unitA)==3 && t_buys==3 && !memcmp(keep,res,sizeof keep) &&
+                           bank==g_gs.bank && caches==g_gs.ncu && g_prize.kind==CD_RELIC && !strcmp(g_prize.e,"relic_a"),
+                           "0.40: battle plus two unscouted cutoffs grant three pre-battle STCs, no extra resources, caches or scouts");
+                        t_gar_fresh(); gar_ensure(t_ses); t_relink(t_ses);
+                        int once = !rl_grant(cv) && t_buys==3;
+                        t_own("point_4_1 point_3_1",'b'); t_relink(t_ses);
+                        once &= !rl_grant(cv) && t_buys==3 && g_gs.nrl==3;
+                        *(int32_t *)(t_ses + S_GAMES)=5;
+                        t_own("point_4_1 point_3_1",'b'); t_relink(t_ses);
+                        ok(!rl_grant(cv) && t_buys==3 && g_gs.nrl==3 && rl_find("point_3_1",9)<0,
+                           "0.40: viewing an older handover keeps newer claims intact and adds no second record");
+                        *(int32_t *)(t_ses + S_GAMES)=6;
+                        t_ms((MsString *)(t_ses + S_POINT), wst[3], "point_3_1"); hk_finish(t_ses,1);
+                        ok(once && !rl_grant(cv) && t_buys==3 && g_gs.nrl==3 && g_prize.kind==CD_NONE,
+                           "0.40: reloading, replaying the handover and winning a later defence do not duplicate an STC");
+                        bank = g_gs.bank; /* a defence just finished; measure the cutoffs from here */
+                        g_gs.nrl = 0; cfg_rl_chance = 0; cfg_cd_chance = 100; cfg_cdw[0]=0;
+                        t_own("point_4_1 point_3_1",'b'); t_relink(t_ses);
+                        int dry = !rl_grant(cv) && !g_gs.nrl && !memcmp(keep,res,sizeof keep) && g_gs.ncu==caches;
+                        cfg_cd_chance=0; cfg_ammoch=100;
+                        t_own("point_4_1 point_3_1",'b'); t_relink(t_ses);
+                        ok(dry && !rl_grant(cv) && !g_gs.nrl && !memcmp(keep,res,sizeof keep) && g_gs.ncu==caches && g_gs.bank==bank,
+                           "0.40: cutoffs with supply or ammunition caches pay nothing");
+                        cfg_cd_chance=20; cfg_ammoch=0; cfg_cdw[0]=1; cfg_rl_chance=100;
+                        t_own("point_2_1 point_2_2 point_3_1",'b'); t_relink(t_ses);
+                        ok(cut_shown(t_ses,&w,&l) && l>0 && !w && !rl_grant(cv) && !g_gs.nrl,
+                           "0.40: no STC when the AI cuts the player off");
+                        t_own("point_2_1 point_2_2 point_3_2 point_4_2 point_5_1",'a');
+                        cfg_nrpool=0; parse_rpool(ua, "prog_stc_cache"); cfg_rl_grant=0;
+                        { static const char *nl[] = { "prog_hotshot" }; t_list_set(nl,1); }
+                        collect_research(); rn=res_node("prog_stc_cache",14); if (rn) ((uint8_t *)rn)[RN_UNLOCK]=0;
+                        t_relink(t_ses);
+                        ok(g_gs.nrl==2 && g_gs.rl[0].given==2 && t_listed("prog_stc_cache") && rn && rn[RN_UNLOCK] &&
+                           !memcmp(keep,res,sizeof keep), "0.40: cutoff unlocks research even with free squads disabled");
+                        cfg_rl_grant=1; t_cutoff=0; g_cut.games=-1; t_sqid=oldid;
+                        orig_finish=(void *)of; t_ses[S_ATTACK]=(uint8_t)att; *(int32_t *)(t_ses+S_GAMES)=gm;
                     }
                     #undef T_RL
                     f_buy = NULL; f_cost = NULL; f_lookup = NULL; f_squads = NULL; g_buy_ses = g_buy_res = 0;
