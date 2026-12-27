@@ -98,7 +98,6 @@ builds every payload DLL and gathers the files in its own folder (it copies noth
 | `gem_flagpick` | `_indomitus_DLL_flagpick` | Conquest: the battle's flags and the attacker's entry side are picked together |
 | `gem_flyer` | `_indomitus_DLL_flyer` | chassis types `flyer` (units that never land) and `airframe` (call-in aircraft on baked clips); a mod whose defs use them does not load without this DLL |
 | `gem_forcefield` | `_indomitus_DLL_forcefield` | forcefields stop blasts, grenades and flame; the AI shoots them down |
-| `gem_gore` | `_indomitus_DLL_gore` | `{bone truncate}` leaves a ragged stump in the wound instead of the engine's clean cut |
 | `gem_grenadeignore` | `_indomitus_DLL_grenadeignore` | units with a rule's tag (`astartes`, `gasmask`) do not run from grenades that cannot hurt them |
 | `gem_hmapguard` | `_indomitus_DLL_hmapguard\src` | stops the engine leaving stale heightmap patch records of tiny objects, skips one instead of crashing |
 | `gem_hostserver` | `_indomitus_DLL_hostserver` | multiplayer: the host server starts frozen until the launcher has loaded the DLLs into it |

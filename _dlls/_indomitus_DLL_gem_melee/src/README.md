@@ -1,4 +1,14 @@
-# GEM Melee 0.1.58
+# GEM Melee 0.1.58-g1
+
+0.1.58-g1 (Dec 27 2026, merge of PR #17: Alex's 0.1.49 .. 0.1.58 on top of Gustavo's 0.1.48-g1 of Dec 26; everything of both is in).
+Gustavo's part (0.1.48-g1: bot Lictors use the leap button like the assault marines use the jump pack; base = 0.1.48):
+- `[Jump] LeapTag=tyr_lictor_tx_00`: bot soldiers with that tag leap by the jump pack's rules with their own `LeapMinDistance` 200,
+  `LeapMaxDistance` 560, `LeapStandOff` 20 and `LeapLeadSeconds` 1.75 (action `ability_tyr_leap.set`: 8-30 m, down 1.75 s after the
+  order). Needs GEM Teleport 0.2.17+, which picks the action that applies to the unit. Jump pack units: no change.
+- `[MeleeStance] SkipTags`: `tp_leap` added (a unit in a leap is left alone like one in a jump).
+- An empty `UnitTag` no longer switches the leaps off; the feature is off when both tags are empty.
+- MS_TEST: ALL OK (run under Wine), 11 new leap cases; stdout identical to 0.1.48. NOT seen in game.
+- `tools\make_ini.py`: OVERRIDES / NOTES entries for the `SkipTags` change, so the tool writes the ini again (`--check`: INI OK, 240 keys).
 
 0.1.58 (Dec 26 2026, Alex: a man who stops to shoot on a move order shall not draw and lose the rest of the move).
 - A player's man (outside the stance, no AutoMeleeTag) with a move order finishes it first, standing or not: no draw, no knife by the engine's own pick, no probe, no attack order from the engine's close switch or behind his move (an Ogryn as the enemy included). There = the engine takes the order away: he defends himself again.

@@ -135,14 +135,6 @@ summary=Creature units (vehicle-class units with the def prop `fauna_main`) beha
 - Small creatures with the def prop `fauna_can_vault` (and `fauna_size1` or `fauna_size2`) vault fences and low walls like soldiers: the objects whose obstacle type has `flag_vaultable`. The creature needs a vault animation named `getover_middle`; without one it walks around as before.
 - `{extender "vitality"}` works on any chassis without crashing the game.
 
-[gem_gore]
-name=Gore
-group=Creatures
-summary=Torn wounds: a limb blown or hacked off leaves a ragged stump on the body.
-- The script command `{bone truncate "<bone>"}` hides a body part of any skinned unit; this DLL leaves a small torn rest of that limb in the wound instead of a clean hole, tilted and twisted differently every time.
-- Used for Tyranid Warriors, Lictors, Raveners and Termagaunts: heads, arms and legs come off to explosions and melee kills.
-- The shape of the stump is set per bone name in `gem_gore.ini`; in the editor the file is read again when it is saved.
-
 ; ---------------------------------------------------------------- vehicles and weapons
 
 [gem_weaponscript]

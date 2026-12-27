@@ -137,6 +137,7 @@ OVERRIDES = {
     ("autodraw", "holdms"): ("3000", "2000"),   # Alex, Nov 30 2026: "can we change it from 3s to 2s" (gem_melee 0.1.25)
     ("penfilter", "aimpriority"): (AIM_PRIORITY_011, AIM_PRIORITY),                    # Alex, Nov 22 2026: guns before tracks
     ("meleestance", "ignoretargettags"): ("hidden,melee_disabled,valkyrie,sensor_off", "hidden,melee_disabled,valkyrie,sensor_off,air_vehicle"),   # Alex, Nov 30 2026: aircraft are no melee targets (gem_melee 0.1.23)
+    ("meleestance", "skiptags"): ("tp_jetpack,hidden,melee_disabled,disable_melee,valkyrie,sensor_off", "tp_jetpack,hidden,melee_disabled,disable_melee,valkyrie,sensor_off,tp_leap"),   # Gustavo, Dec 26 2026: a Lictor in a leap is left alone like a jump (gem_melee 0.1.48-g1)
 }
 
 # a key gem_melee adds to a module section (no snapshot ini has it): written right after the named key, under its note lines
@@ -401,6 +402,7 @@ ADDED = {
 
 # note lines written right above a key of a module ini (its own comments stay as they are)
 NOTES = {
+    ("meleestance", "skiptags"): ["gem_melee 0.1.48-g1: tp_leap = the Lictor's leap (40k_lictor_leap.inc), same reason as tp_jetpack"],
     ("meleestance", "automeleetag"): [
         "gem_melee 0.1.0 (Alex, Nov 21 2026): melee_infantry = may melee + the AI [Zerg] charge (the 6 TG melee breeds); melee_auto =",
         "may melee only, no [Zerg] (the 12 assault marine breeds: um_assault*, um_vet_assault*, bra_assault*). The code default is",
