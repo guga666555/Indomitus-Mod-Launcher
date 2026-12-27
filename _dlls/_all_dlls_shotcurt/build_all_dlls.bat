@@ -43,6 +43,7 @@ echo Building every DLL into "%BA_DEST%"
 echo.
 
 rem           folder under _dlls                   build script        its output   dll name
+call :build _indomitus_DLL_audio                 build.bat           dist         gem_audio
 call :build _indomitus_DLL_boarder               build.bat           dist         gem_boardfilter
 call :build _indomitus_DLL_new_airstrike         build.bat           dist         gem_bombbay
 call :build _indomitus_DLL_botlink               build.bat           dist         gem_botlink

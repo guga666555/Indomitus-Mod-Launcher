@@ -319,6 +319,13 @@ summary=Units Library preview models look like the units in battle.
 
 ; ---------------------------------------------------------------- sound
 
+[gem_audio]
+name=Audio
+group=Sound
+summary=Hear more gunfire, explosions and voices during large battles.
+- Audio now defaults to 128 buffers. You can choose a lower setting in Options > Audio > Buffers.
+- Up to six copies of each sound can play at once, up from three. The game still filters out near-simultaneous echoes.
+
 [gem_teamsound]
 name=TeamSound
 group=Sound
