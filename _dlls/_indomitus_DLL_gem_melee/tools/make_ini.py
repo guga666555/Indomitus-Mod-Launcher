@@ -50,13 +50,15 @@ FINAL = {
              ("Vehicles", "1"), ("MinDistance", "440"), ("MaxDistance", "900"), ("StandOffInfantry", "50"), ("StandOffVehicle", "140"),
              ("LeadSeconds", "2.9"), ("VehicleSkipTags", "air_vehicle,chassis_halt"), ("VehicleSkipProps", "superheavy"),
              ("IgnoreTargetTags", "no_target,forcefield"), ("MaxPerTarget", "5"), ("TargetWindowMs", "6000"), ("UnitRetryMs", "1000"),
-             ("Follow", "1"), ("FollowDistance", "300"), ("Log", "1")],          # gem_melee 0.1.31
+             ("Follow", "1"), ("FollowDistance", "300"),
+             ("LeapTag", "tyr_lictor_tx_00"), ("LeapMinDistance", "200"), ("LeapMaxDistance", "560"), ("LeapStandOff", "20"), ("LeapLeadSeconds", "1.75"),   # gem_melee 0.1.48-g1
+             ("Log", "1")],          # gem_melee 0.1.31
     "FaunaMelee": [("Enabled", "1"), ("Prop", "fauna_main"), ("DrawExtra", "60")],   # gem_melee 0.1.32
     "Stare": [("Enabled", "1"), ("StareMs", "1000"), ("StepUnits", "32"), ("MaxSteps", "4"), ("RestMs", "4000"),
               ("BusyTags", "sc_request_tag_fight_attack"), ("Vehicles", "1"), ("VehicleStareMs", "1500"), ("ClearUnits", "14")],   # gem_melee 0.1.49
     "CloseSwitch": [("Enabled", "1"), ("Distance", "100"), ("KeepMs", "4000")],   # gem_melee 0.1.50
     "MeleeStance": [("Enabled", "1"), ("Log", "1"), ("SkipLinked", "1"), ("DrawFromBelt", "1"), ("SkipDirectControl", "1"),
-                    ("SkipTags", "tp_jetpack,hidden,melee_disabled,disable_melee,valkyrie,sensor_off"),
+                    ("SkipTags", "tp_jetpack,hidden,melee_disabled,disable_melee,valkyrie,sensor_off,tp_leap"),
                     ("IgnoreTargetTags", "hidden,melee_disabled,valkyrie,sensor_off,air_vehicle"), ("DiagManual", "0"), ("HookTiming", "1"),
                     ("FastPass", "1"), ("ClientGate", "1"), ("Tag", "melee_stance"), ("AlwaysTag", "melee_always"),
                     ("AutoMeleeTag", "melee_infantry,melee_auto"), ("AutoMeleeAI", "1"),
@@ -589,6 +591,14 @@ JUMP_KEYS = [
                 "hand = the [Charge] order, on the belt = draw it and fight ([AutoDraw]); a unit with no melee weapon gets nothing",
                 "and shoots. Vehicle targets get no order (the engine's own weapon choice at 7 m). 0 = no order after a jump."]),
     ("FollowDistance", ["... (15 m)."]),
+    ("LeapTag", ["gem_melee 0.1.48-g1: soldiers that leap without a jump pack (the Lictor, interface\\action\\ability_tyr_leap.set). Same rules as above",
+        "with the four values below instead of MinDistance / MaxDistance / StandOffInfantry / LeadSeconds. The tag is one the Lictor breed",
+        "already carries. A unit with UnitTag too follows the jump pack's values. Empty = nobody leaps on its own."]),
+    ("LeapMinDistance", ["shortest leap, start to landing point (10 m). The action allows 8-30 m."]),
+    ("LeapMaxDistance", ["longest leap (28 m)."]),
+    ("LeapStandOff", ["the landing point is this far short of an infantry enemy (1 m; the action scatters 1-3 m, the talon hit reaches 2 m). Vehicles:",
+        "StandOffVehicle."]),
+    ("LeapLeadSeconds", ["a moving enemy is led by its velocity x this (0.35 s crouch + 1.4 s flight)."]),
     ("Log", ["0 = no \"jump:\" lines but the start line. 1 = one line per ordered / refused jump and per follow-up order (at most 300",
              "a battle). 2 = also why a unit with UnitTag did not jump (once per change of reason per unit, at most 400 a battle)."]),
 ]

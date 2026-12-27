@@ -98,6 +98,7 @@ builds every payload DLL and gathers the files in its own folder (it copies noth
 | `gem_flagpick` | `_indomitus_DLL_flagpick` | Conquest: the battle's flags and the attacker's entry side are picked together |
 | `gem_flyer` | `_indomitus_DLL_flyer` | chassis types `flyer` (units that never land) and `airframe` (call-in aircraft on baked clips); a mod whose defs use them does not load without this DLL |
 | `gem_forcefield` | `_indomitus_DLL_forcefield` | forcefields stop blasts, grenades and flame; the AI shoots them down |
+| `gem_gore` | `_indomitus_DLL_gore` | `{bone truncate}` leaves a ragged stump in the wound instead of the engine's clean cut |
 | `gem_grenadeignore` | `_indomitus_DLL_grenadeignore` | units with a rule's tag (`astartes`, `gasmask`) do not run from grenades that cannot hurt them |
 | `gem_hmapguard` | `_indomitus_DLL_hmapguard\src` | stops the engine leaving stale heightmap patch records of tiny objects, skips one instead of crashing |
 | `gem_hostserver` | `_indomitus_DLL_hostserver` | multiplayer: the host server starts frozen until the launcher has loaded the DLLs into it |
@@ -106,6 +107,7 @@ builds every payload DLL and gathers the files in its own folder (it copies noth
 | `gem_libdelay` | `_indomitus_DLL_libdelay` | the Units Library preview models run their entity `{delay}` blocks (random pauldrons / gear); game exe only |
 | `gem_lobbycheck` | `_indomitus_DLL_lobbycheck` | multiplayer: a message when host and players run different launcher builds (not in `launcher\payload\`, never shipped) |
 | `gem_melee` | `_indomitus_DLL_gem_melee` | melee stance, charge and auto-draw; fauna and vehicles chase melee targets; the AI holds armour-piercing fire it cannot get through; AI jump pack jumps |
+| `gem_minimapside` | `_indomitus_DLL_minimapside` | `{able "minimap" 0 enemy}`: takes a unit off the minimap of one side only (`enemy`, `ally`, `neutral`) |
 | `gem_noprone` | `_indomitus_DLL_gem_noprone\source` | `cannot_lie` units never go prone by AI decision |
 | `gem_repairfilter` | `_indomitus_DLL_repairfilter` | who may repair a vehicle, by `repair_by_` tags |
 | `gem_researchtree` | `_indomitus_DLL_researchtree` | conquest research tree: unit preview, zoom, path highlight and "Requires" tooltip, section tabs, doctrine buttons, preview toggle, `;any` prerequisites. Replaces `gem_researchpath` (`_indomitus_DLL_research_path`) and the tree features of `gem_conquestui`: never ship it with `gem_researchpath` |
@@ -115,6 +117,7 @@ builds every payload DLL and gathers the files in its own folder (it copies noth
 | `gem_sessiondump` | `_indomitus_DLL_sessiondump` | diagnostic: a minidump at every exit (shipped switched off) |
 | `gem_smokelauncher` | `_indomitus_DLL_smokelauncher` | the vehicle smoke launcher on crewless (`smoke_crewless`) and unarmed (`smoke_unarmed`) vehicles |
 | `gem_squadfollow` | `_indomitus_DLL_squadfollow` | squad members follow without restarting their run |
+| `gem_stealthevents` | `_indomitus_DLL_stealthevents` | script events `{on "detected_by_enemy"}` and `{on "out_of_enemy_sight"}` on every unit |
 | `gem_supplytags` | `_indomitus_DLL_gem_supplytags` | `supply_off` tag: that entity's supply zone resupplies nobody |
 | `gem_targetprofile` | `_indomitus_DLL_targetprofile` | per-breed AI target profile: a `target_<name>` breed tag picks that class's ammo lists in `set\target\ammo.set` and its `{class}` selector rules |
 | `gem_teamsound` | `_indomitus_DLL_teamsound\src` | per-player sound variants (`@side`, `@army`, `@who`) |

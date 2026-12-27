@@ -67,18 +67,21 @@
   ok   WAAAGH!: 90 (-35)
   ok   default names
   ok   income lines of the tooltip, from the table
+  ok   no faction line: the title, an empty line, the text
+  ok   the faction's line is the second line, then an empty line
   info tooltip:
 ----
-Requisition - kill rewards
+Available Biomass - kill rewards
+Nothing is wasted. Everything is reclaimed.
 
-Every enemy your army kills in a conquest battle earns Requisition, by what it was:
+Every enemy your army kills in a conquest battle earns Available Biomass, by what it was:
 infantry and small creatures +1; cars, guns and aircraft +5
 tanks, by weight: +20 to +125
 large creatures, by size: +5 to +100
 Your own and allied losses give nothing.
 They are added when you come back to this page after a battle, won or lost.
 
-Spend them here: "+" adds one trade to your order, "-" takes one off, CONFIRM buys it, RESET clears it.
+Spend them here: [+] adds one trade to your order, [-] takes one off, CONFIRM buys it, RESET clears it.
 Ammo +25 for 25 pts
 Manpower +25 for 50 pts
 Research +1 for 300 pts

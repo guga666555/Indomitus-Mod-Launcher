@@ -101,16 +101,49 @@ msgctxt "main_menu2/dynamic_campaign/gem_kr_reset"
 msgid "RESET"
 msgstr ""
 
+# The faction's own line: the second line of the "?" tooltip, right under its title. One per army id
+# (gem_kr_quote_<army>, the same ids as gem_kr_name_<army>). These are placeholders: write your own.
+# An army without such a text, or with an empty one, gets no line.
+msgctxt "main_menu2/dynamic_campaign/gem_kr_quote_ig"
+msgid "The Munitorum counts every shell. Give it enemy dead to count instead."
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_quote_sm"
+msgid "What the crusade takes, the crusade spends."
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_quote_tg"
+msgid "The tally is never full. Bring more."
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_quote_csm"
+msgid "Offer enough, and even gods take notice."
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_quote_tyr"
+msgid "Nothing is wasted. Everything is reclaimed."
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_quote_ork"
+msgid "More krumpin' means more dakka. Dat's just maffs."
+msgstr ""
+
+msgctxt "main_menu2/dynamic_campaign/gem_kr_quote_sob"
+msgid "Faith is proven in fire, and fire needs fuel."
+msgstr ""
+
 # The "?" button's tooltip. The layout shows gem_kr_info_short; gem_killreward.dll replaces it with gem_kr_info:
 # %1% = the faction's points name, %2% = what kills give (the gem_kr_inc_* lines below, from the ini's table),
+# %3% = the faction's own line (gem_kr_quote_<army> below) with its line end, or nothing when the faction has none,
 # %4% = when they are paid (gem_kr_info_paid_all or gem_kr_info_paid_won, plus gem_kr_info_cap when MaxPerBattle is
-# set; its %1% = the cap), %5% = the three trades, one per line (gem_kr_row_price). %3% is no longer used (0.2.0).
+# set; its %1% = the cap), %5% = the three trades, one per line (gem_kr_row_price).
+# Write a line break as \n. Do not use the " character inside a text.
 msgctxt "main_menu2/dynamic_campaign/gem_kr_info_short"
 msgid "Kill rewards: enemies your army kills in conquest battles earn points. Spend them here on ammo, manpower and research."
 msgstr ""
 
 msgctxt "main_menu2/dynamic_campaign/gem_kr_info"
-msgid "%1% - kill rewards\n\nEvery enemy your army kills in a conquest battle earns %1%, by what it was:\n%2%\nYour own and allied losses give nothing.\n%4%\n\nSpend them here: \"+\" adds one trade to your order, \"-\" takes one off, CONFIRM buys it, RESET clears it.\n%5%\n\nThe points are kept with your campaign save, like everything else on this page."
+msgid "%1% - kill rewards\n%3%\nEvery enemy your army kills in a conquest battle earns %1%, by what it was:\n%2%\nYour own and allied losses give nothing.\n%4%\n\nSpend them here: [+] adds one trade to your order, [-] takes one off, CONFIRM buys it, RESET clears it.\n%5%\n\nThe points are kept with your campaign save, like everything else on this page."
 msgstr ""
 
 # What kills give, three lines of the tooltip. %1% / %2% = the numbers of the ini: infantry and plain vehicles; the

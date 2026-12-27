@@ -135,6 +135,14 @@ summary=Creature units (vehicle-class units with the def prop `fauna_main`) beha
 - Small creatures with the def prop `fauna_can_vault` (and `fauna_size1` or `fauna_size2`) vault fences and low walls like soldiers: the objects whose obstacle type has `flag_vaultable`. The creature needs a vault animation named `getover_middle`; without one it walks around as before.
 - `{extender "vitality"}` works on any chassis without crashing the game.
 
+[gem_gore]
+name=Gore
+group=Creatures
+summary=Torn wounds: a limb blown or hacked off leaves a ragged stump on the body.
+- The script command `{bone truncate "<bone>"}` hides a body part of any skinned unit; this DLL leaves a small torn rest of that limb in the wound instead of a clean hole, tilted and twisted differently every time.
+- Used for Tyranid Warriors, Lictors, Raveners and Termagaunts: heads, arms and legs come off to explosions and melee kills.
+- The shape of the stump is set per bone name in `gem_gore.ini`; in the editor the file is read again when it is saved.
+
 ; ---------------------------------------------------------------- vehicles and weapons
 
 [gem_weaponscript]
@@ -255,6 +263,23 @@ summary=Tags set by script that drive the engine: sight off, no targeting, airst
 - A vehicle that adds the tag `hatch_close` / `hatch_open` closes / opens its hatch as the hatch button does: the Thunderfire's techmarine is shut in while a Thunderhawk carries the gun (0.10, ini section [Hatch]).
 - A vehicle that adds the tag `hatch_seal` shuts in every crewman aboard even without a hatch (`hatch_open` lets them out again); such a vehicle never shows the hatch button: the Tauros of the Valkyrie drops and the Thunderfire (0.11, ini section [Hatch] `Seal`).
 - Called GEM SensorTags (gem_sensortags.dll) up to 0.9; the ini sections keep their names.
+
+[gem_stealthevents]
+name=StealthEvents
+group=Scripting for mod makers
+summary=Script events for stealth units.
+- `{on "detected_by_enemy"}` runs when the first enemy sees the unit.
+- `{on "out_of_enemy_sight"}` runs once no enemy has seen it for 1.5 seconds (ini `LostDelayMs`).
+- Eyes only: a unit that is only heard, or that the fog still shows for a moment, does not count as seen.
+- In multiplayer the host decides and every player's game runs the event.
+
+[gem_minimapside]
+name=MinimapSide
+group=Scripting for mod makers
+summary=Take a unit off the minimap of one side only.
+- `{able "minimap" 0 enemy}` hides the unit's mark from its enemies, `{able "minimap" 1 enemy}` shows it again. The sides are `enemy`, `ally` (the owner too) and `neutral`.
+- `{able "minimap" 0}` without a side still hides it from everyone.
+- The mark only: the unit itself stays as visible as before.
 
 [gem_usercontrol]
 name=UserControl

@@ -640,8 +640,8 @@ static void manual_diag(const uint8_t *ent)
 /* 0.7.17 (jetpack session, Nov 9 2026): units another dll is driving carry a script tag (teleport: `tp_jetpack` from jetpack_start
  * to teleport_end, while its GiveOrder lock refuses every order) - left alone like direct control. [MeleeStance] SkipTags */
 /* 0.7.28 (Alex): also `hidden` and `melee_disabled` - script tags that switch the dll off for a unit */
-static char cfg_skiptags[8][TLEN] = { "tp_jetpack", "hidden", "melee_disabled", "disable_melee", "valkyrie", "sensor_off" };
-static int n_skiptags = 6, g_skiplines;
+static char cfg_skiptags[8][TLEN] = { "tp_jetpack", "hidden", "melee_disabled", "disable_melee", "valkyrie", "sensor_off", "tp_leap" };   /* 0.1.48-g1: tp_leap = in a leap (Lictor) */
+static int n_skiptags = 7, g_skiplines;
 /* 0.7.28 (Alex): the same units are no targets for the dll either, and neither are call-ins: every Valkyrie carries `valkyrie`
  * (airborne_main.inc), every dormant call-in / spawner `sensor_off` (40k_spawners). A weapon pick against such a target goes
  * straight to the engine (no stance filter, no charge, no auto-draw), and the fight-range poll does not see it as an enemy.
@@ -3172,7 +3172,10 @@ uint8_t cs_fight(uint8_t *state, uint8_t *tgt)
  * jump_flush() from a LATER weapon pick of another unit: inside the quant, never from the quant-start tick, never during the
  * jumper's own scan. After the landing (Follow), once Teleport's order lock is off and the enemy it jumped at is within
  * FollowDistance, the jumper gets what the fight-range poll gives a unit with an enemy beside it: melee weapon in hand = the
- * charge / fight order, on the belt = the draw and then the fight order. Vehicle targets get no order (the engine's weapon choice). */
+ * charge / fight order, on the belt = the draw and then the fight order. Vehicle targets get no order (the engine's weapon choice).
+ * 0.1.48-g1: a unit carrying LeapTag (the Lictor) jumps by the same rules with its own LeapMinDistance / LeapMaxDistance, LeapStandOff
+ * (infantry) and LeapLeadSeconds: its action (ability_tyr_leap.set) is a shorter, quicker {teleport} than the jetpack's, and GEM Teleport
+ * 0.2.17+ picks the action that applies to the unit. UnitTag wins when a unit carries both. */
 typedef int (*tpjump_t)(void *entity, const float *xyz);
 static tpjump_t g_tp_can, g_tp_jump;        /* gem_teleport.dll exports, set by jump_bg_step (the self-test sets fakes) */
 static volatile LONG g_jump_link;           /* 0 = still looking for them, 1 = both found, -1 = given up (feature off) */
@@ -3187,6 +3190,8 @@ static float cfg_jump_lead = 2.9f;                                 /* s: jetpack
 static float cfg_jump_fdist = 300.0f;
 static char  cfg_jump_ftag[1][TLEN] = { "tp_ai" };
 static float cfg_jump_fmax = 1200.0f, cfg_jump_flead = 3.5f;
+static char  cfg_jump_ltag[1][TLEN] = { "tyr_lictor_tx_00" };                 /* 0.1.48-g1: the Lictor's leap (action: 8..30 m, lands 1.75 s after the order) */
+static float cfg_jump_lmin = 200.0f, cfg_jump_lmax = 560.0f, cfg_jump_lso = 20.0f, cfg_jump_llead = 1.75f;
 static void fauna_jump_note(uint8_t *ent, uint8_t *tgt, int wide);   /* gem_melee 0.1.33 */
 static uint32_t cfg_jump_per = 5, cfg_jump_win = 6000, cfg_jump_retry = 1000;
 #define JUMP_BUSY_MS    5000u               /* after an accepted jump: no new decision for the unit (order lock 3.7 s; the cooldown tag appears at teleport_begin) */
@@ -3232,7 +3237,19 @@ static void jump_load_ini(const char *ini)
     cfg_jump_win    = (uint32_t)GetPrivateProfileIntA("Jump", "TargetWindowMs", 6000, ini);
     cfg_jump_retry  = (uint32_t)GetPrivateProfileIntA("Jump", "UnitRetryMs", 1000, ini);
     GetPrivateProfileStringA("Jump", "UnitTag", "jetpack_unit", b, sizeof b, ini);
-    if (!split_list(b, cfg_jump_utag, 1)) cfg_jump_on = 0;                       /* no tag = nobody jumps */
+    if (!split_list(b, cfg_jump_utag, 1)) cfg_jump_utag[0][0] = 0;
+    GetPrivateProfileStringA("Jump", "LeapTag", "tyr_lictor_tx_00", b, sizeof b, ini);   /* gem_melee 0.1.48-g1 */
+    if (!split_list(b, cfg_jump_ltag, 1)) cfg_jump_ltag[0][0] = 0;
+    if (!cfg_jump_utag[0][0] && !cfg_jump_ltag[0][0]) cfg_jump_on = 0;           /* no tag = nobody jumps */
+    GetPrivateProfileStringA("Jump", "LeapMinDistance", "200", b, sizeof b, ini);   cfg_jump_lmin = (float)atof(b);
+    GetPrivateProfileStringA("Jump", "LeapMaxDistance", "560", b, sizeof b, ini);   cfg_jump_lmax = (float)atof(b);
+    GetPrivateProfileStringA("Jump", "LeapStandOff", "20", b, sizeof b, ini);       cfg_jump_lso = (float)atof(b);
+    GetPrivateProfileStringA("Jump", "LeapLeadSeconds", "1.75", b, sizeof b, ini);  cfg_jump_llead = (float)atof(b);
+    if (!(cfg_jump_lmin >= 0.0f)) cfg_jump_lmin = 0.0f;
+    if (!(cfg_jump_lmax >= cfg_jump_lmin)) cfg_jump_lmax = cfg_jump_lmin;
+    if (!(cfg_jump_lso >= 0.0f)) cfg_jump_lso = 0.0f;
+    if (!(cfg_jump_llead >= 0.0f)) cfg_jump_llead = 0.0f;
+    if (cfg_jump_llead > 10.0f) cfg_jump_llead = 10.0f;
     GetPrivateProfileStringA("Jump", "CooldownTag", "tp_cooldown", b, sizeof b, ini);
     n_jump_cdtag = split_list(b, cfg_jump_cdtag, 1);
     GetPrivateProfileStringA("Jump", "VehicleSkipTags", "air_vehicle,chassis_halt", b, sizeof b, ini);
@@ -3296,7 +3313,7 @@ static void jump_reset(void)
 static void jump_bg_step(void)
 {
     static int tries, said;
-    if (!cfg_jump_on) { if (!said) { said = 1; logf_("jump: AI jump pack jumps off (ini [Jump] Enabled=0, or UnitTag empty)"); } return; }
+    if (!cfg_jump_on) { if (!said) { said = 1; logf_("jump: AI jump pack jumps off (ini [Jump] Enabled=0, or UnitTag and LeapTag empty)"); } return; }
     if (g_jump_link || tries >= 600 || (++tries % 10)) return;
     HMODULE m = GetModuleHandleA("gem_teleport.dll");
     tpjump_t can = m ? (tpjump_t)(void *)GetProcAddress(m, "gem_teleport_can_jump") : NULL;
@@ -3306,6 +3323,8 @@ static void jump_bg_step(void)
         core_fauna_jump = fauna_jump_note;                                      /* gem_melee 0.1.33 */
         logf_("jump: fauna (0.1.34): vehicle-class units tagged %s (any priority) teleport at an enemy %.0f..%.0f away, lead %.1f s (needs GEM Teleport 0.2.17)",
               cfg_jump_ftag[0], cfg_jump_min, cfg_jump_fmax, cfg_jump_flead);
+        logf_("jump: leap (0.1.48-g1): soldiers tagged %s leap at an enemy, length %.0f..%.0f, stand-off %.0f, lead %.2f s (needs GEM Teleport 0.2.17 and a {teleport} action for them)",
+              cfg_jump_ltag[0][0] ? cfg_jump_ltag[0] : "-", cfg_jump_lmin, cfg_jump_lmax, cfg_jump_lso, cfg_jump_llead);
         logf_("jump: AI jump pack jumps ON (GEM Teleport's gem_teleport_can_jump / gem_teleport_jump found) | UnitTag=%s CooldownTag=%s PlayerUnits=%d "
               "Infantry=%d Vehicles=%d | jump length %.0f..%.0f, stand-off %.0f / %.0f, lead %.1f s | MaxPerTarget=%u per %u ms, UnitRetryMs=%u, "
               "Follow=%d within %.0f | vehicle def props %s | Log=%d",
@@ -3412,7 +3431,10 @@ static void jump_note(const uint8_t *ctx)
     const uint8_t *ti = *(const uint8_t *const *)(ctx + 0x10);
     if (g_jump_link != 1 || !g_tp_can || !g_tp_jump || !g_clock || !ent || !ti || !(ent[0x30] & 0x04)) return;
     if (!cfg_jump_player && player_owned(ent)) return;                          /* PlayerUnits=0: bots only */
-    if (vec_has(ent + cfg_enttags, cfg_jump_utag, 1) != 1) return;
+    int leap = !cfg_jump_utag[0][0] || vec_has(ent + cfg_enttags, cfg_jump_utag, 1) != 1;
+    if (leap && (!cfg_jump_ltag[0][0] || vec_has(ent + cfg_enttags, cfg_jump_ltag, 1) != 1)) return;   /* 0.1.48-g1 */
+    const float jmin = leap ? cfg_jump_lmin : cfg_jump_min, jmax = leap ? cfg_jump_lmax : cfg_jump_max;
+    const float jso = leap ? cfg_jump_lso : cfg_jump_so_inf, jlead = leap ? cfg_jump_llead : cfg_jump_lead;
     if (!g_refvt || !g_tagctor || !g_refinit || !g_setent || !g_refdtor || !g_tagdtor) return;   /* no weak refs (the charge finders) */
     uint8_t *tgt = *(uint8_t *const *)(ti + 0x18);
     if (!tgt || tgt == ent || !(tgt[0x30] & 0x02)) return;
@@ -3438,19 +3460,19 @@ static void jump_note(const uint8_t *ctx)
         if (cfg_ghost && gap > 300.0f && gap > 0.5f * d) { jump_why(r, ent, tgt, d, 5, "the entity is not where the sensor record has it"); return; }
     }
     float lx = 0.0f, ly = 0.0f, lead = 0.0f;
-    if (cfg_jump_lead > 0.0f) {                                                 /* vehicles are only sampled here; humans by the hook as well */
+    if (jlead > 0.0f) {                                                         /* vehicles are only sampled here; humans by the hook as well */
         vel_note(tgt, now);
         const vel_t *v = vel_known(tgt, now);
         if (v) {
             float cap = 0.5f * sqrtf((tx - ex) * (tx - ex) + (ty - ey) * (ty - ey));
-            lx = v->vx * cfg_jump_lead; ly = v->vy * cfg_jump_lead; lead = sqrtf(lx * lx + ly * ly);
+            lx = v->vx * jlead; ly = v->vy * jlead; lead = sqrtf(lx * lx + ly * ly);
             if (lead > cap && lead > 0.0f) { lx *= cap / lead; ly *= cap / lead; lead = cap; }
         }
     }
     float px = tx + lx, py = ty + ly, ux = ex - px, uy = ey - py, ul = sqrtf(ux * ux + uy * uy);
-    float so = veh ? cfg_jump_so_veh : cfg_jump_so_inf, len = ul - so;
-    if (ul < 1.0f || len < cfg_jump_min) { jump_why(r, ent, tgt, de, 6, "nearer than MinDistance"); return; }
-    if (len > cfg_jump_max) { jump_why(r, ent, tgt, de, 7, "beyond MaxDistance"); return; }
+    float so = veh ? cfg_jump_so_veh : jso, len = ul - so;
+    if (ul < 1.0f || len < jmin) { jump_why(r, ent, tgt, de, 6, "nearer than MinDistance"); return; }
+    if (len > jmax) { jump_why(r, ent, tgt, de, 7, "beyond MaxDistance"); return; }
     float xyz[3] = { px + ux / ul * so, py + uy / ul * so, tz };
     if (xyz[0] * xyz[0] + xyz[1] * xyz[1] < 1.0f) return;                       /* the world origin is no goal (engine assert on a move there) */
     if (in_manual(ent)) return;                                                 /* direct control, SkipTags (tp_jetpack: in a jump), a jump just ordered */
@@ -5210,7 +5232,7 @@ static void load_ini(const char *ini)
     cfg_skip_linked = GetPrivateProfileIntA("MeleeStance", "SkipLinked", 1, ini);
     cfg_lift_ready  = GetPrivateProfileIntA("MeleeStance", "DrawFromBelt", 1, ini);
     cfg_manual_skip = GetPrivateProfileIntA("MeleeStance", "SkipDirectControl", 1, ini);   /* 0.7.11 */
-    {   char sk[256]; GetPrivateProfileStringA("MeleeStance", "SkipTags", "tp_jetpack,hidden,melee_disabled,disable_melee,valkyrie,sensor_off", sk, sizeof sk, ini);   /* 0.7.17 */
+    {   char sk[256]; GetPrivateProfileStringA("MeleeStance", "SkipTags", "tp_jetpack,hidden,melee_disabled,disable_melee,valkyrie,sensor_off,tp_leap", sk, sizeof sk, ini);   /* 0.7.17 */
         n_skiptags = split_list(sk, cfg_skiptags, 8);
         GetPrivateProfileStringA("MeleeStance", "IgnoreTargetTags", "hidden,melee_disabled,valkyrie,sensor_off", sk, sizeof sk, ini);   /* 0.7.28 */
         n_tgttags = split_list(sk, cfg_tgttags, 8); }
@@ -7438,6 +7460,29 @@ int main(int argc, char **argv)
         n0 = t_jumps; f_clock += 50; { static uint8_t tim[0x40]; JTI(tim, jm); ms_hook(t42_ctx(cj, &bolter, &je, tim)); }
         int m2 = t_jumps == n0 + 1 && t_jump_ent == jm.obj && g_jpend_n == 0;
         g_frame_state = 0; g_scan_lo = g_scan_hi = NULL;
+        /* (n) 0.1.48-g1: LeapTag units (the Lictor): own distances, stand-off and lead; the jump pack's stay as they are */
+        jump_reset(); memset(g_vel, 0, sizeof g_vel); f_clock += 5000;
+        fake_vec(jm.obj + cfg_enttags, jm.tags, "soldier", "tyr_lictor_tx_00", NULL);
+        JPOS(je, 5300.0f, 5000.0f); JTI(tie, je); int p1 = JTRY(jm, tie); q = t_jq(jm.obj);        /* 15 m: too near for a jump pack (f1), a leap */
+        p1 = p1 && q && fabsf(q->xyz[0] - 5280.0f) < 0.01f && fabsf(q->len - 280.0f) < 0.01f && !q->veh;
+        JPOS(je, 5210.0f, 5000.0f); JTI(tie, je); int p2 = !JTRY(jm, tie);                        /* 190: under LeapMinDistance */
+        JPOS(je, 5600.0f, 5000.0f); JTI(tie, je); int p3 = !JTRY(jm, tie);                        /* 580: over LeapMaxDistance */
+        JPOS(je, 5300.0f, 5000.0f); JTI(tie, je);
+        fake_vec(jm.obj + cfg_enttags, jm.tags, "tyr_lictor_tx_00", "tp_leap", NULL); int p4 = !JTRY(jm, tie);       /* in a leap (SkipTags) */
+        fake_vec(jm.obj + cfg_enttags, jm.tags, "tyr_lictor_tx_00", "tp_cooldown", NULL); int p5 = !JTRY(jm, tie);
+        fake_vec(jm.obj + cfg_enttags, jm.tags, "tyr_lictor_tx_00", "jetpack_unit", NULL); int p6 = !JTRY(jm, tie);  /* both tags: the jump pack's rules */
+        fake_vec(jm.obj + cfg_enttags, jm.tags, "tyr_lictor_tx_00", NULL, NULL);
+        memset(pbr, 0, sizeof pbr); pbr[0x398] = 1; *(uint8_t **)(jm.obj + 0xDC8) = pbr; int p7 = !JTRY(jm, tie); *(uint8_t **)(jm.obj + 0xDC8) = NULL;   /* a player's Lictor */
+        char lt0 = cfg_jump_ltag[0][0]; cfg_jump_ltag[0][0] = 0; int p8 = !JTRY(jm, tie); cfg_jump_ltag[0][0] = lt0;        /* LeapTag empty */
+        char ut0 = cfg_jump_utag[0][0]; cfg_jump_utag[0][0] = 0; int p9 = JTRY(jm, tie); cfg_jump_utag[0][0] = ut0;         /* UnitTag empty: leaps go on */
+        jump_reset(); memset(g_vel, 0, sizeof g_vel); f_clock += 5000; JPOS(je, 5400.0f, 5000.0f); vel_note(je.obj, f_clock);
+        for (int k = 1; k <= 3; k++) { f_clock += 500; JPOS(je, 5400.0f, 5000.0f + 50.0f * (float)k); vel_note(je.obj, f_clock); }
+        JTI(tie, je); int p10 = JTRY(jm, tie); q = t_jq(jm.obj); p10 = p10 && q && q->lead > 170.0f && q->lead < 180.0f;    /* 100 units/s x 1.75 s */
+        JPOS(jt, 5000.0f, 5400.0f); JTI(tit, jt); int p11 = JTRY(jm, tit); q = t_jq(jm.obj); p11 = p11 && q && q->veh && fabsf(q->len - 260.0f) < 0.01f;   /* a vehicle: StandOffVehicle */
+        int okp = p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && p9 && p10 && p11;
+        fprintf(stderr, "gem_melee 0.1.48-g1 leap: 15 m %d near %d far %d leaping %d cooldown %d both tags %d player's %d LeapTag= %d UnitTag= %d lead %d vehicle %d -> %s\n",
+                p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, okp ? "OK" : "FAIL");
+        if (!okp) fails++;
         int okj = a1 && a2 && b1 && b2 && b3 && l1 && l2 && l3 && d1 && d2 && d3 && d4 && d5 && d6 && e1 && e2 && f0 && f1 && f2 && f3 && f4 && f5 && f6 && f7 && f8
                && f9 && f10 && f11 && f12 && f13 && f14 && f15 && f16 && f17 && f18 && g1 && g2 && g3 && g4 && h1 && h2 && h3 && h4 && i1 && j1 && k1 && k2 && m1 && m2;
         /* on stderr: the test's stdout must stay the 0.7.42 reference line for line (parity P-2); build.py prints stderr */

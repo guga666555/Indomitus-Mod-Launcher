@@ -1,4 +1,4 @@
-/* GEM KillReward 0.2.2 - conquest: kills earn points, the campaign page trades them for ammo, manpower and research
+/* GEM KillReward 0.2.3 - conquest: kills earn points, the campaign page trades them for ammo, manpower and research
  * (Call to Arms: Gates of Hell, GEM 2, 1.069; game exe only - the editor and the server have no campaign page)
  *
  * What it does
@@ -72,6 +72,10 @@
  * 0.2.2 (Gustavo, Dec 21 21:16): a "-" under each "+" (kr_sub_ammo / kr_sub_mp / kr_sub_rp): one step off that row's
  * order; greyed out while nothing of the row is ordered. The layout's rows are 42 px now (two 20 px buttons), their texts
  * centred in the row (TextStyle "y.").
+ * 0.2.3 (Gustavo, Dec 21 22:42): a line of its own per faction as the tooltip's second line ("a cool quote for each
+ * faction"): the text gem_kr_quote_<army> (army = the campaign's army id: ig, sm, tg, csm, tyr, ork, sob ...), put where
+ * the tooltip template has %3%. No such text, or an empty one: no line. The dll has no built-in quotes: they are the
+ * .pot's. The template no longer uses \" (written [+] and [-]); a written \" in any text is read as " all the same.
  * Load order: the page's slots are swapped from a worker thread once GEM ConquestUI has loaded (it checks the code
  * behind them when it starts) + 5 s, like GEM CampaignLink does; the statistics slot at the same time, long after GEM
  * Fauna has swapped it in its DllMain.
@@ -86,7 +90,7 @@
 #include <windows.h>
 #endif
 
-#define KR_VERSION "0.2.2"
+#define KR_VERSION "0.2.3"
 #define KR_SECT    "KillReward"
 
 /* ---------------------------------------------------------------- engine strings */
@@ -961,11 +965,12 @@ static void income_text(const char *base, const char *clsT, const char *faunaT, 
     }
 }
 /* the info button's tooltip, from the ini's numbers; tpl / paid / cap / trade are the (localized) templates, income the
-   lines made by income_text */
-static void info_text(const char *tpl, const char *name, const char *income, const char *paid, const char *capt, const char *tradeTpl,
-                      const char *const *labels, char *out, size_t cap)
+   lines made by income_text, quote the faction's own line (gem_kr_quote_<army>; "" = none): the template's %3% */
+static void info_text(const char *tpl, const char *name, const char *quote, const char *income, const char *paid, const char *capt,
+                      const char *tradeTpl, const char *const *labels, char *out, size_t cap)
 {
-    char pay[256], tr[400], line[96], c[16];
+    char pay[256], tr[400], line[96], c[16], ql[340];
+    snprintf(ql, sizeof ql, "%s%s", quote ? quote : "", quote && quote[0] ? "\n" : "");   /* the faction's line, with its line end; nothing without one */
     snprintf(c, sizeof c, "%d", cfg_cap);
     const char *cv[1] = { c };
     char capline[128] = ""; if (cfg_cap > 0) fmtn(capt, cv, 1, capline, sizeof capline);
@@ -976,11 +981,11 @@ static void info_text(const char *tpl, const char *name, const char *income, con
         size_t k = strlen(tr);
         snprintf(tr + k, sizeof tr - k, "%s%s", i ? "\n" : "", line);
     }
-    const char *a[5] = { name, income, "", pay, tr };
+    const char *a[5] = { name, income, ql, pay, tr };
     fmtn(tpl, a, 5, out, cap);
 }
-#define INFO_TPL "%1% - kill rewards\n\nEvery enemy your army kills in a conquest battle earns %1%, by what it was:\n%2%\n" \
-                 "Your own and allied losses give nothing.\n%4%\n\nSpend them here: \"+\" adds one trade to your order, \"-\" takes one off, CONFIRM buys it, RESET clears it.\n%5%\n\n" \
+#define INFO_TPL "%1% - kill rewards\n%3%\nEvery enemy your army kills in a conquest battle earns %1%, by what it was:\n%2%\n" \
+                 "Your own and allied losses give nothing.\n%4%\n\nSpend them here: [+] adds one trade to your order, [-] takes one off, CONFIRM buys it, RESET clears it.\n%5%\n\n" \
                  "The points are kept with your campaign save, like everything else on this page."
 #define INC_BASE  "infantry and small creatures +%1%; cars, guns and aircraft +%2%"
 #define INC_CLASS "tanks, by weight: +%1% to +%2%"
@@ -1199,6 +1204,7 @@ static void L(const char *key, const char *fallback, char *out, size_t cap)
     size_t n = 0;                                                       /* a written "\n" is a line break too */
     for (const char *c = t; *c && n + 1 < cap; c++) {
         if (c[0] == '\\' && c[1] == 'n') { out[n++] = '\n'; c++; }
+        else if (c[0] == '\\' && c[1] == '"') { out[n++] = '"'; c++; }       /* 0.2.3: and a written \" a quotation mark */
         else out[n++] = *c;
     }
     out[n] = 0;
@@ -1341,8 +1347,9 @@ static void store_fill(uint8_t *view)
         btn_enable(d, ok && cost > 0);
     }
     if ((d = ui_child(view, "kr_info"))) {                              /* the "?" in the corner: its tooltip */
-        char info[1600], itpl[700], paid[200], capt[120], ttpl[96], lb[TR_N][48], inc[480], t1[160], t2[160], t3[160];
+        char info[2000], itpl[700], paid[200], capt[120], ttpl[96], lb[TR_N][48], inc[480], t1[160], t2[160], t3[160], quote[320] = "", qk[40];
         const char *labels[TR_N];
+        if (army[0]) { snprintf(qk, sizeof qk, "quote_%s", army); L(qk, "", quote, sizeof quote); }   /* 0.2.3: the faction's own line */
         L("info", INFO_TPL, itpl, sizeof itpl);
         L("inc_base", INC_BASE, t1, sizeof t1); L("inc_class", INC_CLASS, t2, sizeof t2); L("inc_fauna", INC_FAUNA, t3, sizeof t3);
         income_text(t1, t2, t3, inc, sizeof inc);
@@ -1350,7 +1357,7 @@ static void store_fill(uint8_t *view)
         L("info_cap", INFO_CAP, capt, sizeof capt);
         L("row_price", "%1% +%2% for %3% pts", ttpl, sizeof ttpl);
         for (int i = 0; i < TR_N; i++) { L(LKEY[i], LBL[i], lb[i], sizeof lb[i]); labels[i] = lb[i]; }
-        info_text(itpl, name, inc, paid, capt, ttpl, labels, info, sizeof info);
+        info_text(itpl, name, quote, inc, paid, capt, ttpl, labels, info, sizeof info);
         ui_hint(d, info);
     }
 }
@@ -1818,13 +1825,16 @@ static int logic(void)
         cfg_cap = 0; cfg_step[TR_AMMO] = 25; cfg_cost[TR_AMMO] = 25; cfg_step[TR_MP] = 25; cfg_cost[TR_MP] = 50; cfg_step[TR_RP] = 1; cfg_cost[TR_RP] = 300;
         income_text(INC_BASE, INC_CLASS, INC_FAUNA, inc, sizeof inc);
         T(!strcmp(inc, "infantry and small creatures +1; cars, guns and aircraft +5\ntanks, by weight: +20 to +125\nlarge creatures, by size: +5 to +100"), "income lines of the tooltip, from the table");
-        info_text(INFO_TPL, "Requisition", inc, INFO_PAID_ALL, INFO_CAP, "%1% +%2% for %3% pts", lb, info, sizeof info);
+        info_text(INFO_TPL, "Requisition", "", inc, INFO_PAID_ALL, INFO_CAP, "%1% +%2% for %3% pts", lb, info, sizeof info);
+        T(!strncmp(info, "Requisition - kill rewards\n\nEvery enemy", 39), "no faction line: the title, an empty line, the text");
+        info_text(INFO_TPL, "Available Biomass", "Nothing is wasted. Everything is reclaimed.", inc, INFO_PAID_ALL, INFO_CAP, "%1% +%2% for %3% pts", lb, info, sizeof info);
+        T(!strncmp(info, "Available Biomass - kill rewards\nNothing is wasted. Everything is reclaimed.\n\nEvery enemy", 89), "the faction's line is the second line, then an empty line");
         printf("  info tooltip:\n----\n%s\n----\n", info);
         T(strstr(info, "tanks, by weight: +20 to +125") && strstr(info, "Ammo +25 for 25 pts") && strstr(info, "Manpower +25 for 50 pts") && strstr(info, "Research +1 for 300 pts") && !strstr(info, "%"), "info tooltip: the ini's numbers, no placeholder left");
         { int nc = cfg_nclass, nf = cfg_nfauna; cfg_nclass = 0; cfg_nfauna = 1; income_text(INC_BASE, INC_CLASS, INC_FAUNA, inc, sizeof inc);
           T(!strcmp(inc, "infantry and small creatures +1; cars, guns and aircraft +5"), "no class lines, one fauna value: only the first line"); cfg_nclass = nc; cfg_nfauna = nf; }
         income_text(INC_BASE, INC_CLASS, INC_FAUNA, inc, sizeof inc);
-        cfg_cap = 200; info_text(INFO_TPL, "Biomass", inc, INFO_PAID_WON, INFO_CAP, "%1% +%2% for %3% pts", lb, info, sizeof info);
+        cfg_cap = 200; info_text(INFO_TPL, "Biomass", NULL, inc, INFO_PAID_WON, INFO_CAP, "%1% +%2% for %3% pts", lb, info, sizeof info);
         T(strstr(info, "after a battle you won. One battle gives at most 200.") != NULL, "info tooltip: won only, with the cap"); cfg_cap = 0;
     }
     cfg_step[TR_AMMO] = 25; cfg_cost[TR_AMMO] = 10;
