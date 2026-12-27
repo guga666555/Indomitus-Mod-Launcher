@@ -70,6 +70,19 @@ danger seen by a rule unit: explosive, list 0, no stuff item; entity flags 00002
 danger seen by a rule unit: explosive, list 0, no stuff item; entity flags 00002000, entity tags: (no tag container)
 danger seen by a rule unit: explosive, list 3, no stuff item; entity flags 10002000, entity tags: (no tag container)
   ok   bit 28 + explosive 2.9 m                     engine found=1 copy found=1
+  ok   native throw tables and action name offset
+  ok   custom reader installed
+native throw: throw_inferno_grenade (action 47)
+  ok   read dispatch, throw, count, id and cleanup: throw_inferno_grenade
+native throw: throw_gas_grenade (action 47)
+  ok   read dispatch, throw, count, id and cleanup: throw_gas_grenade
+native throw: throw_stun_grenade (action 47)
+  ok   read dispatch, throw, count, id and cleanup: throw_stun_grenade
+  ok   read dispatch, throw, count, id and cleanup: throw_ap_grenade
+  ok   read dispatch, throw, count, id and cleanup: throw_gas_grenade2
+  ok   read dispatch, throw, count, id and cleanup: jetpack
+  ok   read dispatch, throw, count, id and cleanup: overcharge
+  ok   read dispatch, throw, count, id and cleanup: (empty)
 ALL OK
 finders on D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_server.exe
   ok   scanner (game/server layout) and entity tags found
@@ -86,6 +99,19 @@ danger seen by a rule unit: explosive, list 0, no stuff item; entity flags 00002
 danger seen by a rule unit: explosive, list 0, no stuff item; entity flags 00002000, entity tags: (no tag container)
 danger seen by a rule unit: explosive, list 3, no stuff item; entity flags 10002000, entity tags: (no tag container)
   ok   bit 28 + explosive 2.9 m                     engine found=1 copy found=1
+  ok   native throw tables and action name offset
+  ok   custom reader installed
+native throw: throw_inferno_grenade (action 47)
+  ok   read dispatch, throw, count, id and cleanup: throw_inferno_grenade
+native throw: throw_gas_grenade (action 47)
+  ok   read dispatch, throw, count, id and cleanup: throw_gas_grenade
+native throw: throw_stun_grenade (action 47)
+  ok   read dispatch, throw, count, id and cleanup: throw_stun_grenade
+  ok   read dispatch, throw, count, id and cleanup: throw_ap_grenade
+  ok   read dispatch, throw, count, id and cleanup: throw_gas_grenade2
+  ok   read dispatch, throw, count, id and cleanup: jetpack
+  ok   read dispatch, throw, count, id and cleanup: overcharge
+  ok   read dispatch, throw, count, id and cleanup: (empty)
 ALL OK
 finders on D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms_ed.exe
   ok   scanner (editor layout) and entity tags found
@@ -102,4 +128,17 @@ danger seen by a rule unit: explosive, list 0, no stuff item; entity flags 00002
 danger seen by a rule unit: explosive, list 0, no stuff item; entity flags 00002000, entity tags: (no tag container)
 danger seen by a rule unit: explosive, list 3, no stuff item; entity flags 10002000, entity tags: (no tag container)
   ok   bit 28 + explosive 2.9 m                     engine found=1 copy found=1
+  ok   native throw tables and action name offset
+  ok   custom reader installed
+native throw: throw_inferno_grenade (action 47)
+  ok   read dispatch, throw, count, id and cleanup: throw_inferno_grenade
+native throw: throw_gas_grenade (action 47)
+  ok   read dispatch, throw, count, id and cleanup: throw_gas_grenade
+native throw: throw_stun_grenade (action 47)
+  ok   read dispatch, throw, count, id and cleanup: throw_stun_grenade
+  ok   read dispatch, throw, count, id and cleanup: throw_ap_grenade
+  ok   read dispatch, throw, count, id and cleanup: throw_gas_grenade2
+  ok   read dispatch, throw, count, id and cleanup: jetpack
+  ok   read dispatch, throw, count, id and cleanup: overcharge
+  ok   read dispatch, throw, count, id and cleanup: (empty)
 ALL OK

@@ -434,6 +434,7 @@ summary=Forcefields behave like shields: they stop blasts, grenades and flame, a
 name=GrenadeIgnore
 group=Infantry and melee
 summary=Armoured troops no longer run from grenades that cannot hurt them.
+- The Attack panel has separate throws for Inferno (Shift+F1), Gas (Shift+F2) and Stun (Shift+F3). Each button shows its own count.
 - Space Marines and Chaos Space Marines (unit tag `astartes`) do not dodge frag grenades or mortar gas clouds.
 - Units with a gas mask (unit tag `gasmask`: Krieg, Astartes and others) do not dodge gas grenades.
 - Everything else still makes them move: krak, melta, inferno and stun grenades, satchels and mines.
