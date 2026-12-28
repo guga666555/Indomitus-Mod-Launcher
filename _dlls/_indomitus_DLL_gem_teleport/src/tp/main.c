@@ -19,9 +19,9 @@ static DWORD WINAPI watch_thread(LPVOID arg)
         if (!g_instrInstalled) {
             void *h = instr_registry_built() ? *(void *volatile *)g_instrHead : NULL;
             stable = h && h == lastHead ? stable + 1 : 0; lastHead = h;
-            if (stable >= 3) { install_instruction(); verify = 100; }
+            if (stable >= 3) { install_instruction(); pt_install_instruction(); verify = 100; }   /* 0.3: second node, {portal_call} */
             else if (!waitedLogged++) logf_("{teleport}: waiting for the instruction registry to initialise");
-        } else if (verify > 0) verify = check_instruction() ? verify - 1 : 0;
+        } else if (verify > 0) verify = (check_instruction() && pt_check_instruction()) ? verify - 1 : 0;
         if (g_instrInstalled && verify <= 0) break;
         Sleep(20);
     }
@@ -101,6 +101,8 @@ static void init(HMODULE self)
     if (g_aiJump) find_ai_jump();                                             /* needs GiveOrder; logs why when it stays off */
     if (g_wantInvuln && !find_damage()) g_wantInvuln = 0;
     install_hooks();
+    find_portal();                                                            /* 0.3 sketch: portals (portal.c) */
+    pt_install_vtables();
     logf_("defaults: max_radius %g m, pre_use_delay %g s, post_use_delay %g s, spread %g m, flight_time %g s, arc %g x dist (max %g m), face_offset %g, bands <%g / <%g m",
           g_defRadius, g_defPre, g_defPost, g_defSpread, g_defFlight, g_defArcRatio, g_defArcMax, g_defFace, g_defBandMid, g_defBandLong);
     HANDLE t = CreateThread(NULL, 0, watch_thread, NULL, 0, NULL); if (t) CloseHandle(t);

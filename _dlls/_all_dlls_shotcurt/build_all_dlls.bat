@@ -62,6 +62,7 @@ call :build _indomitus_DLL_flyer                 build.bat           dist       
 call :build _indomitus_DLL_forcefield            build.bat           dist         gem_forcefield
 call :build _indomitus_DLL_grenadeignore         build.bat           dist         gem_grenadeignore
 call :build _indomitus_DLL_hmapguard             src\build.bat       src\out      gem_hmapguard
+call :build _indomitus_DLL_hiveswarm             build.bat           dist         gem_hiveswarm
 call :build _indomitus_DLL_hostserver            build.bat           dist         gem_hostserver
 call :build _indomitus_DLL_itempierce            build.bat           dist         gem_itempen
 call :build _indomitus_DLL_killreward            build.bat           dist         gem_killreward

@@ -1,0 +1,13 @@
+  Tyranid tree, only prog_hfs_1 (shipped researched)       hfs_level=1 hfs_cp=25 (want 1 / 25)  OK
+  levels 1 and 2 unlocked                                  hfs_level=2 hfs_cp=50 (want 2 / 50)  OK
+  all four unlocked                                        hfs_level=4 hfs_cp=100 (want 4 / 100)  OK
+  gap: 1, 3 unlocked, 2 locked (count stops at 1)          hfs_level=1 hfs_cp=25 (want 1 / 25)  OK
+  gap: 1, 3 unlocked, Mode=highest                         hfs_level=3 hfs_cp=75 (want 3 / 75)  OK
+  no HFS entry at all (another army): level 0              hfs_level=0 hfs_cp=0 (want 0 / 0)  OK
+  entries present, none unlocked: the root is free         hfs_level=1 hfs_cp=25 (want 1 / 25)  OK
+  root locked, 2 unlocked (count): still 1 then 2          hfs_level=2 hfs_cp=50 (want 2 / 50)  OK
+  FirstIsFree=0, none unlocked                             hfs_level=0 hfs_cp=0 (want 0 / 0)  OK
+  empty research map                                       hfs_level=0 hfs_cp=0 (want 0 / 0)  OK
+  Enabled=0: builder runs, nothing written                 vars written 0 calls 1  OK
+  ini: Nodes / Cp parsing                                  3 levels, node[1]=prog_b cp=10,20,30  OK
+RULES: ALL OK

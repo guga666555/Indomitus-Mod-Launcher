@@ -1,0 +1,21 @@
+GEM Teleport 0.3.0-sketch (Dec 27 2026) - what changed against 0.2.21, nothing of 0.2.21 removed or reordered
+
+DLL
+  src/tp/portal.c              NEW   the {portal_call} instruction, gate network drain, delay sub-order, ini, registry node
+  src/gem_teleport.c           +2    FX_VERSION "0.3.0-sketch"; #include "tp/portal.c" after tp/teleport.c; layout comment
+  src/tp/main.c                +4    watch thread: pt_install_instruction() after install_instruction(), pt_check_instruction()
+                                     in the verify loop; init(): find_portal(); pt_install_vtables(); after install_hooks()
+  gem_teleport.ini             +18   the portal_* keys (section "0.3 SKETCH: portals")
+  README.md                    +1 section "Portals (0.3 SKETCH ...)", title version
+  dist/gem_teleport.dll        built in the container with zig 0.17.1 (python -m ziglang), same flags as build.bat, -Werror clean.
+                               tp_test.exe (TP_TEST) builds too. NOT run offline on the exes (none here), NOT run in game.
+
+Mod side (examples, not installed anywhere)
+  mod_side/portal_call.set     the gate's button
+  mod_side/portal_gate.inc     gate block (ready tag, fx) + the passengers' 10 s emerge after the unboard click
+
+Start-up log lines to expect
+  portals: exe timestamp XXXXXXXX; placer +0x570, places vector +0x0 (0 = unknown), ...
+  portals ({portal_call})       OFF - missing: P1 the places vector offset (ini portal_places). The instruction still parses; the button does nothing
+  {portal_call} instruction      ON (registered)
+  -> with P1..P3 filled in the ini: portals ({portal_call})       ON (exit exe+0x..., seat exe+0x...) - SKETCH: ...

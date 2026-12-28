@@ -1,4 +1,4 @@
-# GEM Teleport 0.1.1
+# GEM Teleport 0.3.0-sketch
 
 Engine extension DLL for Call to Arms: Gates of Hell (GEM, 1.067) that adds a **`{teleport ...}` instruction** to the
 custom interface actions (`/interface/action/*.set`, the control-panel buttons). A soldier given such an action is
@@ -257,6 +257,50 @@ mod_side/            example action file and interaction snippet
   no finder reads those. No other payload DLL touches the instruction registry, eCustom, GiveOrder's entry or slot 9.
 - World scale 20 units/m (`.data` 20.0, 1000, 1000, 3600); named events through `Tag(cstr)` / `Ctx(entity)` /
   `FireNamed` as in ScriptExt.
+
+## Portals (0.3 SKETCH, Dec 27 2026 - not run anywhere)
+
+Gate networks the DoW1 webway way: a gate is a mod entity (rooted fauna, `human_carrier`, hidden seats, GEM BoardFilter decides who
+boards). Units ENTER with the engine's own board order. A button on the gate runs `{portal_call}`: the passengers of the player's
+other ready gates are moved into this gate's free seats, inside the simulation (a custom action click is a networked command, so
+every peer does the same thing). The gate's native vehicle panel then lists them and the normal unboard click lets them out; the
+10 s "emerging" countdown after that click is script side (`mod_side/portal_gate.inc`). Nothing is stored between ticks except
+a running order: no pair table, nothing to rebuild after a load.
+
+```
+{action
+	{button "portal_call"} {Key "actions/portal_call"}
+	{instructions {portal_call {gate_tag tyr_gate_ready} {max_units 10} {max_range 0} {pre_use_delay 0}}}
+}
+```
+
+| parameter | meaning | default (ini) |
+|---|---|---|
+| `gate_tag` | script tag of a READY gate of this network (the caller must carry it too). **A bare word, no quotes**: the engine's identifier reader throws "Identifier expected" on a quoted value | none: required |
+| `max_units` | most units moved by one press (also capped by the caller's free seats) | `portal_default_max_units=10` |
+| `max_range` | metres: only gates this close are drained; 0 = whole map | `portal_default_max_range=0` |
+| `pre_use_delay` | seconds between press and arrival; the units stay seated where they are meanwhile | `portal_default_pre_use_delay=0` |
+| `allies` | 1 = allied players' gates too - **parsed only, not implemented** | 0 |
+
+Events (net): `portal_call_begin` (delayed call started) / `portal_call_done` / `portal_call_empty` on the caller,
+`portal_call_taken` on each drained gate, `portal_arrive` on each moved unit (`portal_arrive_outside` if the seat was refused:
+he stands at the gate).
+
+**What is missing before it can run** (the exe reading list; every item is an ini value until it has a finder, and the
+start-up line `portals ({portal_call})` names the first missing one):
+
+| | fact | where to read it | ini until then |
+|---|---|---|---|
+| P1 | the places (seats) vector inside the placer (placer at vehicle+0x570, places 0x298 apart, occupant at +0x280: GEM BoardFilter) | the vehicle-state loop that calls BoardFilter's wrapper B per occupied place | `portal_places` |
+| P2 | the boarder's instant exit = what `{unlink}` does to a seated human (editor 1.069: `{unlink}` 0x5C9E40 -> exit 0x60DF90, Ravener deep strike notes) | that call; its arguments | `portal_exit_rva_<timestamp>` |
+| P3 | seat a human into a given place without the walk (the board order's arrival, right after BoardFilter's wrapper A said yes, eOrderBoard.cpp) | eOrderBoard arrival | `portal_seat_rva_<timestamp>` |
+| P4 | player byte +0xDA8 (1.067; BoardFilter lifts it from CanCrew) - confirm for 1.069 | CanCrew | `portal_player` |
+
+Both function signatures in `portal.c` are **assumed** (`exit(human)`, `seat(vehicle, place, human)`); the first run is editor only,
+with `crash_log=1`. Fallback if P3 is nasty: exit at A, SetPos next to B, the engine's own board order (the unit steps in visibly).
+
+Not in the sketch: allies, an IsApplicable test for the button (the instruction refuses at run time instead: the button shows
+always), passengers of a dying gate (vanilla: thrown out at the wreck), vehicle-class passengers (humans only are moved).
 
 ## Open
 
