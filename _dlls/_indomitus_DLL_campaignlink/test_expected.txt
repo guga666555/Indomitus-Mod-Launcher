@@ -152,7 +152,10 @@ garrisons
   alerts: a lane glows between the attacked world and an enemy world, not out of a storm, not on an attack turn OK
   battle vars: cl_gar, _doctrine, _primary, _secondary, _strength (= cl_risk), _scouted 0 OK
   export cl_garrison_doctrine: the attacked garrison's regiment (given session, and the running battle's) OK
-  a point the user has attacked is scouted from then on                          OK
+  0.41: starting an attack does not scout the world                              OK
+  0.41: restarting the mission does not scout it either                          OK
+  0.41: nor is it in the store after leaving the mission                         OK
+  0.41: an attack fought to its end makes the world known, kept in the store; a defence does not OK
   a second battle there: cl_gar_scouted 1, the point is kept once                OK
   an attack: no attacking force (cl_atk 0)                                       OK
   a defence: cl_atk, _doctrine, _primary, _secondary, _strength (= the point's risk) OK

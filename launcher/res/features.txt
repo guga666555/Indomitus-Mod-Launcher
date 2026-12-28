@@ -439,6 +439,7 @@ summary=Conquest: the campaign and the battle can read and change each other.
 - 0.38: supply caches pay more as the campaign goes on (300 to 1000 manpower). New: ammo caches, on about one world in twelve, pay 1500 to 3000 ammo for the first battle you win there. About one eligible world in seven holds a relic.
 - 0.39: the screen after a battle says when you won a supply cache, an ammo cache or a relic. Needs the new mod version.
 - 0.40: starting worlds cannot have relics. When you cut off enemy worlds, you get each captured STC once, with no extra resources, caches or scouts.
+- 0.41: starting, restarting or leaving a mission no longer scouts the world for free. A world you attack is known once its battle is over.
 
 [gem_unithistory]
 name=UnitHistory
