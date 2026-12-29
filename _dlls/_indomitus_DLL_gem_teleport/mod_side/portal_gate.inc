@@ -1,4 +1,4 @@
-; GEM Teleport 0.3 SKETCH - gate script, mod side (set\interaction_entity\...; include it from entity.set after the fauna blocks)
+; GEM Teleport 0.3.1 - gate script, mod side (example; the Indomitus one is set/interaction_entity/40k_fauna/40k_races/40k_tyr/40k_tyr_tunnel.inc) (set\interaction_entity\...; include it from entity.set after the fauna blocks)
 ; Two blocks: the gate itself (ready tag, call fx) and the passengers' 10 s emerge after the unboard click.
 ; The gate entity: a rooted fauna (Hive Node recipe: {chassis_work 0}, tag wheel_destroyed, chassis_perma_disabled) with
 ; {boarder} doors and N hidden seats (deep-strike marker recipe: seats linked to every door, {able "crew" 0} off so the
@@ -27,10 +27,12 @@
 	}
 }
 
-; The passengers. "board out" of a gate happens twice: the player's unboard click (-> the 10 s emerge) and the dll moving
-; him to another gate (exit + seat in the same tick, then "portal_arrive"). The 0.05 s delay tells them apart: a transfer
-; has set portal_moved by then. SKETCH: the command spellings below (volume enable, able select, Views) are the ones the
-; Tyranid scripts use; check each against 40k_human.inc before the first run.
+; The passengers. "board out" of a gate happens twice: the player's unboard click (-> the 10 s emerge) and the dll taking him
+; out for a call (the engine's own {unlink} exit, then "portal_arrive" in the same tick: he is already standing at the called
+; gate). The 0.05 s delay tells them apart: a call has set portal_moved by then. One settle tick later the dll fires
+; "portal_arrive_outside" on him: THAT starts the 10 s emerge at the called gate (0.3.1 does not re-seat him there).
+; The command spellings below (volume enable, able select, Views) are the ones the Tyranid scripts use; check each against
+; 40k_human.inc before the first run.
 {"human"
 	{on "board out" {if tagged "gate_rider"       ; gate_rider: added at "board in" of a gate, see below
 		{tags remove "gate_rider"}
@@ -40,7 +42,8 @@
 	{on "board in" {if tagged "portal_gate" {tags add "gate_rider"}}}             ; NOTE: condition must test the VEHICLE's tag -> use
 	                                                                                ; the engine's board-in context (actor = vehicle) as the
 	                                                                                ; deep-strike marker does for tyr_drop_pod; adapt.
-	{on "portal_arrive" {tags add "portal_moved" "gate_rider"}}
+	{on "portal_arrive" {tags add "portal_moved"}}                                   ; the dll took him out for a call: not the unboard click
+	{on "portal_arrive_outside" {tags remove "portal_moved"} {call "gate_emerge_begin"}}   ; settle tick: he stands at the called gate, dig up there
 	; ---- the 10 s emerge: he is already outside at the gate's door, unseen and untouchable until the time is up ----
 	{on "gate_emerge_begin"
 		{tags add "gate_emerging" "tp_guns_off"}

@@ -1,14 +1,15 @@
 #!/bin/sh
-# Host-side checks (Linux/WSL, gcc + clang):
-#  1. tp_test maps each exe at its image base and runs every finder - run this after a game update.
-#  2. clang syntax check of the real Windows build (x86_64-windows, LLP64) using fake headers in tests/stub,
-#     with the build.bat warnings turned into errors.
+# GEM Teleport offline check on Linux (tests/run_offline_check.py is the Windows twin): builds the TP_TEST exe natively with zig cc
+# (python3 -m ziglang cc works too) and runs it on the exes given, then builds the dll with -Werror into out/.
+# (a PIE on Linux loads far from the exes' 0x140000000 image base, so no --image-base is needed here)
 # usage: sh tests/run_offline_check.sh <call_to_arms.exe> <call_to_arms_ed.exe> <call_to_arms_server.exe>
 set -e
-cd "$(dirname "$0")/.."
-mkdir -p out
-gcc -O1 -DTP_TEST -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -o out/tp_test src/gem_teleport.c -lm
-for exe in "$@"; do ./out/tp_test "$exe" || exit 1; done
-CLANG_INC=$(clang -print-resource-dir)/include
-clang -fsyntax-only -target x86_64-windows-gnu -fshort-wchar -nostdinc -I tests/stub -I "$CLANG_INC" -I /usr/include -I /usr/include/x86_64-linux-gnu \
-    -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Werror src/gem_teleport.c && echo "windows-target check OK (no warnings)"
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+ZIG=${ZIG:-"python3 -m ziglang"}
+WARN="-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers"
+mkdir -p "$HERE/out"
+$ZIG cc -O1 -DTP_TEST $WARN -Wno-unused-function -Wno-unused-variable -include "$HERE/tests/linux_compat.h" -o "$HERE/out/tp_test" "$HERE/src/gem_teleport.c" -lm
+bad=0
+for exe in "$@"; do "$HERE/out/tp_test" "$exe" || bad=1; done
+$ZIG cc -target x86_64-windows-gnu -O2 -s -shared $WARN -Werror -o "$HERE/out/werror_check.dll" "$HERE/src/gem_teleport.c" -lkernel32 -luser32 -lm
+if [ $bad = 0 ]; then echo "OFFLINE CHECK OK"; else echo "OFFLINE CHECK FAILED"; exit 1; fi

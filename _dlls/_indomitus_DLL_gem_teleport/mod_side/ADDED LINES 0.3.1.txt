@@ -1,0 +1,30 @@
+GEM Teleport 0.3.1 (Dec 28 2026) - what changed against 0.3.0-sketch / 0.2.21, nothing of 0.2.21 removed or reordered
+
+DLL
+  src/tp/portal.c              rewritten  real finders (pick / Tag ctor+dtor / exit / emit / net-host predicate) for the engine's
+                                          instant seat exit (the {unlink} function); seat layout 0x568 / 0x28 / 0x298 / 0x280 /
+                                          boarder 0x570 read from the exes; the move = engine exit (networked by the engine) +
+                                          SetPos onto the caller, again one settle tick later with "portal_arrive_outside";
+                                          NO re-seat in the called gate (clients would not see a hand-written seat); units
+                                          tracked by id across the settle tick; max_units 1..64
+  src/tp/test_main.c           +~60       the portal finders in both passes (must agree) + check_portal_facts(): r8w spill in
+                                          exit, NULL test of the anim pointer, the layout bytes in pick/GetPlace, a caller that
+                                          passes [vehicle+0x570]
+  tests/run_offline_check.sh   NEW        Linux runner (zig cc native, -include tests/linux_compat.h); tests/linux_compat.h NEW
+  src/gem_teleport.c           FX_VERSION "0.3.1"
+  gem_teleport.ini             portal_* keys: portal_boarder, portal_places=0x568, portal_places_vector=0x28, portal_settle_ms;
+                               the portal_exit_rva_* / portal_seat_rva_* keys are gone
+  README.md                    "Portals (0.3.1 ...)" section rewritten (how the move is done, why MP-safe, finders, RVAs)
+  dist/gem_teleport.dll        built in the container (zig 0.17.1, build.bat flags, -Werror clean)
+
+Offline check (container, the three exes of Nov 17 2026): ALL FOUND on game 6AFC6D57, editor 6AFC6E14, server 6AFC6DAF;
+  pick / exit / emit: game 0x797B60 / 0x796980 / 0x79FDF0, editor 0x60F150 / 0x60DF90 / 0x617F00, server 0x5AAEA0 / 0x5A9CC0 / 0x5B3130
+
+Start-up log lines to expect
+  portals: exe timestamp 6AFC6D57; boarder +0x570, places +0x568 vector +0x28, place stride 0x298, occupant +0x280, player byte +0xDA8, settle 100 ms
+  portal: pick exe+0x797B60, exit exe+0x796980, emit exe+0x79FDF0, Tag ctor exe+0x564D50 dtor exe+0x565010, net host found
+  portals ({portal_call})       ON (the engine's own {unlink} exit, networked by the engine; the men stand at the called gate - no re-seat)
+  {portal_call} instruction      ON (registered)
+  on a press: portal: gate 0x... (player N) called: X unit(s) from Y gate(s), Z refused
+
+NOT yet run in game. First run: editor, crash_log=1, two mouths, board a Termagant, press Call the swarm on the other mouth.

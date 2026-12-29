@@ -1,5 +1,5 @@
 @echo off
-rem GEM HiveSwarm 0.1 build - Indomitus Launcher payload dll
+rem GEM HiveSwarm 0.4 build - Indomitus Launcher payload dll
 rem   build.bat                       -> dist\gem_hiveswarm.dll + dist\gem_hiveswarm.ini
 rem   build.bat payload               -> the above, then copies both into ..\..\launcher\payload\
 rem   build.bat test <binaries\x64>   -> dist\hs_test.exe: the level rule on a fake research map, then the finder +

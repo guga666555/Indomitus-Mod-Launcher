@@ -14,6 +14,7 @@
 typedef struct {
     void *readFloat, *give, *setPos, *setSub, *isap, *dmg0; uint32_t beg; int nDmgExec;
     void *exec, *tctor, *tsetg, *tdtor, *stamp, *vtInstr; uint32_t qoff; int okAi, okParse;
+    void *ptPick, *ptExit, *ptEmit, *ptTagCtor, *ptTagDtor, *ptHost; int okPortal;     /* 0.3 */
 } TpFound;
 
 static int run_finders(TpFound *f)
@@ -27,6 +28,9 @@ static int run_finders(TpFound *f)
     printf("--- AI jump finders (0.2.15)\n");
     if (ok) { find_ai_jump(); ok &= g_okAiJump && g_okParseHook; }
     ok &= find_entity_map();                                 /* 0.2.20 */
+    printf("--- portal finders (0.3)\n");
+    f->okPortal = find_portal_engine(); ok &= f->okPortal;
+    f->ptPick = g_ptPick; f->ptExit = (void *)g_ptExit; f->ptEmit = g_ptEmit; f->ptTagCtor = (void *)g_ptTagCtor; f->ptTagDtor = (void *)g_ptTagDtor; f->ptHost = (void *)g_ptIsNetHost;
     f->readFloat = (void *)g_rdFloat; f->give = (void *)g_giveOrder; f->setPos = (void *)g_setPos; f->setSub = (void *)g_setSubOrder;
     f->isap = g_vtCustomAction ? g_vtCustomAction[15] : NULL; f->dmg0 = (void *)g_damageExec[0]; f->beg = g_instrBegOff; f->nDmgExec = g_nDamageExec;
     f->exec = (void *)g_customExecute; f->tctor = (void *)g_targetCtor; f->tsetg = (void *)g_targetSetGround; f->tdtor = (void *)g_targetDtor;
@@ -61,6 +65,53 @@ static int check_jump_facts(void)
     ok &= sz && TGT_SIZE == 0xF0 - 0x48 && TGT_SIZE <= 0x100;
     printf("order stamp exe+0x%llX (in .data: %s), action queue byte +0x%X\n", EXE_OFF(g_orderStamp), in_data(g_orderStamp) ? "yes" : "NO", g_actQueueOff);
     ok &= in_data(g_orderStamp);
+    return ok;
+}
+
+/* 0.3: the seat layout the portal move relies on, read from the engine's own code:
+     - exit: 'mov word ptr [rsp+18h], r8w' (the place index is the third argument) and 'test r9,r9' (the fourth may be NULL);
+     - pick (or its GetPlace helper, which the game exe inlines): the vector is walked in 0x298-byte places, the occupant is
+       read at +0x280, the boarder's owner at +0x58 and the places object at owner+0x568 appear in that code;
+     - the {unlink}-style callers reach exit with rcx = [vehicle+0x570] (the boarder): at least one caller of exit loads
+       [reg+0x570] into rcx right before the call. */
+static int check_portal_facts(void)
+{
+    int ok = 1;
+    uint8_t *ex = (uint8_t *)g_ptExit, *exEnd = pt_func_end(ex);
+    static const uint8_t spill[] = { 0x66, 0x44, 0x89, 0x44, 0x24, 0x18 }, testr9[] = { 0x4D, 0x85, 0xC9 };
+    int a = find_bytes(ex, 0x20, spill, sizeof spill) != NULL, b = exEnd && find_bytes(ex, (size_t)(exEnd - ex), testr9, sizeof testr9) != NULL;
+    printf("exit (%u bytes): place index in r8w %s, anim pointer tested for NULL %s\n", exEnd ? (unsigned)(exEnd - ex) : 0u, a ? "yes" : "NO", b ? "yes" : "NO");
+    ok &= a && b;
+    /* the layout constants, in pick and in the function its first GetPlace-style call leads to */
+    uint8_t *pk = g_ptPick, *pkEnd = pt_func_end(pk);
+    static const uint8_t stride[] = { 0x98, 0x02, 0x00, 0x00 }, occ[] = { 0x80, 0x02, 0x00, 0x00 }, owner[] = { 0x58 }, places[] = { 0x68, 0x05, 0x00, 0x00 };
+    int sStride = 0, sOcc = 0, sPlaces = 0, sOwner = 0;
+    uint8_t *regions[2] = { pk, NULL }; size_t sizes[2] = { pkEnd ? (size_t)(pkEnd - pk) : 0, 0 };
+    /* the game exe inlines GetPlace into pick; the editor and server call it: scan every direct callee of pick too */
+    for (uint8_t *q = pk; pkEnd && q + 5 <= pkEnd; q++) {
+        if (q[0] != 0xE8) continue;
+        uint8_t *t = q + 5 + *(int32_t *)(q + 1), *tEnd = in_text(t) ? pt_func_end(t) : NULL;
+        if (!tEnd) continue;
+        size_t n = (size_t)(tEnd - t);
+        if (find_bytes(t, n, stride, 4) && find_bytes(t, n, places, 4)) { regions[1] = t; sizes[1] = n; break; }
+    }
+    for (int r = 0; r < 2; r++) {
+        if (!regions[r]) continue;
+        sStride |= find_bytes(regions[r], sizes[r], stride, 4) != NULL; sOcc |= find_bytes(regions[r], sizes[r], occ, 4) != NULL;
+        sPlaces |= find_bytes(regions[r], sizes[r], places, 4) != NULL;
+        for (uint8_t *q = regions[r]; q + 4 <= regions[r] + sizes[r]; q++) if ((q[0] & 0xF8) == 0x48 && q[1] == 0x8B && (q[2] & 0xC0) == 0x40 && (q[2] & 7) != 4 && q[3] == owner[0]) sOwner = 1;   /* mov r64,[r64+58h], any REX.R/B */
+    }
+    printf("seat layout in pick%s: owner +0x58 %s, places object +0x568 %s, place stride 0x298 %s, occupant +0x280 %s\n",
+           regions[1] ? " + GetPlace" : " (GetPlace inlined)", sOwner ? "yes" : "NO", sPlaces ? "yes" : "NO", sStride ? "yes" : "NO", sOcc ? "yes" : "NO");
+    ok &= sOwner && sPlaces && sStride && sOcc;
+    /* a caller of exit that passes [reg+0x570] as rcx (the {unlink} handler and the editor's unlink tool do) */
+    uint8_t *sites[32]; int n = pt_callers(ex, sites, 32), boarder = 0;
+    for (int k = 0; k < n; k++) {
+        uint8_t *q = sites[k] - 7;                            /* 48 8B 8B 70 05 00 00 = mov rcx,[rbx+570h] (any base, REX.B too) */
+        if ((q[0] == 0x48 || q[0] == 0x49) && q[1] == 0x8B && (q[2] & 0xF8) == 0x88 && (q[2] & 7) != 4 && *(uint32_t *)(q + 3) == 0x570) boarder++;
+    }
+    printf("exit callers: %d, %d load the boarder from [vehicle+0x570] right before the call\n", n, boarder);
+    ok &= n >= 2 && boarder >= 1;
     return ok;
 }
 
@@ -157,17 +208,19 @@ int main(int argc, char **argv)
     printf("=== pass 1: vanilla exe\n");
     int ok1 = run_finders(&a);
     int facts = ok1 && check_jump_facts();
+    int pfacts = ok1 && check_portal_facts();
     printf("=== pass 2: after the DLLs that load before GEM Teleport\n");
     simulate_other_dlls();
     int ok2 = run_finders(&b);
     int same = a.readFloat == b.readFloat && a.give == b.give && a.setPos == b.setPos && a.setSub == b.setSub && a.beg == b.beg;
     int sameAi = a.exec == b.exec && a.tctor == b.tctor && a.tsetg == b.tsetg && a.tdtor == b.tdtor && a.stamp == b.stamp && a.vtInstr == b.vtInstr && a.qoff == b.qoff && a.okAi && b.okAi && a.okParse && b.okParse;
     int chained = b.isap == fake_code() && b.nDmgExec == a.nDmgExec + 1;
-    printf("pass 2 finds the same engine functions: %s; pre-hooked slots chained: %s; AI jump finders the same in both passes: %s; jump layout facts: %s\n",
-           same ? "yes" : "NO", chained ? "yes" : "NO", sameAi ? "yes" : "NO", facts ? "yes" : "NO");
+    int samePt = a.okPortal && b.okPortal && a.ptPick == b.ptPick && a.ptExit == b.ptExit && a.ptEmit == b.ptEmit && a.ptTagCtor == b.ptTagCtor && a.ptTagDtor == b.ptTagDtor && a.ptHost == b.ptHost;
+    printf("pass 2 finds the same engine functions: %s; pre-hooked slots chained: %s; AI jump finders the same in both passes: %s; jump layout facts: %s; portal finders the same: %s; seat layout facts: %s\n",
+           same ? "yes" : "NO", chained ? "yes" : "NO", sameAi ? "yes" : "NO", facts ? "yes" : "NO", samePt ? "yes" : "NO", pfacts ? "yes" : "NO");
     printf("=== 0.2.20: landing height, units that are gone\n");
     int t20 = check_0220();
-    int ok = ok1 && ok2 && same && chained && sameAi && facts && t20;
+    int ok = ok1 && ok2 && same && chained && sameAi && facts && t20 && samePt && pfacts;
     printf(ok ? "ALL FOUND\n" : "FAILED\n");
     fflush(stdout);
     return !ok;

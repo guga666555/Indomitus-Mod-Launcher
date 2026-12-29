@@ -29,7 +29,7 @@
  *   tp/patch.c       thread-safe code patching, inline hooks, vtable hooks     (same as GEM Fauna)
  *   tp/engine.c      finders: instruction registry, reader API, orders, actions, SetPos, GiveOrder, damage
  *   tp/teleport.c    the {teleport} instruction, the teleport sub-order, the lock, the hooks
- *   tp/portal.c      0.3 SKETCH: the {portal_call} instruction (gate networks, DoW1-style webway), see its header
+ *   tp/portal.c      0.3: the {portal_call} instruction (gate networks, DoW1-style webway; finders + facts also in the TP_TEST build), see its header
  *   tp/crashlog.c    crash / process-exit logging                              (same as GEM Fauna)
  *   tp/main.c        init sequence, registry watch thread, DllMain
  *   tp/test_main.c   TP_TEST only: offline finder check against exe files (tests/run_offline_check.sh / .py)
@@ -59,7 +59,7 @@
 #include <stdarg.h>
 #include <math.h>
 
-#define FX_VERSION "0.3.0-sketch"
+#define FX_VERSION "0.3.1"
 #define FX_NAME    "GEM Teleport"
 #define FX_INI     L"\\gem_teleport.ini"
 #define FX_LOG     L"\\gem_teleport.log"

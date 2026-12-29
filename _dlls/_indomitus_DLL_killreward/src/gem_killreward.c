@@ -1,4 +1,4 @@
-/* GEM KillReward 0.2.3 - conquest: kills earn points, the campaign page trades them for ammo, manpower and research
+/* GEM KillReward 0.3.1 - conquest: kills earn points, the campaign page trades them for ammo, manpower and research
  * (Call to Arms: Gates of Hell, GEM 2, 1.069; game exe only - the editor and the server have no campaign page)
  *
  * What it does
@@ -66,6 +66,7 @@
  * vehicle-class unit (cars, guns, aircraft) = VehiclePoints. The unit is read before the engine's call: GEM Fauna, wrapped
  * by us, hands the engine a stand-in unit during it (its "kill as man"). If the props cannot be read (finder), only the
  * class decides. Store prices of the same table: ammo 1 point each, manpower 2, research 300 (steps of 25 / 25 / 1).
+ * 0.3.2 (Gustavo, Dec 28 19:09): fauna size 2 is worth 3 (table 1,1,3,5,10,25,50,100; built-in default and ini).
  * 0.2.1 (Gustavo, Dec 21 21:07): a RESET button under CONFIRM (kr_reset): it clears the order, is greyed out while nothing
  * is ordered, its text is gem_kr_reset. Shift + CONFIRM still clears too. The layout's "+" are text buttons again
  * (eFrameButton, the skin's own font) instead of the window_add picture tiles; the dll takes either kind, as before.
@@ -76,6 +77,23 @@
  * faction"): the text gem_kr_quote_<army> (army = the campaign's army id: ig, sm, tg, csm, tyr, ork, sob ...), put where
  * the tooltip template has %3%. No such text, or an empty one: no line. The dll has no built-in quotes: they are the
  * .pot's. The template no longer uses \" (written [+] and [-]); a written \" in any text is read as " all the same.
+ * 0.3.0 (Gustavo, Dec 28 02:46: "After a battle in conquest coop, the game only rewards kill credits based on the host's
+ * performance, the other coop partners are not counted"): the engine keeps one statistics record per player and 0.2.3 read the
+ * local player's only, so a partner's kills (in the partner's record) were never counted. Now every destroy event is looked at
+ * for the players whose kills count: the local player and, with CountCoop=1 (default), every other HUMAN player on the local
+ * player's team - read from the battle's game object (Multiplayer::GamePlay::eGame, the getter the engine's "bless actor to
+ * player" calls): players vector +0x160..+0x168, number +4, name +8, team +0x28 (SetupDiplomacy compares that id), bot byte
+ * +0x1E1. Bots on the team (Defender AI, GEM HiveSwarm's Hive Fleet, call-in bots) still give nothing. One slot per player
+ * number keeps the record and its counters; a new battle is told by a record that changed, counters back at zero, another game
+ * object, or the campaign page shown in between (store_sync resets the slots). The log names the players counted at the first
+ * kill of a battle ("battle: counted: #2 ... (you), #4 ... | not counted: ...") and says who made each kill. The bank is still
+ * the one on the PC that writes the campaign save (the host's); a partner running the dll counts the same kills on his side.
+ * 0.3.1 (Gustavo, Dec 28 18:57): the store's prices follow the campaign's Resources setting. The session keeps it as an
+ * int at +0x21C, right after "duration" at +0x218 (the save writer, exe+0xF6F20, writes both by name); the create page
+ * and /set/dynamic_campaign/resources_<x>.set name the four values low, standard, high, very_high = 0..3 (the order of
+ * the engine's table; NOT yet seen in a log - the campaign line prints the number). Ini PricesLow / PricesStandard /
+ * PricesHigh / PricesVeryHigh = "ammo:pts, manpower:pts, research:pts"; EconomyPrices=0 or a value outside 0..3 = the
+ * plain AmmoStep.. keys. An order made at other prices is cleared.
  * Load order: the page's slots are swapped from a worker thread once GEM ConquestUI has loaded (it checks the code
  * behind them when it starts) + 5 s, like GEM CampaignLink does; the statistics slot at the same time, long after GEM
  * Fauna has swapped it in its DllMain.
@@ -90,7 +108,7 @@
 #include <windows.h>
 #endif
 
-#define KR_VERSION "0.2.3"
+#define KR_VERSION "0.3.2"
 #define KR_SECT    "KillReward"
 
 /* ---------------------------------------------------------------- engine strings */
@@ -110,7 +128,39 @@ static void ms_set(MsString *s, const char *text)            /* a view of text: 
 enum { TR_AMMO, TR_MP, TR_RP, TR_N };
 static const int TR_RES[TR_N] = { 2, 0, 3 };                     /* index into the resources: mp sp ap rp */
 static int cfg_enabled = 1, cfg_log = 1, cfg_human = 1, cfg_vehicle = 5, cfg_cap = 0, cfg_payloss = 1, cfg_logkills = 40;
+static int cfg_coop = 1;                                        /* 0.3.0: the kills of the other human players on your team count too */
 static int cfg_step[TR_N] = { 25, 25, 1 }, cfg_cost[TR_N] = { 25, 50, 300 };
+/* 0.3.1: prices by the campaign's Resources setting (0 low "Scarce", 1 standard "Average", 2 high "Abundant", 3 very high
+   "Rich"). cfg_bstep / cfg_bcost keep the ini's plain prices, used when the table is off or the setting is unknown. */
+enum { KR_ECON = 4 };
+static int cfg_econ = 1, cfg_bstep[TR_N] = { 25, 25, 1 }, cfg_bcost[TR_N] = { 25, 50, 300 }, g_econ = -2;
+static int cfg_estep[KR_ECON][TR_N] = { { 50, 25, 1 }, { 75, 50, 1 }, { 100, 75, 1 }, { 125, 100, 1 } };
+static int cfg_ecost[KR_ECON][TR_N] = { { 25, 25, 400 }, { 25, 25, 350 }, { 25, 25, 300 }, { 25, 25, 250 } };
+static const char *const ECON_NAME[KR_ECON] = { "low (Scarce)", "standard (Average)", "high (Abundant)", "very high (Rich)" };
+/* "125:25, 100:25, 1:250" -> one row of the table; 0 unless three amount:points pairs with points >= 1 */
+static int econ_parse(const char *s, int *step, int *cost)
+{
+    int v[6], n = 0;
+    while (n < 6) {
+        while (*s == ' ' || *s == '\t' || *s == ',' || *s == ':' || *s == '/') s++;
+        if (*s < '0' || *s > '9') break;
+        char *e; long x = strtol(s, &e, 10); v[n++] = x > 1000000 ? 1000000 : (int)x; s = e;
+    }
+    if (n != 6 || v[1] < 1 || v[3] < 1 || v[5] < 1) return 0;
+    for (int i = 0; i < TR_N; i++) { step[i] = v[2 * i]; cost[i] = v[2 * i + 1]; }
+    return 1;
+}
+/* the prices for a Resources setting; 1 = they changed */
+static int econ_apply(int res)
+{
+    int use = cfg_econ && res >= 0 && res < KR_ECON, ch = 0;
+    for (int i = 0; i < TR_N; i++) {
+        int st = use ? cfg_estep[res][i] : cfg_bstep[i], co = use ? cfg_ecost[res][i] : cfg_bcost[i];
+        if (st != cfg_step[i] || co != cfg_cost[i]) ch = 1;
+        cfg_step[i] = st; cfg_cost[i] = co;
+    }
+    return ch;
+}
 
 /* 0.2.0 income: what a kill is worth, by what died. The victim's def props are looked up in the class lines first, top
    to bottom; then infantry, a fauna by its size, any other vehicle-class unit. */
@@ -119,7 +169,7 @@ typedef struct { int pts, n; char prop[KR_CPROPS][KR_PROPLEN]; } KrClass;
 static KrClass cfg_class[KR_CLASSES] = {
     { 125, 2, { "tank_sh_mm", "superheavy" } }, { 80, 1, { "tank_h_mm" } }, { 40, 1, { "tank_m_mm" } }, { 20, 1, { "tank_l_mm" } } };
 static int cfg_nclass = 4;
-static int cfg_fauna[KR_FSIZES] = { 1, 1, 1, 5, 10, 25, 50, 100 }, cfg_nfauna = 8;      /* by size: 0 (no size prop), 1, 2 ... */
+static int cfg_fauna[KR_FSIZES] = { 1, 1, 3, 5, 10, 25, 50, 100 }, cfg_nfauna = 8;      /* 0.3.2: size 2 = 3 */      /* by size: 0 (no size prop), 1, 2 ... */
 static char cfg_faunaProp[KR_PROPLEN] = "fauna_main", cfg_sizeProp[KR_PROPLEN] = "fauna_size";
 
 static int ci_lo(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
@@ -144,7 +194,7 @@ static int class_parse(const char *s, KrClass *c)
     }
     return c->n > 0;
 }
-/* "1,1,1,5,10,25,50,100" -> points by fauna size, size 0 first; returns how many */
+/* "1,1,3,5,10,25,50,100" -> points by fauna size, size 0 first; returns how many */
 static int sizes_parse(const char *s, int *out, int cap)
 {
     int n = 0;
@@ -358,7 +408,7 @@ static uint8_t *map_exe(FILE *f, uint32_t *size_out)
 #define I32(o, off)  (*(int32_t *)((uint8_t *)(o) + (off)))
 enum { SL_VISCHANGED = 5, SL_ENCHANGED = 6, SL_UPDATE = 20, SL_SETTEXT = 25, SL_NOTIFY = 34, SL_FINDCHILD = 60, SL_BIND = 69, SL_CAS = 4 };
 enum { O_DLG_FLAGS = 0x48, EV_ID = 0x08, NOTIFY_ON_CLICK = 7, CAS_DESTROY = 3 };
-enum { S_NAME = 0x80, S_ARMY = 0xA0, S_ENEMY = 0x100, NAME_STR = 0x40, S_RES = 0x208, S_WON = 0x270, S_GAMES = 0x274 };
+enum { S_NAME = 0x80, S_ARMY = 0xA0, S_ENEMY = 0x100, NAME_STR = 0x40, S_RES = 0x208, S_ECON = 0x21C, S_WON = 0x270, S_GAMES = 0x274 };
 enum { BLK_MAN = 0x0C, BLK_VEH = 0x30 };                    /* +0 inside a block: kills of enemy units */
 #define KR_CODE_ADD   0x4B520001u                           /* our notification codes: 'KR' + n (the engine's are small) */
 #define KR_CODE_CLEAR 0x4B520011u
@@ -478,6 +528,51 @@ static const char *find_stats(void)
     if (!pl || pl > 0x40) return "the statistics record's player field is not recognised";
     if (pat_find(SIG_LOCAL, g_text.p, g_text.n, &q) != 1) return "GetLocalPlayer is not recognised";
     f_cas = p; O_REC_PLAYER = pl; g_local = rel32(q, 7);
+    return NULL;
+}
+
+/* ---- 1c. the match's players (0.3.0, co-op): Multiplayer::GamePlay::eGame of the running battle, from the GetGame getter the
+   engine's "bless actor to player" calls (found through its error string, as GEM UserControl / HiveSwarm do); its players are
+   a vector of pointers at game+0x160..+0x168 (GetPlayerByNumber walks it: number byte +4). A player record: +8 name
+   (std::string), +0x28 team (the engine's interned string, 0x60 bytes: +0 id - SetupDiplomacy compares only that qword, +0x40
+   text), +0x1E1 bot byte (1 = AI). Optional: not found = only the local player's kills count, as before. NULL = found */
+static void **g_gameslot;                                       /* [g_gameslot] = the game object, NULL between battles */
+static uint32_t O_PL_BEG = 0x160, O_PL_END = 0x168, O_PL_BOT = 0x1E1;
+enum { O_PL_NUM = 4, O_PL_NAME = 8, O_PL_TEAM = 0x28, PL_MAX = 0x12, PL_SLOTS = 32 };
+static const char SIG_GETPL[] =                                 /* movzx r8d,[rdx] ; mov r9,rcx ; cmp r8b,12h ; jae ; mov rax,[rcx+BEG] ; mov rdx,[rcx+END] ; ... cmp [rcx+4],r8b */
+    "44 0F B6 02 4C 8B C9 41 80 F8 12 73 ?? 48 8B 81 ?? ?? ?? ?? 48 8B 91 ?? ?? ?? ?? 48 3B C2 74 ?? 48 8B 08 44 38 41 04";
+static const char *find_players(void)
+{
+    g_gameslot = NULL;
+    uint8_t *str = find_cstr("ERROR: An attempt of bless brainless actor %1% to player %2%");
+    if (!str) return "the bless string is not in this exe";
+    uint8_t *lea = NULL;
+    for (size_t i = 0; i + 7 <= g_text.n && !lea; i++) {        /* lea r64,[rip+disp] that lands on the string */
+        uint8_t *q = g_text.p + i;
+        if ((q[0] == 0x48 || q[0] == 0x4C) && q[1] == 0x8D && (q[2] & 0xC7) == 0x05 && rel32(q, 7) == str) lea = q;
+    }
+    if (!lea || lea - g_text.p < 0x180) return "the bless string is not referenced";
+    uint8_t *bot = NULL; uint32_t botOff = 0;
+    for (uint8_t *q = lea - 0x180; q < lea && !bot; q++)        /* cmp byte [reg+BOT],0 */
+        if (q[0] == 0x80 && (q[1] & 0xF8) == 0xB8 && (q[1] & 7) != 4 && q[6] == 0) {
+            uint32_t d = rd32(q + 2);
+            if (d >= 0x20 && d < 0x1000) { botOff = d; bot = q; }
+        }
+    if (!bot) return "the player's bot byte is not recognised";
+    void **slot = NULL;
+    for (uint8_t *q = bot; q < lea && !slot; q++)               /* call GetGame = mov rax,[rip+g] ; ret */
+        if (q[0] == 0xE8) {
+            uint8_t *t = rel32(q, 5);
+            if (in_text(t) && t[0] == 0x48 && t[1] == 0x8B && t[2] == 0x05 && t[7] == 0xC3 && rel32(t, 7) >= g_data.p && rel32(t, 7) + 8 <= g_data.p + g_data.n)
+                slot = (void **)rel32(t, 7);
+        }
+    if (!slot) return "the game object's getter is not recognised";
+    uint8_t *gp = NULL;
+    int n = pat_find(SIG_GETPL, g_text.p, g_text.n, &gp);
+    if (n != 1) return n ? "GetPlayerByNumber is ambiguous" : "GetPlayerByNumber is not recognised";
+    uint32_t beg = rd32(gp + 16), end = rd32(gp + 23);
+    if (end != beg + 8 || beg < 0x40 || beg > 0x800) return "the players vector is not where expected";
+    O_PL_BEG = beg; O_PL_END = end; O_PL_BOT = botOff; g_gameslot = slot;
     return NULL;
 }
 
@@ -786,10 +881,119 @@ static int cart_left(void) { return g_bank.bank - cart_cost(g_cart); }
 static void cart_take(int i) { if (i >= 0 && i < TR_N && g_cart[i] > 0) g_cart[i]--; }             /* "-": one step off a row */
 static int can_add(int i) { return i >= 0 && i < TR_N && g_cart[i] < cfg_maxorder && cfg_cost[i] > 0 && cart_left() >= cfg_cost[i]; }
 
-/* the battle: the user's statistics record and its counters, written by the statistics hook (simulation thread) */
-static volatile int32_t g_men, g_veh, g_gen, g_pts;         /* g_pts: the points of this battle's kills, uncapped */
-static void *volatile g_rec;
+/* the battle: the statistics records of the players whose kills count and their counters, written by the statistics hook
+   (simulation thread). g_men / g_veh: the kills of all of them together; g_pts: the points of this battle's kills, uncapped.
+   0.3.0: one slot per player number (the record's +8), not one record: in co-op the partner's kills land in the partner's
+   record, and 0.2.3 only read the local player's ("the game only rewards ... the host's performance", Gustavo, Dec 28). */
+static volatile int32_t g_men, g_veh, g_gen, g_pts;
 static int g_bat_gen = -1, g_bat_booked;                        /* the battle generation booked so far, its points booked */
+typedef struct { void *rec; int32_t men, veh; } BatSlot;
+static BatSlot g_slot[PL_SLOTS];                                /* by player number; rec NULL = not seen in this battle */
+static volatile int g_bat_open;                                 /* a battle's events have been seen since the last page */
+#ifndef KR_TEST
+#define GEN_NEXT() InterlockedIncrement((volatile LONG *)&g_gen)
+#else
+#define GEN_NEXT() (g_gen++)
+#endif
+/* a new battle starts (or the last one is over): nothing counted yet */
+static void battle_reset(void)
+{
+    memset(g_slot, 0, sizeof g_slot);
+    g_pts = 0; g_men = 0; g_veh = 0; g_bat_open = 0;
+    GEN_NEXT();
+}
+/* a destroy event reached player pl's record, whose kill counters read m0 / v0 before the engine's call. 1 = this is another
+   battle than the slots know (the record is not the one the slot had, or its counters went back to zero): everything is
+   reset first. A player seen for the first time in an open battle (a partner's first kill) only takes a slot. */
+static void *g_lastGame;                                        /* the game object the last event belonged to */
+static int battle_note(int pl, void *rec, int32_t m0, int32_t v0, void *game)
+{
+    BatSlot *s = &g_slot[pl];
+    int fresh = (s->rec && (rec != s->rec || m0 < s->men || v0 < s->veh)) || (!s->rec && !g_bat_open) || game != g_lastGame;
+    if (fresh) { battle_reset(); s = &g_slot[pl]; }
+    g_bat_open = 1; g_lastGame = game;
+    s->rec = rec; s->men = m0; s->veh = v0;
+    return fresh;
+}
+/* ... and after the engine's call its counters read m1 / v1; the kill (if any) is worth pts. Returns the kills credited (0/1). */
+static int battle_add(int pl, int32_t m1, int32_t v1, int pts)
+{
+    BatSlot *s = &g_slot[pl];
+    int got = (m1 - s->men) + (v1 - s->veh);
+    s->men = m1; s->veh = v1;
+    int32_t men = 0, veh = 0;
+    for (int i = 0; i < PL_SLOTS; i++) if (g_slot[i].rec) { men += g_slot[i].men; veh += g_slot[i].veh; }
+    g_men = men; g_veh = veh;
+    if (got > 0) {
+        long long p = (long long)g_pts + (long long)pts * got;
+        g_pts = p > 100000000 ? 100000000 : (int32_t)p;
+    }
+    return got > 0;
+}
+
+/* ---- the players whose kills count (0.3.0): the local player, and with CountCoop=1 every other HUMAN player on the local
+   player's team (the same team id at +0x28: that is what the engine's SetupDiplomacy makes allies of). Bots on the team (the
+   "Defender AI", GEM HiveSwarm's Hive Fleet, call-in bots) never count: their kills are not the players' work. Read from the
+   game object's players vector; a game without a players table, or a local player not in it: the local player alone. */
+typedef struct { uint32_t mask; int n; uint8_t num[PL_MAX]; char name[PL_MAX][24]; uint8_t human[PL_MAX], ally[PL_MAX]; int local_in; } Roster;
+#ifndef KR_TEST
+static int rd_ok(const void *p, size_t n)                       /* committed, readable memory */
+{
+    MEMORY_BASIC_INFORMATION mi;
+    if (!p || !VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
+    return (const uint8_t *)p + n <= (const uint8_t *)mi.BaseAddress + mi.RegionSize;
+}
+#else
+static int rd_ok(const void *p, size_t n) { (void)n; return p != NULL; }
+#endif
+static void pl_name(const uint8_t *rec, char *out, size_t cap)
+{
+    const MsString *s = (const MsString *)(rec + O_PL_NAME);
+    out[0] = 0;
+    if (!ms_ok(s, 64) || (s->cap > 15 && !rd_ok(s->u.ptr, s->size + 1))) return;
+    snprintf(out, cap, "%s", ms_cstr(s));
+}
+static void roster_read(const uint8_t *game, int local, Roster *r)
+{
+    memset(r, 0, sizeof *r);
+    r->mask = local >= 0 && local < PL_SLOTS ? 1u << local : 0;
+    if (!game || !rd_ok(game, O_PL_END + 8)) return;
+    uint8_t *const *beg = *(uint8_t *const *const *)(game + O_PL_BEG), *const *end = *(uint8_t *const *const *)(game + O_PL_END);
+    if (!beg || end < beg || (size_t)(end - beg) > PL_MAX || !rd_ok(beg, (size_t)(end - beg) * sizeof *beg)) return;
+    uint64_t myTeam = 0; int have = 0;
+    for (uint8_t *const *p = beg; p < end; p++) {              /* the local player's team first */
+        const uint8_t *q = *p;
+        if (!rd_ok(q, O_PL_BOT + 1)) return;
+        if (q[O_PL_NUM] == local) { myTeam = *(const uint64_t *)(q + O_PL_TEAM); have = 1; }
+    }
+    r->local_in = have;
+    for (uint8_t *const *p = beg; p < end && r->n < PL_MAX; p++) {
+        const uint8_t *q = *p; int i = r->n++;
+        r->num[i] = q[O_PL_NUM]; r->human[i] = q[O_PL_BOT] == 0; r->ally[i] = have && *(const uint64_t *)(q + O_PL_TEAM) == myTeam;
+        pl_name(q, r->name[i], sizeof r->name[i]);
+        if (cfg_coop && have && r->human[i] && r->ally[i] && r->num[i] < PL_SLOTS) r->mask |= 1u << r->num[i];
+    }
+}
+/* "counted: #2 guga (you), #4 penguin (co-op) | not counted: #1 AI Bot (enemy, bot), #3 Defender AI (ally, bot)" */
+static void roster_text(const Roster *r, int local, char *out, size_t cap)
+{
+    size_t o = 0; int first;
+    o += (size_t)snprintf(out + o, cap - o, "counted:");
+    for (int pass = 0, n = 0; pass < 2; pass++) {
+        first = 1;
+        if (pass) { o += (size_t)snprintf(out + o, cap > o ? cap - o : 0, " | not counted:"); }
+        for (int i = 0; i < r->n && o + 48 < cap; i++) {
+            int in = r->num[i] < PL_SLOTS && ((r->mask >> r->num[i]) & 1);
+            if (in != !pass) continue;
+            o += (size_t)snprintf(out + o, cap - o, "%s #%d %s (%s%s)", first ? "" : ",", r->num[i], r->name[i][0] ? r->name[i] : "?",
+                                  r->num[i] == local ? "you" : r->ally[i] ? "ally" : "enemy", r->num[i] == local ? "" : r->human[i] ? ", human" : ", bot");
+            first = 0; n++;
+        }
+        if (first) o += (size_t)snprintf(out + o, cap > o ? cap - o : 0, " none");
+        (void)n;
+    }
+    if (!r->local_in && o + 40 < cap) snprintf(out + o, cap - o, " | you (#%d) are not in the players table", local);
+}
 
 /* the save is written: the battle's points not booked yet become pending (paid when the page is built) */
 static int book_battle(void)
@@ -1070,30 +1274,80 @@ static int bank_load(const char *name, Bank *b)
    is worth. The unit is read before the call: GEM Fauna, which we wrap, swaps a stand-in unit in during it. */
 static CasFn o_cas;
 static volatile LONG g_klog, g_nolog;
+static Roster g_roster;                                         /* the players of the running battle, as last read (simulation thread) */
+static void *g_rosterGame; static const void *g_rosterBeg, *g_rosterEnd; static ULONGLONG g_rosterTick;
+static volatile LONG g_lastEvtTick;                             /* GetTickCount of the last destroy event (the page's reset keeps off a running battle) */
+/* the players counted, re-read when the game object or its players vector changed, else at most once a second */
+static const Roster *roster_now(void *game, int local)
+{
+    const void *beg = NULL, *end = NULL;
+    if (game && rd_ok(game, O_PL_END + 8)) { beg = *(void **)((uint8_t *)game + O_PL_BEG); end = *(void **)((uint8_t *)game + O_PL_END); }
+    ULONGLONG now = GetTickCount64();
+    if (game == g_rosterGame && beg == g_rosterBeg && end == g_rosterEnd && g_rosterTick && now - g_rosterTick < 1000) return &g_roster;
+    roster_read(game, local, &g_roster);
+    g_rosterGame = game; g_rosterBeg = beg; g_rosterEnd = end; g_rosterTick = now ? now : 1;
+    return &g_roster;
+}
 static uint8_t hk_cas(void *rec, void *evt)
 {
-    if (!rec || !evt || !g_local || *(const uint32_t *)evt != CAS_DESTROY || ((const uint8_t *)rec)[O_REC_PLAYER] != *g_local) return o_cas(rec, evt);
+    if (!rec || !evt || !g_local || *(const uint32_t *)evt != CAS_DESTROY) return o_cas(rec, evt);
+    int local = *g_local, pl = ((const uint8_t *)rec)[O_REC_PLAYER];
+    void *game = g_gameslot ? *g_gameslot : NULL;
+    const Roster *ro = (pl == local && !cfg_coop) ? NULL : roster_now(game, local);
+    int counted = pl < PL_SLOTS && (pl == local || (ro && ((ro->mask >> pl) & 1)));
+    if (!counted) {
+        if (cfg_logkills > 0 && g_nolog < 5 && ro) {             /* the first few kills of others: whose they were */
+            const uint8_t *u = *(const uint8_t *const *)((const uint8_t *)evt + 0x10);
+            int32_t m0 = I32(rec, BLK_MAN), v0 = I32(rec, BLK_VEH);
+            uint8_t r = o_cas(rec, evt);
+            if (I32(rec, BLK_MAN) + I32(rec, BLK_VEH) > m0 + v0 && InterlockedIncrement(&g_nolog) <= 5) {
+                KillInfo k; kill_classify(u, &k);
+                int i = 0; while (i < ro->n && ro->num[i] != pl) i++;
+                logf_("kill not counted: by player #%d %s (%s): %s +%d | props: %s", pl, i < ro->n && ro->name[i][0] ? ro->name[i] : "?",
+                      i >= ro->n ? "not in the players table" : !ro->ally[i] ? "enemy" : !ro->human[i] ? "a bot on your team" : "co-op partner, CountCoop=0",
+                      (k.cls & 8) ? "vehicle class" : (k.cls & 4) ? "infantry" : "other", k.pts, k.props);
+            }
+            return r;
+        }
+        return o_cas(rec, evt);
+    }
     const uint8_t *u = *(const uint8_t *const *)((const uint8_t *)evt + 0x10);
     KillInfo k; kill_classify(u, &k);
     int32_t m0 = I32(rec, BLK_MAN), v0 = I32(rec, BLK_VEH);
-    if (rec != g_rec || m0 < g_men || v0 < g_veh) {             /* a new battle: another record, or counters from zero */
-        g_rec = rec; g_pts = 0; g_klog = 0; g_nolog = 0;
-        InterlockedIncrement((volatile LONG *)&g_gen);
+    InterlockedExchange(&g_lastEvtTick, (LONG)GetTickCount());
+    if (battle_note(pl, rec, m0, v0, game)) {                   /* a new battle */
+        g_klog = 0; g_nolog = 0;
+        if (cfg_logkills > 0) {
+            char t[900];
+            if (ro) { roster_text(ro, local, t, sizeof t); logf_("battle: %s", t); }
+            else logf_("battle: only your own kills count (CountCoop=0)");
+        }
     }
     uint8_t r = o_cas(rec, evt);
     int32_t m1 = I32(rec, BLK_MAN), v1 = I32(rec, BLK_VEH);
-    int got = (m1 - m0) + (v1 - v0);                            /* 1 = credited to the user as a kill of an enemy */
-    g_men = m1; g_veh = v1;
+    int got = battle_add(pl, m1, v1, k.pts);                    /* 1 = credited to that player as a kill of an enemy */
     const char *cls = (k.cls & 8) ? "vehicle class" : (k.cls & 4) ? "infantry" : "other";
-    if (got > 0) {
-        long long p = (long long)g_pts + (long long)k.pts * got;
-        g_pts = p > 100000000 ? 100000000 : (int32_t)p;
-        if (cfg_logkills > 0 && InterlockedIncrement(&g_klog) <= cfg_logkills)
-            logf_("kill: %s, +%d (%s) | props: %s | this battle: %d points from %d infantry + %d vehicle-class kills",
-                  cls, k.pts, k.why, k.props, (int)g_pts, (int)m1, (int)v1);
+    if (got) {
+        if (cfg_logkills > 0 && InterlockedIncrement(&g_klog) <= cfg_logkills) {
+            char who[40] = "you";
+            if (pl != local && ro) { int i = 0; while (i < ro->n && ro->num[i] != pl) i++; snprintf(who, sizeof who, "#%d %s (co-op)", pl, i < ro->n && ro->name[i][0] ? ro->name[i] : "?"); }
+            logf_("kill by %s: %s, +%d (%s) | props: %s | this battle: %d points from %d infantry + %d vehicle-class kills",
+                  who, cls, k.pts, k.why, k.props, (int)g_pts, (int)g_men, (int)g_veh);
+        }
     } else if (cfg_logkills > 0 && InterlockedIncrement(&g_nolog) <= 5)
-        logf_("death not credited to you (your own loss, an ally's kill, or no killer): %s | props: %s", cls, k.props);
+        logf_("death not credited to %s (a loss, a bot's kill, or no killer): %s | props: %s", pl == local ? "you" : "your team", cls, k.props);
     return r;
+}
+
+/* the campaign page is shown (between battles, after the save that booked the last one): the battle's slots are over. A page
+   while destroy events still come in (not expected) keeps them, and the hook's own rules tell the next battle apart. */
+static void battle_close(void)
+{
+    if (!g_bat_open) return;
+    DWORD ago = GetTickCount() - (DWORD)g_lastEvtTick;
+    if (ago < 3000) { logf_("battle counters kept at the page: a destroy event came %u ms ago", (unsigned)ago); return; }
+    logf_("battle over at the page: %d points from %d infantry + %d vehicle-class kills by your team", (int)g_pts, (int)g_men, (int)g_veh);
+    battle_reset();
 }
 
 /* ---- CreateFileW in the exe's import table: the campaign save written / read */
@@ -1379,6 +1633,15 @@ static void store_sync(uint8_t *view)
     ses_name(ses, name, sizeof name); ses_str(ses, S_ARMY + NAME_STR, army, sizeof army, 1); ses_str(ses, S_ENEMY + NAME_STR, enemy, sizeof enemy, 1);
     int games = I32(ses, S_GAMES), won = I32(ses, S_WON);
     EnterCriticalSection(&g_cs);
+    {   /* 0.3.1: this campaign's Resources setting picks the prices */
+        int res = I32(ses, S_ECON), ch = econ_apply(res);
+        if (ch) memset(g_cart, 0, sizeof g_cart);
+        if (ch || res != g_econ)
+            logf_("prices: campaign Resources setting %d = %s%s: ammo +%d for %d, manpower +%d for %d, research +%d for %d", res,
+                  res >= 0 && res < KR_ECON ? ECON_NAME[res] : "not one of 0..3", cfg_econ && res >= 0 && res < KR_ECON ? "" : " -> the ini's plain prices",
+                  cfg_step[0], cfg_cost[0], cfg_step[1], cfg_cost[1], cfg_step[2], cfg_cost[2]);
+        g_econ = res;
+    }
     LONG seq = g_readSeq;
     int readHit = seq != g_readSeen && !strcmp(g_readName, name);
     g_readSeen = seq;
@@ -1409,6 +1672,7 @@ static void store_sync(uint8_t *view)
     memset(g_cart, 0, sizeof g_cart);
     g_synced = view;
     snap_take(ses);
+    battle_close();
     LeaveCriticalSection(&g_cs);
 }
 /* the page is built: map the store's buttons to our notification codes */
@@ -1562,13 +1826,14 @@ static DWORD WINAPI install(LPVOID unused)
     e1 = find_page();
     e2 = e1 ? "skipped" : find_stats();
     const char *e8 = find_props();                                      /* offsets only: nothing to move to the loaded exe */
+    const char *e9 = (e1 || e2) ? "skipped" : find_players();           /* 0.3.0 co-op: optional */
     const char *e6 = NULL;
     const char *e7 = NULL;
     if (!e1 && !e2) { e3 = find_loc(); e4 = find_pics(); e5 = find_snd(); e6 = find_hint(); e7 = find_pbtn(); }
     if (clean) {                                                        /* every pointer found: from the copy to the loaded exe */
         intptr_t d = (intptr_t)(base - clean);
         #define LV(x) do { if (x) x = (void *)((uint8_t *)(x) + d); } while (0)
-        LV(V_VIEW); LV(V_STEXT); LV(V_FBTN); LV(V_PIC); LV(V_CAS); LV(V_PBTN); LV(f_cas); LV(g_local);
+        LV(V_VIEW); LV(V_STEXT); LV(V_FBTN); LV(V_PIC); LV(V_CAS); LV(V_PBTN); LV(f_cas); LV(g_local); LV(g_gameslot);
         LV(g_findChild); LV(g_notifyMap); LV(g_setTextS); LV(g_setTextB); LV(g_sendNotify); LV(g_locEntry); LV(g_locText);
         LV(g_setImage); LV(g_pathAssign); LV(g_pathNorm); LV(g_pathDtor); LV(g_texExists);
         LV(g_sndCtor); LV(g_sndAssign); LV(g_sndFin); LV(g_sndPlay); LV(g_sndDtor);
@@ -1589,6 +1854,10 @@ static DWORD WINAPI install(LPVOID unused)
           OFF(g_iatSlot), csz ? "the exe on disk" : "the loaded exe");
     if (e8) logf_("  unit classes: def props NOT readable (%s): every infantry kill is HumanPoints, every vehicle-class kill VehiclePoints", e8);
     else logf_("  unit classes: def props readable (unit +0x%X -> def, props = Tags at def+0x%X..+0x%X)", O_ENT_DEF, O_DEF_PBEG, O_DEF_PEND);
+    if (e9) logf_("  co-op: the players table is NOT readable (%s): only your own kills count%s", e9, cfg_coop ? "" : " (CountCoop=0 anyway)");
+    else logf_("  co-op: CountCoop=%d - %s (players table: game object exe+0x%llX, vector +0x%X..+0x%X, number +0x%X, team +0x%X, bot byte +0x%X)",
+               cfg_coop, cfg_coop ? "the kills of every human player on your team count" : "only your own kills count",
+               OFF(g_gameslot), O_PL_BEG, O_PL_END, O_PL_NUM, O_PL_TEAM, O_PL_BOT);
     {
         char t[700]; size_t o = 0;
         for (int c = 0; c < cfg_nclass && o + 60 < sizeof t; c++) {
@@ -1603,6 +1872,10 @@ static DWORD WINAPI install(LPVOID unused)
     }
     logf_("  rules: cap %d per battle (0 = none), pay on loss %d | ammo +%d for %d, manpower +%d for %d, research +%d for %d",
           cfg_cap, cfg_payloss, cfg_step[0], cfg_cost[0], cfg_step[1], cfg_cost[1], cfg_step[2], cfg_cost[2]);
+    if (!cfg_econ) logf_("  prices by Resources setting: OFF (EconomyPrices=0)");
+    else for (int e = 0; e < KR_ECON; e++)
+        logf_("  prices, Resources %d %s: ammo +%d for %d, manpower +%d for %d, research +%d for %d", e, ECON_NAME[e],
+              cfg_estep[e][0], cfg_ecost[e][0], cfg_estep[e][1], cfg_ecost[e][1], cfg_estep[e][2], cfg_ecost[e][2]);
     logf_("  bank files: %ls", g_dataDir);
     if (!cfg_enabled) { logf_("Enabled=0: nothing installed"); return 0; }
     DWORD old;
@@ -1655,11 +1928,21 @@ static void load_ini(const wchar_t *ini)
     cfg_cap = ini_int(ini, L"MaxPerBattle", 0, 0, 100000000);
     cfg_payloss = ini_int(ini, L"PayOnLoss", 1, 0, 1);
     cfg_logkills = ini_int(ini, L"LogKills", 40, 0, 100000);
+    cfg_coop = ini_int(ini, L"CountCoop", 1, 0, 1);
     cfg_voices = ini_int(ini, L"ConfirmVoices", 3, 0, 9);
     cfg_maxorder = ini_int(ini, L"MaxStepsPerRow", 99, 1, 9999);
     static const wchar_t *const ST[TR_N] = { L"AmmoStep", L"ManpowerStep", L"ResearchStep" }, *const CO[TR_N] = { L"AmmoCost", L"ManpowerCost", L"ResearchCost" };
     static const int DS[TR_N] = { 25, 25, 1 }, DC[TR_N] = { 25, 50, 300 };
-    for (int i = 0; i < TR_N; i++) { cfg_step[i] = ini_int(ini, ST[i], DS[i], 0, 1000000); cfg_cost[i] = ini_int(ini, CO[i], DC[i], 1, 1000000); }
+    for (int i = 0; i < TR_N; i++) { cfg_step[i] = ini_int(ini, ST[i], DS[i], 0, 1000000); cfg_cost[i] = ini_int(ini, CO[i], DC[i], 1, 1000000); cfg_bstep[i] = cfg_step[i]; cfg_bcost[i] = cfg_cost[i]; }
+    cfg_econ = ini_int(ini, L"EconomyPrices", 1, 0, 1);
+    {
+        static const wchar_t *const EK[KR_ECON] = { L"PricesLow", L"PricesStandard", L"PricesHigh", L"PricesVeryHigh" };
+        char t[400]; int st[TR_N], co[TR_N];
+        for (int e = 0; e < KR_ECON; e++) {
+            ini_str(ini, EK[e], L"", t, sizeof t);
+            if (econ_parse(t, st, co)) { memcpy(cfg_estep[e], st, sizeof st); memcpy(cfg_ecost[e], co, sizeof co); }
+        }
+    }
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
@@ -1711,7 +1994,7 @@ static int logic(void)
         #define KV(cls, ...) kill_value((const char *const[]){ __VA_ARGS__ }, (int)(sizeof((const char *const[]){ __VA_ARGS__ }) / sizeof(char *)), cls, why, sizeof why)
         T(KV(4, "human") == 1 && !strcmp(why, "infantry"), "infantry: 1");
         T(KV(8, "fauna_main") == 1, "fauna without a size prop (size 0): 1");
-        T(KV(8, "fauna_main", "fauna_size1") == 1 && KV(8, "fauna_main", "fauna_size2") == 1, "fauna size 1, 2: 1");
+        T(KV(8, "fauna_main", "fauna_size1") == 1 && KV(8, "fauna_main", "fauna_size2") == 3, "fauna size 1: 1, size 2: 3 (0.3.2)");
         T(KV(8, "fauna_main", "fauna_size3") == 5 && !strcmp(why, "fauna size 3"), "fauna size 3 (Terminators, Ogryns): 5");
         T(KV(8, "fauna_main", "fauna_size4") == 10 && KV(8, "fauna_size5", "fauna_main") == 25, "fauna size 4: 10, size 5: 25");
         T(KV(8, "fauna_main", "fauna_size6") == 50 && KV(8, "fauna_main", "fauna_size7") == 100, "fauna size 6: 50, size 7: 100");
@@ -1736,7 +2019,7 @@ static int logic(void)
         T(class_parse(" 80:tank_h_mm ; heavy tanks", &c) && c.pts == 80 && c.n == 1 && !strcmp(c.prop[0], "tank_h_mm"), "a ; comment ends the line");
         T(!class_parse("tank_h_mm", &c) && !class_parse("40", &c) && !class_parse("", &c), "no number / no prop: not a class");
         int fs[KR_FSIZES];
-        T(sizes_parse("1,1,1,5,10,25,50,100", fs, KR_FSIZES) == 8 && fs[3] == 5 && fs[7] == 100 && sizes_parse(" 2 4", fs, KR_FSIZES) == 2 && !sizes_parse("x", fs, KR_FSIZES), "FaunaSizePoints list");
+        T(sizes_parse("1,1,3,5,10,25,50,100", fs, KR_FSIZES) == 8 && fs[2] == 3 && fs[3] == 5 && fs[7] == 100 && sizes_parse(" 2 4", fs, KR_FSIZES) == 2 && !sizes_parse("x", fs, KR_FSIZES), "FaunaSizePoints list");
     }
     {   /* the props as the engine keeps them: unit -> def -> a vector of Tags, the name a std::string at +0x40 */
         static uint8_t unit[0x400], def[0x200], tags[4 * TAG_SIZE];
@@ -1764,6 +2047,51 @@ static int logic(void)
         *(uint8_t **)(unit + O_ENT_DEF) = (uint8_t *)(uintptr_t)0xDEAD0000u; unit[0x30] = 0x02;      /* neither infantry nor vehicle class: its memory is not read */
         kill_classify(unit, &k); T(k.pts == 0 && !strcmp(k.why, "not a unit"), "an object that is no unit: 0, its def is not touched");
         O_ENT_DEF = so; O_DEF_PBEG = sb; O_DEF_PEND = se;
+    }
+    printf("--- co-op (0.3.0): whose kills count, and the battle's slots\n");
+    {   /* a game object with five players, as the engine lays them out: number +4, name +8, team +0x28 (id qword), bot +0x1E1 */
+        static uint8_t game[0x200], pl[5][0x268]; static uint8_t *vec[5];
+        static const struct { int num, bot; uint64_t team; const char *name; } P[5] = {
+            { 1, 1, 0xB, "AI Bot" }, { 2, 0, 0xA, "guga666555" }, { 3, 1, 0xA, "Defender AI" }, { 4, 0, 0xA, "penguin" }, { 5, 0, 0xB, "enemy human" } };
+        memset(game, 0, sizeof game); memset(pl, 0, sizeof pl);
+        for (int i = 0; i < 5; i++) {
+            pl[i][O_PL_NUM] = (uint8_t)P[i].num; pl[i][O_PL_BOT] = (uint8_t)P[i].bot; *(uint64_t *)(pl[i] + O_PL_TEAM) = P[i].team;
+            MsString *nm = (MsString *)(pl[i] + O_PL_NAME); memcpy(nm->u.buf, P[i].name, strlen(P[i].name) + 1); nm->size = strlen(P[i].name); nm->cap = 15;
+            vec[i] = pl[i];
+        }
+        *(uint8_t ***)(game + O_PL_BEG) = vec; *(uint8_t ***)(game + O_PL_END) = vec + 5;
+        Roster r; char t[900];
+        cfg_coop = 1; roster_read(game, 2, &r);
+        T(r.mask == ((1u << 2) | (1u << 4)) && r.n == 5 && r.local_in, "local #2 on team a: #2 and the human team-mate #4 count; bots and the enemy human do not");
+        roster_text(&r, 2, t, sizeof t); printf("  %s\n", t);
+        T(!strcmp(t, "counted: #2 guga666555 (you), #4 penguin (ally, human) | not counted: #1 AI Bot (enemy, bot), #3 Defender AI (ally, bot), #5 enemy human (enemy, human)"), "the battle line");
+        roster_read(game, 4, &r); T(r.mask == ((1u << 2) | (1u << 4)), "seen from the partner's PC (#4 local): the same two");
+        roster_read(game, 5, &r); T(r.mask == (1u << 5), "a human alone on his team: himself only");
+        cfg_coop = 0; roster_read(game, 2, &r); T(r.mask == (1u << 2), "CountCoop=0: the local player only"); cfg_coop = 1;
+        roster_read(game, 7, &r); T(r.mask == (1u << 7) && !r.local_in, "a local player not in the table: himself only");
+        roster_read(NULL, 2, &r); T(r.mask == (1u << 2) && r.n == 0, "no game object (no finder, no battle): the local player only");
+        *(uint8_t ***)(game + O_PL_END) = vec + 40; roster_read(game, 2, &r); T(r.mask == (1u << 2) && r.n == 0, "a players vector too long to be one: not read");
+        *(uint8_t ***)(game + O_PL_END) = vec + 5;
+        /* the slots: host #2 and partner #4 kill in one battle; the next battle is told apart */
+        static uint8_t recA[0x40], recB[0x40], recC[0x40], recD[0x40]; void *g1 = game, *g2 = game + 8;
+        battle_reset(); int gen0 = g_gen;
+        T(battle_note(2, recA, 0, 0, g1) == 1 && g_gen == gen0 + 1, "the first event of a battle: a new battle");
+        T(battle_add(2, 1, 0, 1) == 1 && g_pts == 1 && g_men == 1, "host's infantry kill: +1");
+        T(battle_note(4, recB, 0, 0, g1) == 0, "the partner's first kill: joins the battle, no reset");
+        T(battle_add(4, 0, 1, 40) == 1 && g_pts == 41 && g_men == 1 && g_veh == 1, "partner's medium tank: +40, team 1 infantry + 1 vehicle");
+        T(battle_note(2, recA, 1, 0, g1) == 0 && battle_add(2, 1, 0, 5) == 0 && g_pts == 41, "an enemy death not credited to the host: nothing");
+        T(battle_note(2, recA, 1, 0, g1) == 0 && battle_add(2, 2, 0, 1) == 1 && g_pts == 42 && g_men == 2, "host again: +1 (team 2 + 1)");
+        g_gen = 20; g_bat_gen = -1; g_bat_booked = 0; memset(&g_bank, 0, sizeof g_bank);
+        T(book_battle() == 42 && g_bank.pend_men == 2 && g_bank.pend_veh == 1, "the save books the team's 42 (2 infantry + 1 vehicle)");
+        T(battle_note(4, recC, 0, 0, g1) == 1 && g_pts == 0 && !g_slot[2].rec, "next battle, the partner first, another record: a new battle (the page reset was missed)");
+        T(battle_add(4, 1, 0, 1) == 1 && g_pts == 1, "partner's kill in the new battle: 1");
+        T(battle_note(2, recD, 0, 0, g1) == 0 && battle_add(2, 1, 0, 1) == 1 && g_pts == 2, "host's first kill of it: joins, 2");
+        T(battle_note(2, recD, 0, 0, g2) == 1 && g_pts == 0, "another game object: a new battle");
+        battle_add(2, 1, 0, 1);
+        battle_reset(); T(g_pts == 0 && !g_bat_open && !g_slot[2].rec && !g_slot[4].rec, "the page's reset: slots empty, battle closed");
+        T(battle_note(4, recD, 0, 0, g2) == 1 && battle_add(4, 1, 0, 1) == 1 && g_pts == 1, "after the page the partner's first kill opens the next battle");
+        T(battle_note(4, recD, 0, 0, g2) == 1 && g_pts == 0, "the same record with counters back at zero: a new battle");
+        memset(g_slot, 0, sizeof g_slot); g_bat_open = 0; g_pts = 0; g_men = g_veh = 0; g_lastGame = NULL;
     }
     printf("--- booking at the save, paying on the page\n");
     memset(&g_bank, 0, sizeof g_bank); g_bank.won = 2; g_bat_gen = -1; g_bat_booked = 0;
@@ -1824,7 +2152,7 @@ static int logic(void)
         static char inc[480];
         cfg_cap = 0; cfg_step[TR_AMMO] = 25; cfg_cost[TR_AMMO] = 25; cfg_step[TR_MP] = 25; cfg_cost[TR_MP] = 50; cfg_step[TR_RP] = 1; cfg_cost[TR_RP] = 300;
         income_text(INC_BASE, INC_CLASS, INC_FAUNA, inc, sizeof inc);
-        T(!strcmp(inc, "infantry and small creatures +1; cars, guns and aircraft +5\ntanks, by weight: +20 to +125\nlarge creatures, by size: +5 to +100"), "income lines of the tooltip, from the table");
+        T(!strcmp(inc, "infantry and small creatures +1; cars, guns and aircraft +5\ntanks, by weight: +20 to +125\nlarge creatures, by size: +3 to +100"), "income lines of the tooltip, from the table (0.3.2: creatures above the base start at size 2 = 3)");
         info_text(INFO_TPL, "Requisition", "", inc, INFO_PAID_ALL, INFO_CAP, "%1% +%2% for %3% pts", lb, info, sizeof info);
         T(!strncmp(info, "Requisition - kill rewards\n\nEvery enemy", 39), "no faction line: the title, an empty line, the text");
         info_text(INFO_TPL, "Available Biomass", "Nothing is wasted. Everything is reclaimed.", inc, INFO_PAID_ALL, INFO_CAP, "%1% +%2% for %3% pts", lb, info, sizeof info);
@@ -1836,6 +2164,21 @@ static int logic(void)
         income_text(INC_BASE, INC_CLASS, INC_FAUNA, inc, sizeof inc);
         cfg_cap = 200; info_text(INFO_TPL, "Biomass", NULL, inc, INFO_PAID_WON, INFO_CAP, "%1% +%2% for %3% pts", lb, info, sizeof info);
         T(strstr(info, "after a battle you won. One battle gives at most 200.") != NULL, "info tooltip: won only, with the cap"); cfg_cap = 0;
+    }
+    printf("--- prices by the campaign's Resources setting (0.3.1)\n");
+    {
+        int st[TR_N], co[TR_N];
+        T(econ_parse("125:25, 100:25, 1:250", st, co) && st[0] == 125 && co[0] == 25 && st[1] == 100 && co[2] == 250, "ini row \"125:25, 100:25, 1:250\"");
+        T(!econ_parse("125:25, 100:25", st, co) && !econ_parse("", st, co) && !econ_parse("1:0, 1:1, 1:1", st, co), "two pairs / empty / a price of 0: not a row");
+        cfg_econ = 1; cfg_bstep[0] = 25; cfg_bcost[0] = 25; cfg_bstep[1] = 25; cfg_bcost[1] = 50; cfg_bstep[2] = 1; cfg_bcost[2] = 300;
+        econ_apply(3); T(cfg_step[0] == 125 && cfg_step[1] == 100 && cfg_step[2] == 1 && cfg_cost[0] == 25 && cfg_cost[1] == 25 && cfg_cost[2] == 250, "very high (Rich): 125 ammo / 100 mp for 25, research 250");
+        T(econ_apply(2) == 1 && cfg_step[0] == 100 && cfg_step[1] == 75 && cfg_cost[2] == 300, "high (Abundant): 100 / 75 for 25, research 300");
+        econ_apply(1); T(cfg_step[0] == 75 && cfg_step[1] == 50 && cfg_cost[2] == 350, "standard (Average): 75 / 50 for 25, research 350");
+        econ_apply(0); T(cfg_step[0] == 50 && cfg_step[1] == 25 && cfg_cost[2] == 400 && econ_apply(0) == 0, "low (Scarce): 50 / 25 for 25, research 400; the same setting again changes nothing");
+        g_bank.bank = 400; memset(g_cart, 0, sizeof g_cart); T(can_add(TR_RP) && (g_cart[TR_RP]++, cart_left() == 0), "Scarce: 400 points buy one research, nothing left");
+        memset(g_cart, 0, sizeof g_cart);
+        T(econ_apply(7) == 1 && cfg_step[0] == 25 && cfg_cost[1] == 50 && cfg_cost[2] == 300, "a setting outside 0..3: the ini's plain prices");
+        cfg_econ = 0; econ_apply(3); T(cfg_step[0] == 25 && cfg_cost[2] == 300, "EconomyPrices=0: the plain prices whatever the setting"); cfg_econ = 1;
     }
     cfg_step[TR_AMMO] = 25; cfg_cost[TR_AMMO] = 10;
     row_text("%1% +%2% for %3% pts", "%1% +%2% for %3% pts (x%4%)", "Ammo", TR_AMMO, 0, buf, sizeof buf); T(!strcmp(buf, "Ammo +25 for 10 pts"), buf);
@@ -1870,6 +2213,11 @@ int main(int argc, char **argv)
                     g_okEnable ? "found" : "NOT found", OFF(g_sendNotify));
     printf("  statistics: %s\n", e2 ? e2 : "found");
     if (!e2) printf("    Process exe+0x%llX (vtable exe+0x%llX slot 4) record player +0x%X | local player byte exe+0x%llX\n", OFF(f_cas), OFF(V_CAS), O_REC_PLAYER, OFF(g_local));
+    if (!e1 && !e2) {
+        const char *e9 = find_players();
+        printf("  players:    %s", e9 ? e9 : "found"); if (!e9) printf(" (game object exe+0x%llX, vector +0x%X..+0x%X, bot byte +0x%X)", OFF(g_gameslot), O_PL_BEG, O_PL_END, O_PL_BOT); printf("\n");
+        if (e9) t_fail++;
+    }
     if (!e1 && !e2) {
         const char *e3 = find_loc(), *e4 = find_pics(), *e5 = find_snd(), *e6 = find_hint();
         printf("  texts:      %s\n  pictures:   %s%s\n  sounds:     %s\n", e3 ? e3 : "found", e4 ? e4 : "found", e4 ? "" : "", e5 ? e5 : "found");

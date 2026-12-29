@@ -1,3 +1,5 @@
+SUPERSEDED by "ADDED LINES 0.3.1.txt" (Dec 28 2026): the sketch's P1-P3 ini values are gone, the finders are real.
+
 GEM Teleport 0.3.0-sketch (Dec 27 2026) - what changed against 0.2.21, nothing of 0.2.21 removed or reordered
 
 DLL

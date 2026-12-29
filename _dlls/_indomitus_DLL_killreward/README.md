@@ -1,9 +1,41 @@
-# GEM KillReward 0.2.3
+# GEM KillReward 0.3.2
 
 Conquest only. Kills earn points, and a store on the campaign page trades them for ammo, manpower and research. Each
 faction has its own name for the points: Requisition, Skulls, Biomass, WAAAGH!, Zeal.
 
-**Status:** built with zig 0.14.0. Its checks pass on the 1.069 game, editor and server exes (`test_expected.txt`).
+**Status:** 0.3.0 cross-built with zig 0.17.1 (rebuild with `build.bat` for the payload). Its checks pass on the 1.069 game,
+editor and server exes (`test_expected.txt`). **0.3.0 is not yet run in game.**
+
+**0.3.2 (Dec 28, 19:09): fauna size 2 gives +3** (`FaunaSizePoints=1,1,3,5,10,25,50,100`, built-in default and ini; an
+older `.ini` in the payload with the old line would still give 1 - copy `dist\gem_killreward.ini` too).
+
+**0.3.1 (Dec 28, 18:57): the store's prices follow the campaign's Resources setting.**
+
+| Resources | one "+" of ammo | one "+" of manpower | one research |
+|---|---|---|---|
+| Rich (very high) | 125 for 25 | 100 for 25 | 250 |
+| Abundant (high) | 100 for 25 | 75 for 25 | 300 |
+| Average (standard) | 75 for 25 | 50 for 25 | 350 |
+| Scarce (low) | 50 for 25 | 25 for 25 | 400 |
+
+- Ini: `EconomyPrices=1` and `PricesVeryHigh` / `PricesHigh` / `PricesStandard` / `PricesLow` = `ammo:points, manpower:points,
+  research:points`. `EconomyPrices=0` goes back to `AmmoStep` .. `ResearchCost` for every campaign.
+- The dll reads the setting from the campaign (session +0x21C) each time the page opens; rows, tooltip and "+" follow.
+  An order made at other prices is cleared. Log: `prices: campaign Resources setting N = ...`.
+- **To confirm in game:** that the number is 0 Scarce, 1 Average, 2 Abundant, 3 Rich. That order is taken from the game's
+  file names (low, standard, high, very_high), not yet seen in a log. If a campaign shows the wrong row, the log line
+  tells which number it has; swap the ini lines accordingly.
+- Copy the new ini with the dll. Offline checks pass; not yet run in game.
+
+**0.3.0 (Dec 28, 02:46): co-op partners' kills count.** In a co-op conquest battle 0.2.3 banked the host's kills only: the
+engine keeps one statistics record per player and the dll read the local player's. Now, with `CountCoop=1` (default), the
+kills of every other **human** player on your team are read from their own records and go into the same bank - the one on
+the PC that writes the campaign save (the host's). Bots on your team (the Defender AI, call-in bots, GEM HiveSwarm's Hive
+Fleet) still give nothing. Who is human and on your team comes from the battle's player table (the same table GEM
+UserControl reads: number, name, team, bot byte). The log says at the first kill of each battle who is counted
+(`battle: counted: #2 guga666555 (you), #4 penguin (ally, human) | not counted: #1 AI Bot (enemy, bot), #3 Defender AI (ally,
+bot)`) and names the killer on each `kill by ...` line. `CountCoop=0` gives the 0.2.3 behaviour. Nothing else changed:
+same `.pot`, same layout.
 
 **0.2.3 (Dec 21, 22:42): a line per faction in the "?" tooltip.** Its second line, right under the title, is the text
 `gem_kr_quote_<army>` of the `.pot` (`ig`, `sm`, `tg`, `csm`, `tyr`, `ork`, `sob`: the same ids as the names). The file ships
@@ -35,7 +67,7 @@ one step off that row's order; greyed out while nothing of the row is ordered. L
 | income | points | how the dll knows |
 |---|---|---|
 | infantry | 1 | the unit's class |
-| fauna size 0-2 / 3 / 4 / 5 / 6 / 7 | 1 / 5 / 10 / 25 / 50 / 100 | def prop `fauna_main`, size from `fauna_size<N>` |
+| fauna size 0-1 / 2 / 3 / 4 / 5 / 6 / 7 | 1 / 3 / 5 / 10 / 25 / 50 / 100 | def prop `fauna_main`, size from `fauna_size<N>` |
 | cars, guns, aircraft | 5 | any other vehicle-class unit |
 | light / medium / heavy / super heavy tanks | 20 / 40 / 80 / 125 | def props `tank_l_mm` / `tank_m_mm` / `tank_h_mm` / `tank_sh_mm` |
 
@@ -102,7 +134,8 @@ too: a DockPanel drew the points line and the three rows on top of each other, s
 ## How it works
 
 **In a battle.** Whose kill it is comes from the engine's own battle statistics, the numbers on the multiplayer stats
-tabs: only your player's kills of **enemy** units count. What the kill is worth comes from the dead unit (0.2.0): its def
+tabs: your player's kills of **enemy** units count, and (0.3.0, `CountCoop=1`) those of the other human players on your
+team - never a bot's, never an ally's loss. What the kill is worth comes from the dead unit (0.2.0): its def
 props are looked up in the ini's `Class` lines, then infantry = `HumanPoints`, a fauna = `FaunaSizePoints` by its size, any
 other vehicle-class unit = `VehiclePoints`. The table is at the top of this file.
 
@@ -188,9 +221,10 @@ Written Dec 21 before a merge. A copy of everything below is also in the kit zip
 
 | key | default | |
 |---|---|---|
+| `CountCoop` | 1 | 0.3.0: 1 = in co-op the kills of the other human players on your team count too (into the bank of the PC that saves the campaign); 0 = your own kills only |
 | `HumanPoints` / `VehiclePoints` | 1 / 5 | infantry / any vehicle-class unit no other rule values |
 | `FaunaProp` / `FaunaSizeProp` | `fauna_main` / `fauna_size` | what marks a fauna and its size (`fauna_size3`) |
-| `FaunaSizePoints` | `1,1,1,5,10,25,50,100` | points by fauna size, size 0 (no size prop) first |
+| `FaunaSizePoints` | `1,1,3,5,10,25,50,100` | points by fauna size, size 0 (no size prop) first |
 | `Class1`..`Class12` | `125: tank_sh_mm superheavy`, `80: tank_h_mm`, `40: tank_m_mm`, `20: tank_l_mm` | `points: prop prop ...`; the first line naming one of the dead unit's def props wins. Any `Class` line in the ini replaces all built-in ones |
 | `MaxPerBattle` | 0 | most points one battle can give (0 = no limit), e.g. against swarm farming |
 | `PayOnLoss` | 1 | 0 = only won battles pay |
@@ -214,14 +248,20 @@ Widgets the dll looks for (all optional): `kr_title`, `kr_points`, `kr_info`, `k
 
 ## What the first test should show (`gem_killreward.log`)
 
-- `[GEM KillReward 0.2.3] exe 0x6AFC6D57 ...` (ending in `code read from the exe on disk`), then `campaign saves ON`, `battle points ON (statistics slot ... was
+- `[GEM KillReward 0.3.2] exe 0x6AFC6D57 ...` (ending in `code read from the exe on disk`), then `campaign saves ON`, `battle points ON (statistics slot ... was
   wrapped by gem_fauna.dll)` and `store on the page ON`.
 - Opening a campaign: `campaign "<name>" (<army> vs <enemy>, ...): bank ...`.
 - At start, two new lines: `unit classes: def props readable (unit +0x548 -> def, props = Tags at def+0x330..+0x338)` and
   `income: infantry 1 | vehicle class 5 | fauna ... | class lines ...` with the table the ini gave.
-- In a battle, the first 40 counted kills: `kill: vehicle class, +80 (prop tank_h_mm) | props: muzzle_122mm_128mm tank_h_mm
-  ... | this battle: 143 points from 33 infantry + 4 vehicle-class kills`. The first five deaths that were not credited to
-  you are listed too (`death not credited to you ...`). **Please look at what a tank, a gun, an aircraft and a big fauna
+- At start: `co-op: CountCoop=1 - the kills of every human player on your team count (players table: game object exe+0x15D6080,
+  vector +0x160..+0x168, number +0x4, team +0x28, bot byte +0x1E1)`. `co-op: the players table is NOT readable (...)` means
+  the finder failed on this exe: only your own kills count then.
+- In a battle, first `battle: counted: #2 <you> (you), #4 <partner> (ally, human) | not counted: ...` (0.3.0; in single
+  player only you are counted), then the first 40 counted kills: `kill by you: vehicle class, +80 (prop tank_h_mm) | props:
+  muzzle_122mm_128mm tank_h_mm ... | this battle: 143 points from 33 infantry + 4 vehicle-class kills` (`kill by #4 penguin
+  (co-op): ...` for a partner's). The first five deaths that were not credited to your team are listed too (`death not
+  credited to ...`), and the first five kills by players who are not counted (`kill not counted: by player #3 Defender AI (a
+  bot on your team) ...`). **Please look at what a tank, a gun, an aircraft and a big fauna
   give, and at artillery, airstrikes, mines, fire and abandoned vehicles.** A vehicle that shows `(vehicle)` with `+5`
   although it is a tank is missing its minimap prop: the props are in the line.
 - Leaving the battle: `save written: "<name>" | bank ..., pending ...` and `battle points booked: ...`, then on the page
@@ -263,6 +303,8 @@ Widgets the dll looks for (all optional): `kr_title`, `kr_points`, `kr_info`, `k
 
 ## Not done / to know
 
-- Co-op conquest: every player counts their own kills and keeps their own bank on their own PC. Not tested.
-- Allied AI kills could be added (`CountAllies`) if you want them.
+- Co-op conquest (0.3.0): the partners' kills count on the host, whose save carries the bank. A partner who also runs the
+  launcher counts the same kills on his PC, but only a PC that writes the campaign's `.sav` books them - whether the guest's
+  game writes one is not known; if it does, he gets a bank of his own with the same numbers. Not yet tested in game.
+- Allied AI kills could be added (`CountAllies`) if you want them (today only humans count).
 - A tooltip with the last battle's breakdown is only in the log for now.

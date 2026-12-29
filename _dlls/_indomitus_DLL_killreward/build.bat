@@ -1,5 +1,5 @@
 @echo off
-rem GEM KillReward 0.2.3 build - Indomitus Launcher payload dll
+rem GEM KillReward 0.3.1 build - Indomitus Launcher payload dll
 rem   build.bat                       -> dist\gem_killreward.dll + dist\gem_killreward.ini
 rem   build.bat test <binaries\x64>   -> dist\kr_test.exe: the store / bank / save-path rules, then the finders on the game exe
 rem                                      (everything found) and on the editor and server exes (nothing: no campaign page there);

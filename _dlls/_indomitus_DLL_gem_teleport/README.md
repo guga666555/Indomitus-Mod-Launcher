@@ -1,4 +1,4 @@
-# GEM Teleport 0.3.0-sketch
+# GEM Teleport 0.3.1
 
 Engine extension DLL for Call to Arms: Gates of Hell (GEM, 1.067) that adds a **`{teleport ...}` instruction** to the
 custom interface actions (`/interface/action/*.set`, the control-panel buttons). A soldier given such an action is
@@ -258,14 +258,13 @@ mod_side/            example action file and interaction snippet
 - World scale 20 units/m (`.data` 20.0, 1000, 1000, 3600); named events through `Tag(cstr)` / `Ctx(entity)` /
   `FireNamed` as in ScriptExt.
 
-## Portals (0.3 SKETCH, Dec 27 2026 - not run anywhere)
+## Portals (0.3.1, Dec 28 2026 - finders verified offline on the three 1.069 exes; first in-game run pending)
 
 Gate networks the DoW1 webway way: a gate is a mod entity (rooted fauna, `human_carrier`, hidden seats, GEM BoardFilter decides who
 boards). Units ENTER with the engine's own board order. A button on the gate runs `{portal_call}`: the passengers of the player's
-other ready gates are moved into this gate's free seats, inside the simulation (a custom action click is a networked command, so
-every peer does the same thing). The gate's native vehicle panel then lists them and the normal unboard click lets them out; the
-10 s "emerging" countdown after that click is script side (`mod_side/portal_gate.inc`). Nothing is stored between ticks except
-a running order: no pair table, nothing to rebuild after a load.
+other ready gates are taken out of their seats and put at this gate, inside the simulation (a custom action click is a networked
+command, so it runs where the orders run), and the script digs them up there (10 s, `mod_side/portal_gate.inc`). Nothing is stored
+between ticks except a running order: no pair table, nothing to rebuild after a load.
 
 ```
 {action
@@ -277,30 +276,40 @@ a running order: no pair table, nothing to rebuild after a load.
 | parameter | meaning | default (ini) |
 |---|---|---|
 | `gate_tag` | script tag of a READY gate of this network (the caller must carry it too). **A bare word, no quotes**: the engine's identifier reader throws "Identifier expected" on a quoted value | none: required |
-| `max_units` | most units moved by one press (also capped by the caller's free seats) | `portal_default_max_units=10` |
+| `max_units` | most units moved by one press (1..64) | `portal_default_max_units=10` |
 | `max_range` | metres: only gates this close are drained; 0 = whole map | `portal_default_max_range=0` |
-| `pre_use_delay` | seconds between press and arrival; the units stay seated where they are meanwhile | `portal_default_pre_use_delay=0` |
+| `pre_use_delay` | seconds between press and move; the units stay seated where they are meanwhile | `portal_default_pre_use_delay=0` |
 | `allies` | 1 = allied players' gates too - **parsed only, not implemented** | 0 |
 
 Events (net): `portal_call_begin` (delayed call started) / `portal_call_done` / `portal_call_empty` on the caller,
-`portal_call_taken` on each drained gate, `portal_arrive` on each moved unit (`portal_arrive_outside` if the seat was refused:
-he stands at the gate).
+`portal_call_taken` on each drained gate; on each moved unit `portal_arrive` (the tick he left his seat; he is already at the
+caller) and, one settle tick later (`portal_settle_ms=100`), `portal_arrive_outside` (he stands at the caller, the script's dig
+starts).
 
-**What is missing before it can run** (the exe reading list; every item is an ini value until it has a finder, and the
-start-up line `portals ({portal_call})` names the first missing one):
+**How the move is done, and why it is multiplayer-safe.** The engine keeps a vehicle's seats in an ePlacer object:
+vehicle+0x568 -> places object, its `std::vector` of 0x298-byte places at +0x28/+0x30, the occupant at +0x280 of a place; the
+boarder (walker) at vehicle+0x570. Leaving a seat is the engine's own instant exit - the function the script `{unlink}` runs
+(Ravener deep strike): `Exit(boarder, &out, placeIndex, NULL, &float3{0,0,0})`. It picks a door, starts the walker's exit and,
+when this peer is the network host, **sends the engine's own net command**, so the clients take the man out the same way. The
+dll never writes seat memory: a seat written by hand on the host is a seat the clients never hear about - which is also why the
+man is **not re-seated** in the called gate (the only ways in are the walk-in transition `eBoarder::StartIn` or a hand-written
+`ePlacer::Include`, invisible to clients). After the exit he is moved with `Entity::SetPos` onto the caller (positions are state
+the clients receive), twice: at once and one settle tick later from the sub-order's engine timer, in case the walker writes his
+position after the exit. Units are tracked by entity id across that tick. Consequence for the mod: the called gate's panel does
+not list the arrivals; the DoW1 "second click" is folded into the call (press = everyone comes up here in 10 s).
 
-| | fact | where to read it | ini until then |
-|---|---|---|---|
-| P1 | the places (seats) vector inside the placer (placer at vehicle+0x570, places 0x298 apart, occupant at +0x280: GEM BoardFilter) | the vehicle-state loop that calls BoardFilter's wrapper B per occupied place | `portal_places` |
-| P2 | the boarder's instant exit = what `{unlink}` does to a seated human (editor 1.069: `{unlink}` 0x5C9E40 -> exit 0x60DF90, Ravener deep strike notes) | that call; its arguments | `portal_exit_rva_<timestamp>` |
-| P3 | seat a human into a given place without the walk (the board order's arrival, right after BoardFilter's wrapper A said yes, eOrderBoard.cpp) | eOrderBoard arrival | `portal_seat_rva_<timestamp>` |
-| P4 | player byte +0xDA8 (1.067; BoardFilter lifts it from CanCrew) - confirm for 1.069 | CanCrew | `portal_player` |
+Finders (no RVAs in the ini): the function holding the only `lea` of `" ] NO DOOR"` is the door pick; its first three calls are
+the Tag ctor / assign / dtor (the exit's out buffer carries a Tag at +8); the caller of pick that spills `r8w` to `[rsp+18h]` is
+the exit; the last call inside the exit is the walker's emit; inside it `call X; test al,al; je; movzx eax,word [reg+0DAAh]` gives
+the net-host predicate (logged only: false in single player). `tests/run_offline_check.sh` (Linux) / `.py` (Windows) resolve all of
+them on game, editor and server and check the seat layout bytes in the exe's own code.
+1.069 (Nov 17 2026): game pick 0x797B60 exit 0x796980 emit 0x79FDF0; editor 0x60F150 / 0x60DF90 / 0x617F00; server 0x5AAEA0 /
+0x5A9CC0 / 0x5B3130.
 
-Both function signatures in `portal.c` are **assumed** (`exit(human)`, `seat(vehicle, place, human)`); the first run is editor only,
-with `crash_log=1`. Fallback if P3 is nasty: exit at A, SetPos next to B, the engine's own board order (the unit steps in visibly).
-
-Not in the sketch: allies, an IsApplicable test for the button (the instruction refuses at run time instead: the button shows
-always), passengers of a dying gate (vanilla: thrown out at the wreck), vehicle-class passengers (humans only are moved).
+Possible 0.4 (re-seat, DoW1 second click): `StartIn(boarder, human, &door, flag)` needs a place reserved for the human
+(`eBoarder::CapturePlace`, place+0x290) and the door descriptor the board order builds (order+0xF0; a std::string at +0x40) - all
+of it networked by the engine. Not done: allies, an IsApplicable test for the button (the instruction refuses at run time instead:
+the button shows always), vehicle-class passengers (humans only are moved).
 
 ## Open
 

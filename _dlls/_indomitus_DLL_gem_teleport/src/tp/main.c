@@ -101,7 +101,7 @@ static void init(HMODULE self)
     if (g_aiJump) find_ai_jump();                                             /* needs GiveOrder; logs why when it stays off */
     if (g_wantInvuln && !find_damage()) g_wantInvuln = 0;
     install_hooks();
-    find_portal();                                                            /* 0.3 sketch: portals (portal.c) */
+    find_portal();                                                            /* 0.3: portals (portal.c) */
     pt_install_vtables();
     logf_("defaults: max_radius %g m, pre_use_delay %g s, post_use_delay %g s, spread %g m, flight_time %g s, arc %g x dist (max %g m), face_offset %g, bands <%g / <%g m",
           g_defRadius, g_defPre, g_defPost, g_defSpread, g_defFlight, g_defArcRatio, g_defArcMax, g_defFace, g_defBandMid, g_defBandLong);

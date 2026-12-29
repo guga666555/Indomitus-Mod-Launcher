@@ -10,4 +10,13 @@
   empty research map                                       hfs_level=0 hfs_cp=0 (want 0 / 0)  OK
   Enabled=0: builder runs, nothing written                 vars written 0 calls 1  OK
   ini: Nodes / Cp parsing                                  3 levels, node[1]=prog_b cp=10,20,30  OK
+  hook, attack: Hive Fleet 4 on team a, owner 4, no budget OK
+  hook, defence: nothing added, owner = Defender AI (3)    OK
+  hook, human army ger: nothing added, owner 2             OK
 RULES: ALL OK
+/mnt/user-data/uploads/x64/call_to_arms.exe:
+  men pool builder exe+0x437370 | GetVar exe+0x543520 SetVar exe+0x5435A0 | research getter exe+0xE4020
+  team-mate player: SetupPlayers override exe+0x434120 in 2 vtable slot(s) | CreateDefenderPlayer exe+0x436F10 SetupDiplomacy exe+0xD2B940 | defender ptr +0x460 players +0x160 | budget override found (exe+0x432E20, 2 slot(s))
+  bind: BindPlayers exe+0x434760 (2 slot(s)) Bind exe+0xD1F260 | scene list exe+0x14AD2C0 team a exe+0x15D43D0 team b exe+0x15D4430
+  vtable patch: written  OK
+  entry hook: written | 1 call site(s) of the builder in .text (first exe+0x43560F) | trampoline = the 14 original bytes + jmp back: yes | second patch refused: men pool builder entry changed (patched by another dll?)  OK

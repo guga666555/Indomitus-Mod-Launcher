@@ -5,7 +5,7 @@
 --- what a kill is worth (the ini's defaults = Gustavo's table of Dec 21)
   ok   infantry: 1
   ok   fauna without a size prop (size 0): 1
-  ok   fauna size 1, 2: 1
+  ok   fauna size 1: 1, size 2: 3 (0.3.2)
   ok   fauna size 3 (Terminators, Ogryns): 5
   ok   fauna size 4: 10, size 5: 25
   ok   fauna size 6: 50, size 7: 100
@@ -34,6 +34,30 @@
   ok   no def (GEM Fauna's stand-in unit): infantry by its class bits, 1
   ok   no unit: 0
   ok   an object that is no unit: 0, its def is not touched
+--- co-op (0.3.0): whose kills count, and the battle's slots
+  ok   local #2 on team a: #2 and the human team-mate #4 count; bots and the enemy human do not
+  counted: #2 guga666555 (you), #4 penguin (ally, human) | not counted: #1 AI Bot (enemy, bot), #3 Defender AI (ally, bot), #5 enemy human (enemy, human)
+  ok   the battle line
+  ok   seen from the partner's PC (#4 local): the same two
+  ok   a human alone on his team: himself only
+  ok   CountCoop=0: the local player only
+  ok   a local player not in the table: himself only
+  ok   no game object (no finder, no battle): the local player only
+  ok   a players vector too long to be one: not read
+  ok   the first event of a battle: a new battle
+  ok   host's infantry kill: +1
+  ok   the partner's first kill: joins the battle, no reset
+  ok   partner's medium tank: +40, team 1 infantry + 1 vehicle
+  ok   an enemy death not credited to the host: nothing
+  ok   host again: +1 (team 2 + 1)
+  ok   the save books the team's 42 (2 infantry + 1 vehicle)
+  ok   next battle, the partner first, another record: a new battle (the page reset was missed)
+  ok   partner's kill in the new battle: 1
+  ok   host's first kill of it: joins, 2
+  ok   another game object: a new battle
+  ok   the page's reset: slots empty, battle closed
+  ok   after the page the partner's first kill opens the next battle
+  ok   the same record with counters back at zero: a new battle
 --- booking at the save, paying on the page
   ok   first save after kills worth 16: 16 pending, won-before 2
   ok   a second save of the same battle books nothing more
@@ -66,7 +90,7 @@
 --- texts
   ok   WAAAGH!: 90 (-35)
   ok   default names
-  ok   income lines of the tooltip, from the table
+  ok   income lines of the tooltip, from the table (0.3.2: creatures above the base start at size 2 = 3)
   ok   no faction line: the title, an empty line, the text
   ok   the faction's line is the second line, then an empty line
   info tooltip:
@@ -77,7 +101,7 @@ Nothing is wasted. Everything is reclaimed.
 Every enemy your army kills in a conquest battle earns Available Biomass, by what it was:
 infantry and small creatures +1; cars, guns and aircraft +5
 tanks, by weight: +20 to +125
-large creatures, by size: +5 to +100
+large creatures, by size: +3 to +100
 Your own and allied losses give nothing.
 They are added when you come back to this page after a battle, won or lost.
 
@@ -91,6 +115,16 @@ The points are kept with your campaign save, like everything else on this page.
   ok   info tooltip: the ini's numbers, no placeholder left
   ok   no class lines, one fauna value: only the first line
   ok   info tooltip: won only, with the cap
+--- prices by the campaign's Resources setting (0.3.1)
+  ok   ini row "125:25, 100:25, 1:250"
+  ok   two pairs / empty / a price of 0: not a row
+  ok   very high (Rich): 125 ammo / 100 mp for 25, research 250
+  ok   high (Abundant): 100 / 75 for 25, research 300
+  ok   standard (Average): 75 / 50 for 25, research 350
+  ok   low (Scarce): 50 / 25 for 25, research 400; the same setting again changes nothing
+  ok   Scarce: 400 points buy one research, nothing left
+  ok   a setting outside 0..3: the ini's plain prices
+  ok   EconomyPrices=0: the plain prices whatever the setting
   ok   Ammo +25 for 10 pts
   ok   Ammo +75 for 30 pts (x3)
   ok   columns, nothing ordered: Ammo | +25 | 10 pts
@@ -103,6 +137,7 @@ LOGIC: ALL OK
     vtable exe+0x102F6E0 Bind exe+0x10E5C0 Update exe+0x110A60 Notify exe+0x1101E0 | session page+0x1D8 resources +0x3E0 | flag +0x180 list +0xC8 text +0x78 | enable found | after a buy: SendNotify exe+0xAC2970
   statistics: found
     Process exe+0xA75450 (vtable exe+0x1122F78 slot 4) record player +0x8 | local player byte exe+0x14AEF38
+  players:    found (game object exe+0x15D6080, vector +0x160..+0x168, bot byte +0x1E1)
   texts:      found
   pictures:   found
   sounds:     found
