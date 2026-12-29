@@ -1,4 +1,4 @@
-/* GEM CampaignLink 0.40 - conquest: the campaign (research, resources, map point) and the battle talk to each other
+/* GEM CampaignLink 0.41 - conquest: the campaign (research, resources, map point) and the battle talk to each other
  * (Call to Arms: Gates of Hell, GEM 2, 1.069; game exe and call_to_arms_server.exe)
  *
  * Campaign -> battle. At battle start the dll writes mission vars (prefix cl_, ini Prefix):
@@ -261,6 +261,9 @@
  * 0.40: column one never holds an STC. A cutoff claims each transferred STC at the pre-battle tier.
  *   No world income, cache, scout, battle result or extra turn for the handover.
  *
+ * 0.41 (no new patch; Dec 28 2026): an attacked world is known once its battle has ENDED (hk_finish), no longer when it
+ *   starts: starting and restarting or leaving a mission scouted the world for free.
+ *
  * Build: build.bat    Offline test: build.bat test <binaries\x64>
  */
 #define WIN32_LEAN_AND_MEAN
@@ -272,8 +275,8 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define CL_VERSION "0.40"
-#define CL_VERNUM  400
+#define CL_VERSION "0.41"
+#define CL_VERNUM  410
 #define CL_SECT    "CampaignLink"
 #define CL_LINKS   "Links"
 #define CL_LANES   "Lanes"
@@ -2496,8 +2499,7 @@ static int do_sync(uint8_t *ses, const char *why)
                 reward = rw >= 0 && rw <= 4 ? rw + 1 : 0;       /* engine: airfield 0 .. research 4, none 5 */
             }
             if (p && cfg_gar && g_gar_on && ses[S_ATTACK] && gar_ensure(ses)) {
-                gar_of(p, &gar); gon = 1; gsc = gar_scouted(pt, sel->size);
-                if (!gsc && gar_mark(pt, sel->size)) gar_save();        /* fought there: known from now on */
+                gar_of(p, &gar); gon = 1; gsc = gar_scouted(pt, sel->size);     /* 0.41: made known by hk_finish */
             }
             if (p && atk_on(ses) && gar_ensure(ses)) { atk_of(ses, p, &atk); aon = 1; }      /* 0.14 */
             /* the enemy's support assets in reach of the battle, attack or defence */
@@ -3890,7 +3892,12 @@ static void *hk_finish(uint8_t *ses, int won)
         }
         sup_pre(ses, games);                                    /* 0.18: where the enemy's assets sit as the battle ends */
     }
+    int fought = cfg_enabled && ses && ses[S_ATTACK] && pt[0];  /* 0.41 */
     void *r = orig_finish(ses, won);
+    if (fought && cfg_gar && g_gar_on && gar_ensure(ses) && !gar_scouted(pt, strlen(pt)) && gar_mark(pt, strlen(pt))) {
+        gar_save();
+        if (cfg_log) logf_("battle %d: %s was fought over to the end: known from now on", g_battles, pt);
+    }
     if (cfg_enabled && ses) sup_reap(ses, "the battle");
     if (cfg_enabled && cfg_apply && ses) { g_inhook = 1; do_apply(ses, won & 0xFF); g_inhook = 0; }
     if (cfg_enabled && cfg_gar && g_gar_on && ses) gar_award(ses, won & 0xFF, games, reward, pt);
@@ -7422,7 +7429,16 @@ int main(int argc, char **argv)
         ok(var_get("cl_gar") == 1 && var_get("cl_gar_doctrine") == g.doc && var_get("cl_gar_primary") == g.prim && var_get("cl_gar_secondary") == g.sec
            && var_get("cl_gar_strength") == g.str && var_get("cl_risk") == g.str && var_get("cl_gar_scouted") == 0, "battle vars: cl_gar, _doctrine, _primary, _secondary, _strength (= cl_risk), _scouted 0");
         ok(cl_garrison_doctrine(t_ses) == g.doc && cl_garrison_doctrine(NULL) == g.doc, "export cl_garrison_doctrine: the attacked garrison's regiment (given session, and the running battle's)");
-        ok(gar_scouted("point_2_2", 9) && !gar_scouted("point_2_1", 9), "a point the user has attacked is scouted from then on");
+        ok(!gar_scouted("point_2_2", 9) && g_gs.nsc == 0, "0.41: starting an attack does not scout the world");
+        t_nvar = 0; hk_load(t_robj, t_ses + S_ARMY, t_ses + S_UNLOCK); gv("def_doctrine_id");
+        ok(var_get("cl_gar_scouted") == 0 && g_gs.nsc == 0, "0.41: restarting the mission does not scout it either");
+        t_gar_fresh(); gar_ensure(t_ses);
+        ok(!gar_scouted("point_2_2", 9), "0.41: nor is it in the store after leaving the mission");
+        {   int sg = *(int32_t *)(t_ses + S_GAMES); t_nvar = 0;
+            t_ses[S_ATTACK] = 0; hk_finish(t_ses, 0); int df = g_gs.nsc == 0; t_ses[S_ATTACK] = 1;
+            hk_finish(t_ses, 0); *(int32_t *)(t_ses + S_GAMES) = sg;
+            t_gar_fresh(); gar_ensure(t_ses);
+            ok(df && gar_scouted("point_2_2", 9) && !gar_scouted("point_2_1", 9) && g_gs.nsc == 1, "0.41: an attack fought to its end makes the world known, kept in the store; a defence does not"); }
         t_nvar = 0; hk_load(t_robj, t_ses + S_ARMY, t_ses + S_UNLOCK); gv("def_doctrine_id");
         ok(var_get("cl_gar_scouted") == 1 && g_gs.nsc == 1, "a second battle there: cl_gar_scouted 1, the point is kept once");
         ok(var_get("cl_atk") == 0 && var_get("cl_atk_primary") == 0, "an attack: no attacking force (cl_atk 0)");

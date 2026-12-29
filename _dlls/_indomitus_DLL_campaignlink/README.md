@@ -1,4 +1,6 @@
-# GEM CampaignLink 0.40
+# GEM CampaignLink 0.41
+
+0.41 (Dec 28 2026). An attacked world becomes known when its battle ends, no longer when it starts. Starting and then restarting or leaving a mission scouted the world for free. Worlds already known in a campaign stay known. No new INI settings. Offline tests passed. **Not run in game.**
 
 0.40 (Dec 27 2026). Starting worlds and both headquarters are excluded from the relic roll. Each enemy world handed over after a cutoff grants its STC once. Cutoffs still pay no resources, caches or scouts. Existing holdings are not scanned for missed rewards. No new INI settings. Offline tests passed. Live Conquest and co-op are untested.
 

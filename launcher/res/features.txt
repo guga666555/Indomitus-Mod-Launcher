@@ -26,6 +26,7 @@ summary=Melee stance, charges and the automatic melee draw for infantry, melee c
 - Creatures (units whose def has the prop `fauna_main`: Ogryns, Terminators, daemons) are meleed like infantry: the automatic draw, the charge and ordered attacks work on them without the stance (0.1.32, ini section `[FaunaMelee]`).
 - Infantry attacks with its melee weapon instead of the game's own hand fight; soldiers without a melee weapon keep shooting (0.1.50, ini section `[CloseSwitch]`).
 - The melee weapon is only drawn for an enemy the soldier can see and who is not on another floor (0.1.57).
+- A soldier with a knife or sword shows the out-of-ammo icon when his guns are empty, and no longer the pistol icon (0.1.59).
 - Paired melee blows start from further away (45 world units instead of the vanilla 17 / 29 / 35).
 - Buttons with `{instant}` and `{apply_to_all}` (melee toggle, overcharge, jetpack) work on several selected units at once.
 - Downed units (tag `start_personage`) are ignored by the AI and are not charged.
@@ -439,6 +440,7 @@ summary=Conquest: the campaign and the battle can read and change each other.
 - 0.38: supply caches pay more as the campaign goes on (300 to 1000 manpower). New: ammo caches, on about one world in twelve, pay 1500 to 3000 ammo for the first battle you win there. About one eligible world in seven holds a relic.
 - 0.39: the screen after a battle says when you won a supply cache, an ammo cache or a relic. Needs the new mod version.
 - 0.40: starting worlds cannot have relics. When you cut off enemy worlds, you get each captured STC once, with no extra resources, caches or scouts.
+- 0.41: starting, restarting or leaving a mission no longer scouts the world for free. A world you attack is known once its battle is over.
 
 [gem_unithistory]
 name=UnitHistory
