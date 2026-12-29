@@ -569,6 +569,8 @@ static void log_cross_checks(int sc, int ss, int sp)
     }
 }
 
+#include "ammo_icon.h"
+
 int link_attach(int chase_on, int stance_on, int pen_on)
 {
     if (g_attached) return 1;
@@ -627,6 +629,7 @@ int link_attach(int chase_on, int stance_on, int pen_on)
              core_ini_int("MeleeStance", "SkipDirectControl", 1), core_ini_int("PenFilter", "SkipDirectControl", 1),
              core_ini_int("AutoDraw", "PlayerUnits", 0), core_ini_int("Charge", "PlayerUnits", 1), pmax, core_ini_int("PenFilter", "PlayerUnits", 1));
     log_cross_checks(chase_on, stance_on, pen_on);
+    ai_attach();                                               /* 0.1.59 */
     if (!cfg_veto) core_log(CORE_MOD_LINK, "R3 cease-fire veto: not used (CeasefireVeto=0)");
     else if (g_layout) core_log(CORE_MOD_LINK, "R3 cease-fire veto: pen's weapon stop is refused for a weapon whose item tags hold \"%s\"%s%s%s (weapon +0x%X "
                                 "-> item, tags +0x%X..+0x%X); chase's hold is never refused", cfg_mtag, cfg_mtag2_len ? " or \"" : "",

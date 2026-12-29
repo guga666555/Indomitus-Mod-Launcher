@@ -26,6 +26,7 @@ summary=Melee stance, charges and the automatic melee draw for infantry, melee c
 - Creatures (units whose def has the prop `fauna_main`: Ogryns, Terminators, daemons) are meleed like infantry: the automatic draw, the charge and ordered attacks work on them without the stance (0.1.32, ini section `[FaunaMelee]`).
 - Infantry attacks with its melee weapon instead of the game's own hand fight; soldiers without a melee weapon keep shooting (0.1.50, ini section `[CloseSwitch]`).
 - The melee weapon is only drawn for an enemy the soldier can see and who is not on another floor (0.1.57).
+- A soldier with a knife or sword shows the out-of-ammo icon when his guns are empty, and no longer the pistol icon (0.1.59).
 - Paired melee blows start from further away (45 world units instead of the vanilla 17 / 29 / 35).
 - Buttons with `{instant}` and `{apply_to_all}` (melee toggle, overcharge, jetpack) work on several selected units at once.
 - Downed units (tag `start_personage`) are ignored by the AI and are not charged.

@@ -1,4 +1,10 @@
-# GEM Melee 0.1.58-g1
+# GEM Melee 0.1.59-g1
+
+0.1.59 (Dec 28 2026, player report; on top of 0.1.58-g1, all of it kept): `link\ammo_icon.h`. A blade's 999 rounds hid the
+out-of-ammo marker and gave the pistol squad icon. Two engine calls are repointed: a man's melee-tagged weapon counts as empty
+there while he also carries a gun. Men with blades only, creatures and vehicles: no change. The rounds are not touched, so charges
+and swings stay as they were. `[Link] AmmoIcon=0` turns it off. Test: `src\test\test_ammo_icon.c` (arguments: the exes).
+In game: works (Alex, Dec 28 2026, his private build 0.1.59 without the g1 part).
 
 0.1.58-g1 (Dec 27 2026, merge of PR #17: Alex's 0.1.49 .. 0.1.58 on top of Gustavo's 0.1.48-g1 of Dec 26; everything of both is in).
 Gustavo's part (0.1.48-g1: bot Lictors use the leap button like the assault marines use the jump pack; base = 0.1.48):

@@ -36,6 +36,9 @@ int pf_solve(uint8_t *firer, uint8_t *aim, void *a3, void *a4, uint8_t *outrec, 
 
 static char g_gm[MAX_PATH], g_tmp[MAX_PATH + 8], g_ini[MAX_PATH + 32];
 static int ray_on(void) { return GetPrivateProfileIntA("ShieldMelee", "Enabled", 0, g_ini) != 0; }
+int link_ammo_a(const uint8_t *item, const uint8_t *unit);
+int link_ammo_b(void *unit, uint8_t *item);
+#define AI_ON 2                                              /* 0.1.59: the two ammo icon calls */
 static int pk_on(void) { return ray_on() && GetPrivateProfileIntA("ShieldMelee", "BlowProbe", 0, g_ini) ? 5 : 0; }   /* 0.1.47: blow probe, 5 code patches */   /* 0.1.45: H5 on in the shipped ini */
 static int  g_fail;
 
@@ -440,6 +443,8 @@ static int target_check(void)
         { CORE_MOD_STANCE, "P2 blow melee-tag call",  2, (const void *)pk_s1 },
         { CORE_MOD_STANCE, "P3 blow hand-exclude call", 2, (const void *)pk_s2 },
         { CORE_MOD_STANCE, "P4 blow hand-tag call",   2, (const void *)pk_s3 },
+        { CORE_MOD_LINK, "ammo icon: out-of-ammo check", 5, (const void *)link_ammo_a },   /* mov rdx,r13 before the pad */
+        { CORE_MOD_LINK, "ammo icon: squad icon scan", 2, (const void *)link_ammo_b },
         { CORE_MOD_STANCE, "P5 blow reach call",      2, (const void *)pk_geom },   /* FF 25 to a stub that does mov rax,imm64 = fn */
     };
     int good = 0, bad = 0, data = 0, unknown = 0;
@@ -457,10 +462,10 @@ static int target_check(void)
             else if (s4[7] != 0x48 || s4[8] != 0xB8) why = "stub has no mov rax,imm64";
             else got = *(const void *const *)(s4 + 9);
         }
-        else if (k[w].how == 2) {
+        else if (k[w].how == 2 || k[w].how == 5) {
             if (e.kind != CORE_PATCH_CODE || (e.now[0] != 0xE8 && e.now[0] != 0xE9)) why = "not a call / jmp rel32";
             else {
-                const uint8_t *t = e.addr + 5 + *(const int32_t *)(e.now + 1);
+                const uint8_t *t = e.addr + 5 + *(const int32_t *)(e.now + 1) + (k[w].how == 5 ? 3 : 0);
                 MEMORY_BASIC_INFORMATION mb;
                 if (!VirtualQuery(t, &mb, sizeof mb) || mb.State != MEM_COMMIT || (uintptr_t)t + 14 > (uintptr_t)mb.BaseAddress + mb.RegionSize) why = "rel32 leads to unmapped memory";
                 else if (!(got = abs_at(t))) why = "rel32 does not land on an FF 25 00000000 pad";
@@ -471,7 +476,7 @@ static int target_check(void)
         else good++;
     }
     printf("targets: %d entries lead to their gem_melee function, %d data, %d wrong, %d unknown\n", good, data, bad, unknown);
-    EXPECT(good == 25 + hull_patches() + ray_on() + pk_on() + cs_on() && data == 1 && !bad && !unknown, "target check: want 25 (+2 hull melee, +1 H5) entries on their function + 1 data entry (H4)");
+    EXPECT(good == 25 + hull_patches() + ray_on() + pk_on() + cs_on() + AI_ON && data == 1 && !bad && !unknown, "target check: want 25 (+2 hull melee, +1 H5) entries on their function + 1 data entry (H4)");
     return !bad && !unknown;
 }
 
@@ -502,7 +507,7 @@ static int run_install(const char *exe)
     EXPECT(stance_order_poll_state() == 1 && find_line(log, "[link] R4 flip detector: ", l, sizeof l) && strstr(l, "inputs: stance order poll on, "),
            "R4 attach line (stance_order_poll_state %d): %s", stance_order_poll_state(), l);
     /* the dry run has no loader lock, so no attach batch: one thread walk per code write (STARTUP_batch) */
-    char cw[160]; snprintf(cw, sizeof cw, "[core] code writes: %d with the other threads suspended, %d thread walks (one per write, no attach batch, ", 13 + hull_patches() - hull_ptr_patches() + ray_on() + pk_on() + cs_on(), 13 + hull_patches() - hull_ptr_patches() + ray_on() + pk_on() + cs_on());
+    char cw[160]; snprintf(cw, sizeof cw, "[core] code writes: %d with the other threads suspended, %d thread walks (one per write, no attach batch, ", 13 + hull_patches() - hull_ptr_patches() + ray_on() + pk_on() + cs_on() + AI_ON, 13 + hull_patches() - hull_ptr_patches() + ray_on() + pk_on() + cs_on() + AI_ON);
     if (!find_line(log, cw, l, sizeof l)) {
         find_line(log, "[core] code writes:", l, sizeof l);
         fail("the code writes line: want 13 code writes with 13 thread walks (no attach batch in the dry run): %s", l[0] ? l : "(missing)");
