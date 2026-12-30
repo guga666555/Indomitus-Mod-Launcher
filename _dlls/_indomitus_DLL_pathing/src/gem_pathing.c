@@ -39,7 +39,7 @@
 #include <stdarg.h>
 #include <math.h>
 
-#define GP_VERSION "0.6.1"
+#define GP_VERSION "0.6.2"
 #define GP_SECT    L"Pathing"
 
 static int   gp_corners = 1, gp_wheels = 0, gp_hull = 1, gp_fast = 1, gp_measure = 0, gp_logon = 1, gp_every = 30;
@@ -248,19 +248,33 @@ static float gp_line(GpJob *j, float ax, float ay, float bx, float by)
 static float gp_prad(const GpJob *j) { uint8_t *pr = GP_AT(uint8_t *, j->ctx, GP_CTXPROF); float r = pr ? GP_AT(float, pr, GP_PROFRAD) : 0; return r > 5 && r < 600 ? r : 2.5f * GP_M; }
 static int gp_clear(GpJob *j, const GpPt *a, const GpPt *b) { return gp_line(j, a->x, a->y, b->x, b->y) < GP_WALL; }
 
-/* the unit's box, from the list of areas the engine keeps for it. Not a box (a circle: Dreadnoughts) or not longer than its pather circle: nothing to test */
+/* the unit's box, from the list of areas the engine keeps for it. Not a box (a circle: Dreadnoughts) or not longer than its pather circle: nothing to test.
+   0.6.2: every body box of the unit counts, the box is what covers them all (a Basilisk gave 2.25 x 2.29 m for a 3.40 m body with the first one alone) */
+static struct { long paths, again, changed, haltsA, haltsB, hitsA, hitsB, tries, cut, nowhere; double us, usMax, usAll; } gp_c;
 static void gp_box(GpJob *j, const uint8_t *ent)
 {
     if (!gp_hull || !gp_vtBox || !j->ctx) return;
     uint8_t **b = GP_AT(uint8_t **, ent, GP_AREAS), **e = GP_AT(uint8_t **, ent, GP_AREAS + 8), *pr = GP_AT(uint8_t *, j->ctx, GP_CTXPROF); if (!b || e <= b || e - b > 64 || !pr) return;
+    float r = GP_AT(float, pr, GP_PROFRAD), ux = GP_AT(float, ent, 0x74), uy = GP_AT(float, ent, 0x78), lo = 0, hi = 0, L = 0, W = 0, o = 0, side = 0; int k = 0, all = (int)(e - b);
+    static const uint8_t *seen[48]; static int nseen, lines; int tell = 0; char t[900]; int tn = 0;
+    if (gp_measure && gp_logon && lines < 80) { tell = 1; for (int i = 0; i < nseen; i++) if (seen[i] == ent) tell = 0; }
+    if (!(r > 5 && r < 600)) return;
     for (; b < e; b++) {
-        if (!*b || !((*b)[GP_AREAFLAG] & 0x40)) continue;
-        const uint8_t *g = GP_AT(uint8_t *, *b, GP_AREASHAPE); if (!g || GP_AT(void **, g, 0) != gp_vtBox) return;
-        const float *f = (const float *)(g + 8); float r = GP_AT(float, pr, GP_PROFRAD), c = f[2] * j->hx + f[3] * j->hy; int along = fabsf(c) > .7071f;
-        float L = along ? f[4] : f[5], W = along ? f[5] : f[4], o = (f[0] - GP_AT(float, ent, 0x74)) * j->hx + (f[1] - GP_AT(float, ent, 0x78)) * j->hy;
-        if (!(L > 5 && L < 600 && W > 5 && W < 600 && r > 5 && r < 600)) return;
-        j->hl = L; j->hw = W; j->hr = r; j->ho = fabsf(o) < L ? o : 0; j->hf = L - (r > W ? sqrtf(r * r - W * W) : 0); j->hull = j->hf > 4; return;
+        if (!*b) continue;
+        const uint8_t *g = GP_AT(uint8_t *, *b, GP_AREASHAPE); int body = ((*b)[GP_AREAFLAG] & 0x40) != 0, box = g && GP_AT(void **, g, 0) == gp_vtBox;
+        if (tell && tn < 800) { if (box) { const float *f = (const float *)(g + 8); tn += snprintf(t + tn, 90, " | %s%.2f x %.2f at %.2f %.2f, %.0f deg", body ? "BODY " : "", f[4] / GP_M, f[5] / GP_M, ((f[0] - ux) * j->hx + (f[1] - uy) * j->hy) / GP_M, ((f[1] - uy) * j->hx - (f[0] - ux) * j->hy) / GP_M, acosf(fminf(1, fabsf(f[2] * j->hx + f[3] * j->hy))) * 57.2958f); }
+                               else tn += snprintf(t + tn, 40, " | %sno box", body ? "BODY " : ""); }
+        if (!body) continue;
+        if (!box) { if (!k) break; continue; }                                                                       /* the first body area is no box: no hull test, as before */
+        const float *f = (const float *)(g + 8); float c = f[2] * j->hx + f[3] * j->hy; int along = fabsf(c) > .7071f;
+        float l = along ? f[4] : f[5], w = along ? f[5] : f[4], oi = (f[0] - ux) * j->hx + (f[1] - uy) * j->hy, pi = (f[1] - uy) * j->hx - (f[0] - ux) * j->hy;
+        if (!(l > 5 && l < 600 && w > 5 && w < 600) || fabsf(oi) > 400 || fabsf(pi) > 400) { if (!k) break; continue; }
+        if (!k) { lo = oi - l; hi = oi + l; L = l; W = w; o = oi; side = fabsf(pi); }
+        else { if (k == 1) W += side; if (oi - l < lo) lo = oi - l; if (oi + l > hi) hi = oi + l; if (w + fabsf(pi) > W) W = w + fabsf(pi); L = (hi - lo) / 2; o = (hi + lo) / 2; }
+        k++;
     }
+    if (k && L < 600 && W < 600) { j->hl = L; j->hw = W; j->hr = r; j->ho = fabsf(o) < L ? o : 0; j->hf = L - (r > W ? sqrtf(r * r - W * W) : 0); j->hull = j->hf > 4; }
+    if (tell) { lines++; seen[nseen < 48 ? nseen++ : (lines % 48)] = ent; gp_log("areas of %p: %d, %d body boxes, pather %.2f m%s | taken %.2f x %.2f at %.2f, hull test %s", ent, all, k, r / GP_M, t, j->hl / GP_M, j->hw / GP_M, j->ho / GP_M, j->hull ? "on" : "off"); }
 }
 static int gp_fits(GpJob *j, float x, float y, float dx, float dy)
 {
@@ -488,7 +502,6 @@ static void gp_better(GpJob *j, const GpPt *w, int n)
 }
 
 /* ---------------------------------------------------------------- corners: the hook. Simulation thread */
-static struct { long paths, again, changed, haltsA, haltsB, hitsA, hitsB, tries, cut; double us, usMax, usAll; } gp_c;
 static void gp_tick(void);
 /* Measure=1: one line for every path, where it starts and what it is like (m = metres on the map) */
 static void gp_path_line(const GpJob *j, const uint8_t *ent, int n, const GpScore *a, const char *what)
@@ -527,12 +540,13 @@ static uint64_t gp_hkbuild(void *ch, GpWay *way, GpDeq *out, uint8_t flag)
     j.ch = ch; j.way = way; j.kind = kind; j.flag = flag; j.R = GP_AT(float, ch, GP_RADIUS); j.hx = GP_AT(float, ch, GP_DIR); j.hy = GP_AT(float, ch, GP_DIR + 4); j.gx = way->b[0].x; j.gy = way->b[0].y;
     if (!ent || !(j.R > 1 && j.R < 2000) || !(fabsf(hypotf(j.hx, j.hy) - 1) < .1f) || (GP_AT(uint32_t, ch, GP_FLAGS) & 0x40)) return r;       /* 0x40: ordered to back up */
     GpScore s0 = j.s = gp_look(&j, out);
+    if (s0.len < 1) { gp_c.nowhere++; if (gp_corners) gp_tick(); return r; }                                           /* 0.6.2: a route to where it stands (262 from one unit in a battle): left alone, not counted, no line */
     if (!gp_corners || (kind == 2 && !gp_wheels)) { gp_path_line(&j, ent, n, &s0, "left alone"); gp_dump(&j, ent, way, out); if (gp_corners) gp_tick(); return r; }
     GpPt w[GP_MAXP]; for (int i = 0; i < n; i++) w[i] = way->b[n - 1 - i];
     double t = gp_us(); __attribute__((aligned(16))) uint8_t ctx[0x140]; memset(ctx, 0, sizeof ctx);
     gp_ctxMake(ctx, ent); j.ctx = ctx; j.most = gp_effort + gp_effortP * n; gp_box(&j, ent); gp_swing(&j, out, &s0); j.s = s0; memcpy(j.bw, w, (size_t)n * sizeof *w); j.bn = n; j.bb = kind == 2 ? 2 : 0; j.bR = j.R; j.halts0 = s0.halts; j.hits0 = s0.hits;
     gp_c.paths++; gp_c.haltsA += s0.halts; gp_c.hitsA += s0.hits;
-    if (gp_good(&j, &s0) || s0.len < 1) { gp_ctxFree(ctx); gp_c.usAll += gp_us() - t; gp_c.haltsB += s0.halts; gp_path_line(&j, ent, n, &s0, "good as it is"); gp_dump(&j, ent, way, out); gp_tick(); return r; }
+    if (gp_good(&j, &s0)) { gp_ctxFree(ctx); gp_c.usAll += gp_us() - t; gp_c.haltsB += s0.halts; gp_path_line(&j, ent, n, &s0, "good as it is"); gp_dump(&j, ent, way, out); gp_tick(); return r; }
     gp_dqInit(&j.best);
     j.baseCost = gp_pathCost(ctx, out, NULL); if (j.baseCost >= GP_WALL) j.s.cost += 500;
     GpScore from = j.s; gp_better(&j, w, n);
@@ -585,8 +599,8 @@ static uint64_t gp_hksearch(uint8_t *s, void *q)
 }
 static void gp_line_(void)
 {
-    if (gp_c.paths) gp_log("corners: %ld paths, %ld with a stop or turn on the spot built again (%.1f tries), %ld replaced, full stops %ld -> %ld, places the hull does not fit %ld -> %ld, extra time on the main thread %.3f ms each (longest %.2f, %ld at the work limit), %.1f ms for all paths together, %ld line tests of %.1f us",
-        gp_c.paths, gp_c.again, gp_c.again ? (double)gp_c.tries / gp_c.again : 0, gp_c.changed, gp_c.haltsA, gp_c.haltsB, gp_c.hitsA, gp_c.hitsB, gp_c.again ? gp_c.us / gp_c.again / 1000 : 0, gp_c.usMax / 1000, gp_c.cut, gp_c.usAll / 1000, gp_ln, gp_ln ? gp_lnUs / gp_ln : 0);
+    if (gp_c.paths) gp_log("corners: %ld paths, %ld with a stop or turn on the spot built again (%.1f tries), %ld replaced, full stops %ld -> %ld, places the hull does not fit %ld -> %ld, extra time on the main thread %.3f ms each (longest %.2f, %ld at the work limit), %.1f ms for all paths together, %ld line tests of %.1f us, %ld routes to where the unit stood left out",
+        gp_c.paths, gp_c.again, gp_c.again ? (double)gp_c.tries / gp_c.again : 0, gp_c.changed, gp_c.haltsA, gp_c.haltsB, gp_c.hitsA, gp_c.hitsB, gp_c.again ? gp_c.us / gp_c.again / 1000 : 0, gp_c.usMax / 1000, gp_c.cut, gp_c.usAll / 1000, gp_ln, gp_ln ? gp_lnUs / gp_ln : 0, gp_c.nowhere);
     if (gp_sh) gp_log("search: left out %llu ground checks, %llu obstacle traces", (unsigned long long)gp_sh->ground, (unsigned long long)gp_sh->trace);
     if (gp_measure && gp_m[0].cells && gp_m[1].cells) { double a = (double)gp_m[1].ns / gp_m[1].cells, b = (double)gp_m[0].ns / gp_m[0].cells;
         gp_log("measured: old way %ld searches, %.2f ms and %ld cells each, %.0f ns a cell | new way %ld searches, %.2f ms and %ld cells each, %.0f ns a cell | new = %.0f%% of old per search", gp_m[1].n, gp_m[1].ns / 1e6 / gp_m[1].n, gp_m[1].cells / gp_m[1].n, a, gp_m[0].n, gp_m[0].ns / 1e6 / gp_m[0].n, gp_m[0].cells / gp_m[0].n, b, 100. * gp_m[0].ns / gp_m[0].n / ((double)gp_m[1].ns / gp_m[1].n)); }
