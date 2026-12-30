@@ -90,6 +90,7 @@ static void init(HMODULE self)
     g_vaultMaxSize = ini_int("fauna_vault_max_size", 2);
     if (g_vaultMaxSize < 0) g_vaultMaxSize = 0; if (g_vaultMaxSize > DODGE_SIZES) g_vaultMaxSize = DODGE_SIZES;
     g_vaultLog = ini_int("fauna_vault_log", 1);
+    g_wantFootIk = ini_int("footik", 1);
     ini_str("dc_health_icon", g_dcHpIcon, g_dcHpIcon, sizeof g_dcHpIcon);
     ini_str("dc_stamina_icon", g_dcStIcon, g_dcStIcon, sizeof g_dcStIcon);
     ini_str("dc_vehicle_icon_1", g_dcFuelIcon, g_dcFuelIcon, sizeof g_dcFuelIcon);
@@ -251,6 +252,18 @@ static void init(HMODULE self)
         logf_("foot fauna weapons off the FSM %s", g_okFsmWeapons
               ? "ON (eAimer::AimingState answers 3 for a fauna with an active FSM; eFsm::Request from eAimer / eBulletShooter / eThrowingShooter / eAmmo / eWeaponry answered 1 for it - the FSM only stands, walks, idles, dies)"
               : "OFF (engine code not recognised or hook not installed, see above)");
+    }
+
+    /* simulation, any unit: a model with foot markers ("footik_<leg>" bones) keeps its feet on the ground under each
+       foot - the leg wrappers are turned right after the animation stage (0.17.0) */
+    if (!g_wantFootIk) logf_("foot IK                        off (ini)");
+    else {
+        int found = find_footik();
+        g_okFootIk = found && install_footik();
+        if (g_okFootIk)
+            logf_("foot IK                        ON (models with bones \"footik_<leg>\" + wrappers \"footik_<leg>_<n>\": joints turn up to %.0f deg at %.0f deg/s, a foot is moved up or down %.1f m at most (and %.0f%% of the leg); body more than %.1f m off the terrain = clip pose%s)",
+                  g_fkCfg.max_angle * 57.29578, g_fkCfg.speed * 57.29578, g_fkCfg.max_reach / 20.0, g_fkCfg.max_reach_frac * 100.0, g_fkOffGround / 20.0, g_fkDebug ? "; debug lines on" : "");
+        else logf_("foot IK                        OFF (%s)", found ? "the hooks did not install, see the line above" : "engine code not recognised, see the footik line above");
     }
 
     g_okVit = find_vitality();

@@ -1,36 +1,47 @@
-/* GEM HiveSwarm 0.1 - conquest: the Hive Fleet Swarm research level becomes a mission variable
+/* GEM HiveSwarm 0.8.1 - conquest: the Hive Fleet Swarm research level and the swarm's owner become mission variables
  * (Call to Arms: Gates of Hell, GEM 2, 1.069; game exe and call_to_arms_server.exe; the editor is skipped)
  *
- * The mission script of a conquest battle cannot read the campaign research tree, and the Tyranid ally swarm
- * (triggers in the mod, modelled on GEM's Krieg wave) needs the "Hive Fleet Swarm" level to know how many
- * creatures it may field and which. This dll reads the user's campaign research once per battle, counts the
- * unlocked HFS entries and writes the level to a mission variable the triggers compare with cmp_i:
+ * The mission script of a conquest battle cannot read the campaign research tree, and the Tyranid swarm (triggers
+ * dcg_tyr_hfs.inc in the mod, modelled on GEM's Krieg wave) needs the "Hive Fleet Swarm" level to know how many
+ * creatures it may field and which, and the player number that owns them. Once per battle this dll writes:
  *
  *   hfs_level = 0  no HFS entry in this campaign's tree (not a Tyranid campaign): the triggers do nothing
  *   hfs_level = 1  prog_hfs_1 is in the tree (ini FirstIsFree=1: the root counts whether or not the engine shows
  *                  a cost-0 tech as unlocked; FirstIsFree=0: it must be unlocked)         ... up to
  *   hfs_level = 4  prog_hfs_1 .. prog_hfs_4 unlocked
- *   hfs_cp    = the CP budget of that level from the ini (25 / 50 / 75 / 100), 0 at level 0
+ *   hfs_cp    = the CP budget of that level from the ini (75 / 150 / 225 / 300), 0 at level 0
+ *   hfs_owner = the player number the packs are handed to (dcg/hfs/arrive): ini Owner=human (default) = the human's
+ *               own number, read from the battle's player records (the first record whose bot byte is 0 - the same
+ *               on every machine of a co-op game, the records are shared session data); a number = fixed; none = not
+ *               written (the triggers fall back to player 2).
+ *
+ * The packs are the player's own units then: AI-run (actor_state control AI), not selectable (ables remove select) and
+ * tagged no_select_visor by the trigger - the engine's own entity tag for "allied, not selectable, still reveals the
+ * fog of war" (fog quant, game exe+0x894D60: a unit is a visor for the local player when its owner is allied to him
+ * AND (the local player's bit in the per-player select mask at entity+0xDAD is set OR the unit carries that tag)).
+ * No extra player, nothing on the Tab screen, kills count as the player's. (0.5-0.7 made a team-mate AI player
+ * instead - record / lobby bot / scene binding; dropped in 0.8: the Tab screen keys rows by lobby id, and the fog
+ * never came from the team anyway. The 0.8.0 source keeps that code: gem_hiveswarm_0.8.0_full.c in the repo.)
  *
  * When it runs: inside the engine's men pool builder of the conquest battle set-up (mp_game_campaign.cpp, game
  * exe+0x437370 on 1.069), hooked at its ENTRY with a 14-byte jump (the first six instructions are position
  * independent and are run again from a trampoline). GEM DefDoctrine hooks the CALL of that builder (exe+0x43560F)
- * and calls the builder through our entry, so both run whatever the load order; 0.1 hooked the second call of the
- * pair and found it does not lead to the builder (DefDoctrine's log counts 2 calls of the first site per battle).
- * The builder runs in every conquest battle (attack and defence: somebody's garrison is always placed), after
- * the mission is loaded, so SetVar reaches the mission's variables; the triggers see the value from their first
- * quant. It runs about twice per battle; the variables are simply written again.
+ * and calls the builder through our entry, so both run whatever the load order. The builder runs in every conquest
+ * battle (attack and defence: somebody's garrison is always placed), after the mission is loaded, so SetVar reaches
+ * the mission's variables; the triggers see the values from their first quant. It runs about twice per battle; the
+ * variables are simply written again. Its first argument is the campaign game object (eCampaignCaptureTheFlag:
+ * session +0x458, defender record +0x460, player records vector +0x160).
  *
- * Engine, 1.069 (found by byte signature, nothing patched unless every signature is unique; the signatures are
- * GEM DefDoctrine 0.5's, verified there on the game and server exes):
+ * Engine, 1.069 (found by byte signature, nothing patched unless every signature is unique):
  *   men pool builder  (game, out std::map*, army tag name*)  called twice in a row from the deploy function
  *   mission vars: int GetVar(this, std::string *name) game exe+0x543520, void SetVar(this, name, int) +0x5435A0
  *   research singleton getter game exe+0xE4020 (server exe+0x28E700): +0x10 std::map head; node +0x20 name
  *     (std::string), +0x41 unlocked byte, +0x50 cost float, +0x60 / +0x68 requirements
+ *   player records (0x268 bytes; vector offset read from eGame::SetupDiplomacy exe+0xD2B940, reached through the
+ *     campaign's SetupPlayers override exe+0x434120): +4 number, +8 name std::string, +0x28 team Tag, +0x1E1 bot byte
  *
- * Not known from the code (same open point as DefDoctrine's user side): whether the host server process of a
- * hosted conquest holds the user's research. The log line "research entries read: N" shows it; N = 0 there
- * means level 0 on a hosted game.
+ * Not known from the code: whether the host server process of a hosted conquest holds the user's research. The log
+ * line "research entries read: N" shows it; N = 0 there means level 0 on a hosted game.
  *
  * Build: build.bat    Offline test: build.bat test <binaries\x64>  (Linux: test\run_offline_check.sh)
  */
@@ -46,7 +57,7 @@
 #include <string.h>
 #include <stdarg.h>
 
-#define HS_VERSION "0.6.3"
+#define HS_VERSION "0.8.1"
 #define HS_SECT    "HiveSwarm"
 
 #define R_HEAD     0x10
@@ -60,12 +71,9 @@ static const char *ms_cstr(const MsString *s) { return s->cap > 15 ? s->u.ptr : 
 static int ms_ok(const MsString *s) { return s->size <= 200 && s->cap >= s->size && s->cap < 0x10000 && (s->cap <= 15 || s->u.ptr); }
 
 /* ---------------------------------------------------------------- config */
-static int  cfg_enabled = 1, cfg_log = 1, cfg_highest = 0, cfg_first_free = 1, cfg_probe = 1;
+static int  cfg_enabled = 1, cfg_log = 1, cfg_highest = 0, cfg_first_free = 1;
 static char cfg_var[48] = "hfs_level", cfg_cpvar[48] = "hfs_cp", cfg_ownervar[48] = "hfs_owner";
-static int  cfg_owner = 0;   /* 0.4: the player that owns the swarm (dcg/hfs/arrive hands the packs to hfs_owner$); 0 = auto (0.5), -1 = not written */
-/* 0.5: a team-mate AI player ("Hive Fleet") created in attack battles the way the engine creates the "Defender AI" */
-static int  cfg_create = 1, cfg_budget = 0;
-static char cfg_swarm_name[48] = "Hive Fleet", cfg_armies[96] = "tyr";
+static int  cfg_owner = -2;  /* the player that owns the swarm: -2 = human (the human's own number), -1 = not written, N = fixed */
 static char cfg_node[MAX_LEVEL][48];
 static int  cfg_cp[MAX_LEVEL];
 static int  cfg_nlevel;
@@ -137,20 +145,15 @@ static void load_ini(const char *ini)
         else if (!strcmp(s, "Cp")) parse_cp(v);
         else if (!strcmp(s, "Mode")) cfg_highest = !strcmp(v, "highest");
         else if (!strcmp(s, "FirstIsFree")) cfg_first_free = atoi(v);
-        else if (!strcmp(s, "ProbePlayers")) cfg_probe = atoi(v);
         else if (!strcmp(s, "OwnerVar")) { strncpy(cfg_ownervar, v, sizeof cfg_ownervar - 1); cfg_ownervar[sizeof cfg_ownervar - 1] = 0; }
-        else if (!strcmp(s, "Owner")) cfg_owner = !strcmp(v, "auto") ? 0 : !strcmp(v, "none") ? -1 : atoi(v);
-        else if (!strcmp(s, "CreatePlayer")) cfg_create = atoi(v);
-        else if (!strcmp(s, "PlayerBudget")) cfg_budget = atoi(v);
-        else if (!strcmp(s, "PlayerName")) { strncpy(cfg_swarm_name, v, sizeof cfg_swarm_name - 1); cfg_swarm_name[sizeof cfg_swarm_name - 1] = 0; }
-        else if (!strcmp(s, "PlayerArmies")) { strncpy(cfg_armies, v, sizeof cfg_armies - 1); cfg_armies[sizeof cfg_armies - 1] = 0; }
+        else if (!strcmp(s, "Owner")) cfg_owner = !strcmp(v, "human") || !strcmp(v, "auto") ? -2 : !strcmp(v, "none") ? -1 : atoi(v);
     }
     fclose(f);
     if (!strcmp(cfg_cpvar, "none") || !strcmp(cfg_cpvar, "0")) cfg_cpvar[0] = 0;
     if (!strcmp(cfg_ownervar, "none") || !strcmp(cfg_ownervar, "0")) cfg_ownervar[0] = 0;
-    if (cfg_owner > 16) cfg_owner = 0;
-    if (cfg_swarm_name[0] == 0 || strlen(cfg_swarm_name) > 15) strcpy(cfg_swarm_name, "Hive Fleet");   /* must fit the string's inline buffer */
+    if (cfg_owner > 16 || cfg_owner == 0) cfg_owner = -2;
 }
+
 
 /* ---------------------------------------------------------------- PE helpers (GEM DefDoctrine 0.5) */
 typedef struct { uint8_t *p; size_t n; } Sec;
@@ -209,14 +212,6 @@ static MenFn     f_men, orig_men;       /* the builder; orig_men = the trampolin
 static GetVarFn  f_getvar;
 static SetVarFn  f_setvar;
 static ResFn     f_research;
-/* 0.3 probe: the match's MP player objects (mp_player.cpp, as GEM UserControl reads them): GetPlayerByNumber(game, uint8_t*)
- * walks a vector of player pointers at game+A; player number byte +4, bot byte +0x1E1. Game singleton = the GetGame getter
- * called by the engine's "bless actor to player" (found through its error string). Log only; nothing patched. */
-typedef void *(*GetPlayerFn)(void *game, const uint8_t *num);
-static GetPlayerFn f_getplayer;
-static const char *g_probe_why;
-static void **g_gameslot;
-static uint32_t o_bot = 0x1E1;
 
 /* the men pool builder (game, out map, army tag): its first 6 instructions (14 bytes) are relocated verbatim */
 static const char SIG_MEN_HEAD[] =
@@ -264,194 +259,35 @@ static const char *find_research(void)
     return NULL;
 }
 
-/* ---------------------------------------------------------------- 0.3 probe finders (optional: a failure only switches the probe off) */
-static Sec g_rdata, g_data;
-static int in_sec(const Sec *sc, const void *a) { return (uint8_t *)a >= sc->p && (uint8_t *)a < sc->p + sc->n; }
-static void get_more_sections(void)
-{
-    IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(g_base + ((IMAGE_DOS_HEADER *)g_base)->e_lfanew);
-    IMAGE_SECTION_HEADER *sh = IMAGE_FIRST_SECTION(nt);
-    g_rdata.p = g_data.p = NULL;
-    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
-        if (!strncmp((char *)sh[i].Name, ".rdata", 8)) { g_rdata.p = g_base + sh[i].VirtualAddress; g_rdata.n = sh[i].Misc.VirtualSize; }
-        if (!strncmp((char *)sh[i].Name, ".data", 8))  { g_data.p = g_base + sh[i].VirtualAddress;  g_data.n = sh[i].Misc.VirtualSize; }
-    }
-}
-static uint8_t *find_str(const char *text)
-{
-    size_t n = strlen(text) + 1;
-    if (!g_rdata.p || g_rdata.n < n) return NULL;
-    for (size_t i = 0; i + n <= g_rdata.n; i++) if (g_rdata.p[i] == (uint8_t)text[0] && !memcmp(g_rdata.p + i, text, n)) return g_rdata.p + i;
-    return NULL;
-}
-static uint8_t *find_lea_to(const uint8_t *target)         /* lea r64,[rip+disp] (48/4C 8D xx disp32) that lands on target */
-{
-    for (size_t i = 0; i + 7 <= g_text.n; i++) {
-        uint8_t *q = g_text.p + i;
-        if ((q[0] == 0x48 || q[0] == 0x4C) && q[1] == 0x8D && (q[2] & 0xC7) == 0x05 && rel32(q, 7) == target) return q;
-    }
-    return NULL;
-}
-static const char *find_players(void)
-{
-    f_getplayer = NULL; g_gameslot = NULL;
-    get_more_sections();
-    uint8_t *str = find_str("ERROR: An attempt of bless brainless actor");
-    if (!str) return "no mp_player code in this exe";
-    uint8_t *lea = find_lea_to(str);
-    if (!lea) return "bless string not referenced";
-    uint8_t *w = lea - 0x180, *bot = NULL;
-    for (uint8_t *q = w; q < lea; q++)                                         /* cmp byte [reg+BOT],0 */
-        if (q[0] == 0x80 && (q[1] & 0xF8) == 0xB8 && (q[1] & 7) != 4 && q[6] == 0) {
-            uint32_t d = *(uint32_t *)(q + 2);
-            if (d >= 0x20 && d < 0x1000) { o_bot = d; bot = q; break; }
-        }
-    if (!bot) return "bless: bot byte not found";
-    for (uint8_t *q = bot; q < lea && !g_gameslot; q++)                        /* call GetGame: mov rax,[rip+g] ; ret */
-        if (q[0] == 0xE8) {
-            uint8_t *t = rel32(q, 5);
-            if (in_text(t) && t[0] == 0x48 && t[1] == 0x8B && t[2] == 0x05 && t[7] == 0xC3 && in_sec(&g_data, rel32(t, 7)))
-                g_gameslot = (void **)rel32(t, 7);
-        }
-    if (!g_gameslot) return "bless: game singleton not found";
-    static const char SIG_GETPL[] =
-        "44 0F B6 02 4C 8B C9 41 80 F8 12 73 ?? 48 8B 81 ?? ?? ?? ?? 48 8B 91 ?? ?? ?? ?? 48 3B C2 74 ?? 48 8B 08 44 38 41 04";
-    uint8_t *gp = NULL;
-    int n = pat_find(SIG_GETPL, g_text.p, g_text.n, &gp);
-    if (n != 1) { g_gameslot = NULL; return n ? "GetPlayerByNumber ambiguous" : "GetPlayerByNumber not found"; }
-    f_getplayer = (GetPlayerFn)gp;
-    return NULL;
-}
-/* ---------------------------------------------------------------- 0.5 team-mate player (call_to_arms.exe 1.069, read from the code)
- * eGame::Start (exe+0xD24E20) -> vtable slot 54 "SetupPlayers". Multiplayer::GamePlay::eCampaignCaptureTheFlag and ...Def
- * override it (exe+0x434120):  this->defender(+0x460) = CreateDefenderPlayer(this) (exe+0x436F10);  eGame::SetupDiplomacy(this)
- * (exe+0xD2B940).  CreateDefenderPlayer allocates a 0x268 player record, name = localized "Defender AI", team string (+0x28) =
- * "a"/"b" of the defending side, army string (+0xE8) = the defending side's, bot byte +0x1E1 = 1, picks the lowest free
- * player number (+4) and pushes the record on the game's player vector (+0x160).  SetupDiplomacy then makes every two players
- * with the same team string allies, everything else enemies.  So: a second record made by the same function, re-labelled
- * with the human's team and army, is a team-mate AI player the engine itself set up - fog of war shared, units not
- * selectable, no mission script involved.  Slot 16 (exe+0x432E20, "bot budget") gives every bot but the defender an
- * enemy-sized purchase budget; PlayerBudget=0 skips it for the swarm player so it only owns what the triggers hand it. */
-typedef uint8_t *(*CreateDefFn)(uint8_t *game);
-typedef void     *(*SetupFn)(uint8_t *game);
-typedef void      (*BudgetFn)(uint8_t *game, uint8_t *rec, void *r8, void *r9);
-static uint8_t  *f_adddef;                  /* the override (slot 54 of both campaign vtables) */
-static CreateDefFn f_createdef;
-static SetupFn   f_setupdipl;
-static BudgetFn  f_budget;                  /* slot 16, same in both vtables */
-static void    **g_slot54[4], **g_slot16[4];
-static int       g_nslot54, g_nslot16;
-static uint32_t  o_def = 0x460, o_players = 0x160;
-static const uint32_t o_num = 4, o_name = 8, o_team = 0x28, o_army = 0xE8;
-static uint8_t  *g_game, *g_swarm;          /* the game object of the running battle, the record we added (NULL = none) */
-/* team (+0x28) and army (+0xE8) are not std::strings but the engine's interned string (0x60 bytes): +0 id (what == compares,
- * exe+0x565340), +0x38 a std::string-like with the text at +0x40 (pointer when cap +0x58 > 15), size +0x50.  Assigned with
- * exe+0x565020 (copies text and id), the call CreateDefenderPlayer makes for the team right after its copy ctor. */
-typedef void *(*SymAssignFn)(uint8_t *dst, const uint8_t *src);
-static SymAssignFn f_symassign;
-/* 0.6: a record only becomes a mission player once it is BOUND to a scene player (the map's player slots, global list
- * exe+0x14AD2C0..C8, each with a team string at +0xE8 "a"/"b" and its number inside its entity).  Campaign slot 57
- * (exe+0x434760, "BindPlayers") does that: the local human -> a random team-"a" scene player, every record NOT on team
- * "a" -> the next team-"b" one, the defender elsewhere (deploy).  Other team-"a" records get nothing - so our player's
- * units landed on whatever scene player still carried its number by map default (enemy side: wrong scoreboard group,
- * no shared vision).  0.6 wraps slot 57 and binds the added record to a free team-"a" scene player with the engine's
- * own Bind (exe+0xD1F260: record+0x250 = scene player, scene player number = record number, notifications). */
-typedef void *(*BindFn)(uint8_t *rec, uint8_t *scene_player, uint8_t flag);
-typedef void *(*Slot57Fn)(uint8_t *game);
-static Slot57Fn f_bind57;
-static BindFn   f_bind;
-static uint8_t **g_scene_begin;             /* &begin pointer of the scene player list (end pointer follows) */
-static const uint8_t *g_sym_a, *g_sym_b;
-static void   **g_slot57[4];
-static int      g_nslot57;
-static const uint32_t o_bound = 0x250, o_sp_team = 0xE8;
-/* 0.6.2: a player's identity inside its team is (team Tag, slot index): record +0x248, scene player +0x148 (the engine's
- * generic binder exe+0xD3AE90 pairs them by exactly that, and exe+0xD3DF40 finds a record by (team, slot)).  The
- * defender code leaves +0x248 = 0, so a second record made by it collides with the human's slot 0: our record gets the
- * first slot index no team-mate uses, and is bound to the team-a scene player carrying that slot. */
-static const uint32_t o_slot = 0x248, o_sp_slot = 0x148;
-static const char *g_mate_why;
 
+/* ---------------------------------------------------------------- the player records (for Owner=human)
+ * eGame::Start -> vtable slot 54 "SetupPlayers"; the campaign classes override it (exe+0x434120): defender = CreateDefenderPlayer
+ * (exe+0x436F10), then eGame::SetupDiplomacy (exe+0xD2B940), whose first instructions read the player vector  mov rax,[rcx+disp].
+ * That disp is the records vector (begin, end) on the game object; a record: +4 number, +8 name std::string, +0x28 team Tag
+ * (0x60 bytes: id +0, text +0x40), +0x1E1 bot byte. */
 static const char SIG_ADDDEF[] =
     "40 53 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B CB 48 89 83 ?? ?? ?? ?? 48 83 C4 20 5B E9";
-static const char SIG_BUDGET[] = "4C 8B DC 57 41 56 48 81 EC ?? ?? ?? ?? 80 BA ?? ?? 00 00 00";
 static const char SIG_SETUP[]  = "40 57 41 54 41 56 41 57 48 83 EC 68 48 8B 81 ?? ?? ?? ??";
+static uint32_t  o_players;                 /* 0 = layout not found: Owner=human falls back to 2 */
+static const uint32_t o_num = 4, o_name = 8, o_team = 0x28, o_bot = 0x1E1;
+static const char *g_layout_why;
+static uint8_t  *g_game;                    /* the game object of the running battle (the builder's first argument) */
 
-static const char *find_mate(void)
+static const char *find_layout(void)
 {
-    f_adddef = NULL; f_createdef = NULL; f_setupdipl = NULL; f_budget = NULL; g_nslot54 = g_nslot16 = 0;
-    if (!g_rdata.p) get_more_sections();
+    o_players = 0;
     uint8_t *p = NULL;
     int n = pat_find(SIG_ADDDEF, g_text.p, g_text.n, &p);
     if (n != 1) return n ? "campaign SetupPlayers override ambiguous" : "campaign SetupPlayers override not found";
-    uint8_t *cd = rel32(p + 9, 5), *sd = rel32(p + 29, 5);
-    if (!in_text(cd) || !in_text(sd)) return "SetupPlayers: targets out of .text";
+    uint8_t *sd = rel32(p + 29, 5);
+    if (!in_text(sd)) return "SetupPlayers: SetupDiplomacy out of .text";
     Pat su; pat_parse(&su, SIG_SETUP);
     if (!pat_at(&su, sd)) return "eGame::SetupDiplomacy entry not recognised";
-    o_def = *(uint32_t *)(p + 20);
-    o_players = *(uint32_t *)(sd + 15);
-    if (o_def < 0x100 || o_def > 0x2000 || o_players < 0x40 || o_players > 0x1000) return "SetupPlayers: offsets out of range";
-    /* the vtable slots: every qword in .rdata holding the override's address */
-    /* (an image mapped from the file, as in the offline test, still holds the unrelocated addresses: preferred base) */
-    IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(g_base + ((IMAGE_DOS_HEADER *)g_base)->e_lfanew);
-    uintptr_t want = (uintptr_t)p, want_pref = (uintptr_t)p - (uintptr_t)g_base + (uintptr_t)nt->OptionalHeader.ImageBase;
-    for (size_t i = 0; i + 8 <= g_rdata.n && g_nslot54 < 4; i += 8) {
-        uintptr_t v = *(uintptr_t *)(g_rdata.p + i);
-        if (v == want || v == want_pref) g_slot54[g_nslot54++] = (void **)(g_rdata.p + i);
-    }
-    uintptr_t delta = (uintptr_t)g_base - (uintptr_t)nt->OptionalHeader.ImageBase;   /* 0 in the running game */
-    if (g_nslot54 < 1) return "SetupPlayers override not in any vtable";
-    /* slot 16 of the same vtables (slot 54 - 38 entries): the bot budget override */
-    Pat bu; pat_parse(&bu, SIG_BUDGET);
-    for (int i = 0; i < g_nslot54; i++) {
-        void **s16 = g_slot54[i] - 38;
-        uint8_t *fn = (uint8_t *)*s16;
-        if (!in_text(fn)) fn += delta;                     /* unrelocated image */
-        if (!in_sec(&g_rdata, s16) || !in_text(fn) || !pat_at(&bu, fn)) { g_nslot16 = 0; break; }
-        if (i && *s16 != *g_slot16[0]) { g_nslot16 = 0; break; }
-        if (!i) f_budget = (BudgetFn)fn;
-        g_slot16[g_nslot16++] = s16;
-    }
-    {   /* lea rcx,[r12+28h] ; lea rdx,[rbp-39h] ; call <assign>  inside CreateDefenderPlayer */
-        uint8_t *q = NULL;
-        if (pat_find("49 8D 4C 24 28 48 8D 55 ?? E8", cd, 0x400, &q) != 1) return "team assign call not found in CreateDefenderPlayer";
-        uint8_t *as = rel32(q + 9, 5);
-        Pat ap; pat_parse(&ap, "48 89 5C 24 08 57 48 83 EC 20 48 8B FA 48 8B D9 48 3B CA");
-        if (!in_text(as) || !pat_at(&ap, as)) return "interned string assign not recognised";
-        f_symassign = (SymAssignFn)as;
-    }
-    {   /* slot 57 = slot 54 + 3 in the same vtables */
-        g_nslot57 = 0; f_bind57 = NULL; f_bind = NULL; g_scene_begin = NULL; g_sym_a = g_sym_b = NULL;
-        Pat b57; pat_parse(&b57, "48 8B C4 55 56 48 8B EC 48 83 EC 68 FF 81");
-        for (int i = 0; i < g_nslot54; i++) {
-            void **s57 = g_slot54[i] + 3;
-            uint8_t *fn = (uint8_t *)*s57;
-            if (!in_text(fn)) fn += delta;
-            if (!in_sec(&g_rdata, s57) || !in_text(fn) || !pat_at(&b57, fn)) return "campaign BindPlayers (slot 57) not recognised";
-            if (i && *s57 != *g_slot57[0]) return "BindPlayers differs between the campaign vtables";
-            g_slot57[g_nslot57++] = s57;
-            if (!i) f_bind57 = (Slot57Fn)fn;
-        }
-        uint8_t *fn = (uint8_t *)f_bind57, *q = NULL;
-        if (pat_find("48 8B 1D ?? ?? ?? ??", fn, 0x100, &q) < 1) return "BindPlayers: scene player list not found";
-        g_scene_begin = (uint8_t **)rel32(q, 7);
-        if (pat_find("4C 8D 2D ?? ?? ?? ??", fn, 0x40, &q) < 1) return "BindPlayers: team a string not found";
-        g_sym_a = rel32(q, 7);
-        if (pat_find("48 8D 3D ?? ?? ?? ??", fn, 0x40, &q) < 1) return "BindPlayers: team b string not found";
-        g_sym_b = rel32(q, 7);
-        Pat bp; pat_parse(&bp, "40 53 56 48 83 EC 38 48 8B F1");
-        for (uint8_t *c = fn; c < fn + 0x400 && !f_bind; c++)
-            if (c[0] == 0xE8) { uint8_t *t = rel32(c, 5); if (in_text(t) && pat_at(&bp, t)) f_bind = (BindFn)t; }
-        if (!f_bind) return "BindPlayers: Bind(record, scene player) call not found";
-        if (!in_sec(&g_data, (uint8_t *)g_scene_begin) || !in_sec(&g_data, g_sym_a) || !in_sec(&g_data, g_sym_b)) return "BindPlayers: globals out of .data";
-    }
-    f_adddef = p; f_createdef = (CreateDefFn)cd; f_setupdipl = (SetupFn)sd;
-    if (!g_nslot16) f_budget = NULL;
+    uint32_t off = *(uint32_t *)(sd + 15);
+    if (off < 0x40 || off > 0x1000) return "SetupDiplomacy: player vector offset out of range";
+    o_players = off;
     return NULL;
 }
-
-/* MSVC std::string: buffer (or pointer when cap > 15) +0, size +0x10, cap +0x18.  Every read is checked: a record that
- * is not what the code reading promised must give a log line, not a crash. */
 #ifndef HS_TEST
 static int readable(const void *p, size_t n)
 {
@@ -473,223 +309,36 @@ static const char *ms_str(const uint8_t *s)
 }
 static int rec_ok(const uint8_t *r) { return readable(r, 0x268); }
 static const char *sym_text(const uint8_t *o) { return ms_str(o + 0x40); }
-static uint64_t    sym_id(const uint8_t *o)   { return readable(o, 8) ? *(const uint64_t *)o : 0; }
-static int         sym_eq(const uint8_t *a, const uint8_t *b) { return sym_id(a) == sym_id(b); }
-/* team-a scene slots the map offers (0 = list not readable yet) */
-static int scene_slots_of(const uint8_t *team_sym)
-{
-    if (!g_scene_begin || !team_sym) return 0;
-    uint8_t **b = (uint8_t **)g_scene_begin[0], **e = (uint8_t **)g_scene_begin[1];
-    if (!b || !e || e < b || (size_t)(e - b) > 64 || !readable(b, (size_t)(e - b) * 8)) return 0;
-    int n = 0;
-    for (uint8_t **it = b; it != e; it++) if (*it && readable(*it, 0x100) && sym_eq(*it + o_sp_team, team_sym)) n++;
-    return n;
-}
-static void rec_set(uint8_t *s, const char *v)         /* inline only; a heap buffer is left behind (a few bytes, once per battle) */
-{
-    size_t n = strlen(v); if (n > 15) n = 15;
-    memcpy(s, v, n); s[n] = 0; *(size_t *)(s + 0x10) = n; *(size_t *)(s + 0x18) = 15;
-}
 static uint8_t **players_begin(uint8_t *game) { return *(uint8_t ***)(game + o_players); }
 static uint8_t **players_end(uint8_t *game)   { return *(uint8_t ***)(game + o_players + 8); }
-static int army_allowed(const char *army)
+/* the human: the first record whose bot byte is 0 (the vector is shared session data: the same on every machine) */
+static uint8_t *find_human(uint8_t *game)
 {
-    if (!strcmp(cfg_armies, "*") || !cfg_armies[0]) return 1;
-    size_t n = strlen(army); const char *c = cfg_armies;
-    while (*c) { while (*c == ' ' || *c == ',') c++; if (!strncmp(c, army, n) && (c[n] == 0 || c[n] == ',' || c[n] == ' ')) return 1; while (*c && *c != ',') c++; }
-    return 0;
-}
-static int humans_of(uint8_t *game)
-{
-    int n = 0;
-    if (!game || !readable(game + o_players, 16)) return 0;
-    for (uint8_t **rp = players_begin(game); rp != players_end(game); rp++) if (*rp && rec_ok(*rp) && !(*rp)[o_bot]) n++;
-    return n;
-}
-/* the human (first non-bot record) and the first bot on its team */
-static uint8_t *find_human(uint8_t *game, uint8_t **mate)
-{
-    uint8_t *human = NULL; if (mate) *mate = NULL;
-    if (!game) return NULL;
+    if (!game || !o_players || !readable(game + o_players, 16)) return NULL;
     uint8_t **b = players_begin(game), **e = players_end(game);
-    if (!readable(game + o_players, 16) || !b || !e || e < b || (size_t)(e - b) > 64 || !readable(b, (size_t)(e - b) * 8)) {
+    if (!b || !e || e < b || (size_t)(e - b) > 64 || !readable(b, (size_t)(e - b) * 8)) {
         logf_("players: vector at game+0x%X unreadable (begin %p end %p)", o_players, (void *)b, (void *)e); return NULL;
     }
-    for (uint8_t **it = b; it != e; it++) if (*it && rec_ok(*it) && !(*it)[o_bot]) { human = *it; break; }
-    if (human && mate)
-        for (uint8_t **it = b; it != e; it++)
-            if (*it && rec_ok(*it) && (*it)[o_bot] && sym_eq(*it + o_team, human + o_team)) { *mate = *it; break; }
-    return human;
-}
-static void *hk_setup_players(uint8_t *game)
-{
-    g_game = game; g_swarm = NULL;
-    logf_("players: SetupPlayers on game %p", (void *)game);
-    if (cfg_log && readable(game + o_players, 16)) {
-        int i = 0;
-        for (uint8_t **it = players_begin(game); it != players_end(game) && i < 64; it++, i++)
-            if (*it && rec_ok(*it)) logf_("  before[%d]: number %u bot %u team %s army '%s' name '%s'", i, (*it)[o_num], (*it)[o_bot],
-                           sym_text(*it + o_team), sym_text(*it + o_army), ms_str(*it + o_name));
-            else logf_("  before[%d]: %p unreadable", i, (void *)*it);
-    }
-    uint8_t *def = f_createdef(game);
-    *(uint8_t **)(game + o_def) = def;
-    logf_("players: defender record %p%s", (void *)def, def && rec_ok(def) ? "" : " (unreadable!)");
-    uint8_t *mate = NULL, *human = find_human(game, &mate);
-    logf_("players: human %p mate %p", (void *)human, (void *)mate);
-    if (!cfg_create) logf_("players: CreatePlayer=0, no team-mate added");
-    else if (!human) logf_("players: no human record, no team-mate added");
-    else if (mate) logf_("players: '%s' (number %u, team %s) is already on the human's team (defence) - nothing added",
-                         ms_str(mate + o_name), mate[o_num], sym_text(mate + o_team));
-    else if (!army_allowed(sym_text(human + o_army))) logf_("players: human army '%s' not in PlayerArmies=%s - nothing added", sym_text(human + o_army), cfg_armies);
-    else if (scene_slots_of(human + o_team) && scene_slots_of(human + o_team) <= humans_of(game))
-        logf_("players: the map has %d scene slot(s) on the human's team for %d human(s) - no room for a team-mate, nothing added",
-              scene_slots_of(human + o_team), humans_of(game));
-    else {
-        uint8_t *rec = f_createdef(game);                /* a second "Defender AI", relabelled as the human's team-mate */
-        if (rec) {
-            rec_set(rec + o_name, cfg_swarm_name);
-            f_symassign(rec + o_team, human + o_team);
-            f_symassign(rec + o_army, human + o_army);
-            {   /* slot index: the first one no record of this team uses */
-                uint32_t used = 0;
-                for (uint8_t **rp = players_begin(game); rp != players_end(game); rp++)
-                    if (*rp && *rp != rec && rec_ok(*rp) && sym_eq(*rp + o_team, rec + o_team) && *(uint32_t *)(*rp + o_slot) < 32) used |= 1u << *(uint32_t *)(*rp + o_slot);
-                uint32_t sl = 0; while (sl < 32 && (used & (1u << sl))) sl++;
-                *(uint32_t *)(rec + o_slot) = sl;
-            }
-            g_swarm = rec;
-            logf_("players: team-mate '%s' added: player number %u, team %s slot %u, army %s, bot %u (defender '%s' is number %u, team %s slot %u; human slot %u)",
-                  ms_str(rec + o_name), rec[o_num], sym_text(rec + o_team), *(uint32_t *)(rec + o_slot), sym_text(rec + o_army), rec[o_bot],
-                  ms_str(def + o_name), def[o_num], sym_text(def + o_team), *(uint32_t *)(def + o_slot), *(uint32_t *)(human + o_slot));
-        }
-    }
-    if (cfg_log) {
-        int i = 0;
-        for (uint8_t **it = players_begin(game); it != players_end(game) && i < 64; it++, i++)
-            if (*it && rec_ok(*it)) logf_("  player[%d]: number %u bot %u team %s slot %u army '%s' name '%s'", i, (*it)[o_num], (*it)[o_bot],
-                           sym_text(*it + o_team), *(uint32_t *)(*it + o_slot), sym_text(*it + o_army), ms_str(*it + o_name));
-            else logf_("  player[%d]: %p unreadable", i, (void *)*it);
-    }
-    return f_setupdipl(game);
-}
-static void hk_budget(uint8_t *game, uint8_t *rec, void *r8, void *r9)
-{
-    if (rec && rec == g_swarm && !cfg_budget) { logf_("budget: skipped for the team-mate player (PlayerBudget=0)"); return; }
-    f_budget(game, rec, r8, r9);
-}
-/* the swarm owner for hfs_owner$: Owner=N fixed, else the first bot on the human's team (defence: Defender AI; attack: ours) */
-static int owner_number(uint8_t *game)
-{
-    if (cfg_owner > 0) return cfg_owner;
-    uint8_t *mate = NULL;
-    find_human(game, &mate);
-    return mate ? (int)mate[o_num] : 2;
-}
-/* a scene player's number lives in its player entity: [sp+0x18] -> entity, byte +0xDA8 (exe+0x7B5580 SetNumber) */
-static int sp_number(const uint8_t *sp)
-{
-    if (!readable(sp, 0x20)) return -1;
-    const uint8_t *ent = *(const uint8_t *const *)(sp + 0x18);
-    if (!ent || !readable(ent, 0xDB0) || !(ent[0x30] & 2)) return -1;
-    return ent[0xDA8];
-}
-static const uint8_t *rec_bound_to(uint8_t *game, const uint8_t *sp)
-{
-    for (uint8_t **rp = players_begin(game); rp != players_end(game); rp++)
-        if (*rp && rec_ok(*rp) && *(const uint8_t **)(*rp + o_bound) == sp) return *rp;
+    for (uint8_t **it = b; it != e; it++) if (*it && rec_ok(*it) && !(*it)[o_bot]) return *it;
     return NULL;
 }
-static void log_scene_players(uint8_t *game, const char *when)
+static void log_players(uint8_t *game)
 {
-    if (!cfg_log || !g_scene_begin) return;
-    uint8_t **b = (uint8_t **)g_scene_begin[0], **e = (uint8_t **)g_scene_begin[1];
+    if (!cfg_log || !game || !o_players || !readable(game + o_players, 16)) return;
+    uint8_t **b = players_begin(game), **e = players_end(game);
     if (!b || !e || e < b || (size_t)(e - b) > 64 || !readable(b, (size_t)(e - b) * 8)) return;
     int i = 0;
-    for (uint8_t **it = b; it != e; it++, i++) {
-        uint8_t *sp = *it;
-        if (!sp || !readable(sp, 0x100)) { logf_("  scene[%d] %s: unreadable", i, when); continue; }
-        const uint8_t *rec = rec_bound_to(game, sp);
-        logf_("  scene[%d] %s: team %s slot %u round %u number %d%s%s", i, when, sym_text(sp + o_sp_team), *(uint32_t *)(sp + o_sp_slot),
-              *(uint32_t *)(sp + o_sp_slot + 4), sp_number(sp), rec ? " <- record " : "", rec ? ms_str(rec + o_name) : "");
-    }
+    for (uint8_t **it = b; it != e && i < 64; it++, i++)
+        if (*it && rec_ok(*it)) logf_("  player[%d]: number %u bot %u team %s name '%s'", i, (*it)[o_num], (*it)[o_bot], sym_text(*it + o_team), ms_str(*it + o_name));
 }
-static void *hk_bind_players(uint8_t *game)
+/* the number written to OwnerVar; "why" says where it came from */
+static int owner_number(uint8_t *game, const char **why)
 {
-    void *r = f_bind57(game);
-    if (!g_scene_begin) return r;
-    log_scene_players(game, "after engine bind");
-    if (!g_swarm) return r;
-    if (*(uint8_t **)(g_swarm + o_bound)) { logf_("bind: team-mate already bound to scene player %p", *(void **)(g_swarm + o_bound)); return r; }
-    uint8_t **b = (uint8_t **)g_scene_begin[0], **e = (uint8_t **)g_scene_begin[1];
-    if (!b || !e || e < b || (size_t)(e - b) > 64 || !readable(b, (size_t)(e - b) * 8)) { logf_("bind: scene player list unreadable"); return r; }
-    /* the LAST free team-a scene player: the engine hands humans the first ones (random among them for the local one, and
-       a second human in co-op is bound later), so the far end is the slot least likely to be wanted by anyone else */
-    uint8_t *pick = NULL, *same_slot = NULL; int n_a = 0, n_bound = 0, humans = 0;
-    uint32_t want = *(uint32_t *)(g_swarm + o_slot);
-    for (uint8_t **rp = players_begin(game); rp != players_end(game); rp++) if (*rp && rec_ok(*rp) && !(*rp)[o_bot]) humans++;
-    for (uint8_t **it = b; it != e; it++) {
-        uint8_t *sp = *it;
-        if (!sp || !readable(sp, 0x100) || !sym_eq(sp + o_sp_team, g_sym_a)) continue;
-        n_a++;
-        if (rec_bound_to(game, sp)) { n_bound++; continue; }
-        pick = sp;
-        if (*(uint32_t *)(sp + o_sp_slot) == want) same_slot = sp;
-    }
-    if (same_slot) pick = same_slot;             /* the scene player that carries our slot index, as the generic binder would */
-    int free_slots = n_a - n_bound;
-    if (!pick || free_slots < humans) {   /* keep one free slot per human still to be bound */
-        logf_("bind: no team-a scene player to spare (%d on team a, %d bound, %d human(s)) - team-mate stays unbound", n_a, n_bound, humans);
-        return r;
-    }
-    f_bind(g_swarm, pick, 0);
-    logf_("bind: team-mate '%s' (number %u, slot %u) -> scene player %p (team %s slot %u%s, now number %d; %d team-a slots, %d were bound, %d human(s))",
-          ms_str(g_swarm + o_name), g_swarm[o_num], want, (void *)pick, sym_text(pick + o_sp_team), *(uint32_t *)(pick + o_sp_slot),
-          same_slot ? " = ours" : " (no slot match, last free)", sp_number(pick), n_a, n_bound, humans);
-    return r;
-}
-static int site_write(uint8_t *at, const void *bytes, size_t n);
-static const char *patch_vtables(void)
-{
-    static void *h57 = (void *)hk_bind_players;
-    for (int i = 0; i < g_nslot57; i++) if (!site_write((uint8_t *)g_slot57[i], &h57, 8)) return "campaign vtable (bind) not writable";
-    static void *h54 = (void *)hk_setup_players, *h16 = (void *)hk_budget;
-    for (int i = 0; i < g_nslot54; i++) if (!site_write((uint8_t *)g_slot54[i], &h54, 8)) return "campaign vtable not writable";
-    if (!cfg_budget) for (int i = 0; i < g_nslot16; i++) if (!site_write((uint8_t *)g_slot16[i], &h16, 8)) return "campaign vtable (budget) not writable";
-    return NULL;
-}
-
-static int printable(const uint8_t *p, size_t n)
-{
-    size_t k = 0;
-    while (k < n && p[k] >= 0x20 && p[k] < 0x7F) k++;
-    return (int)k;
-}
-/* one block per existing player number: the bot byte, every readable text of 3+ chars inside the object (names, army,
- * team), and the first 0x240 bytes as hex, so the team field can be told apart offline by comparing the players */
-static void probe_players(void)
-{
-    if (!f_getplayer || !g_gameslot || !*g_gameslot) { logf_("  probe: no player table (%s)", f_getplayer ? "no game" : "finder off"); return; }
-    void *game = *g_gameslot;
-    for (uint8_t n = 0; n < 18; n++) {
-        uint8_t *pl = (uint8_t *)f_getplayer(game, &n);
-        if (!pl) continue;
-        char hex[0x240 * 2 + 1], txt[512]; size_t ht = 0, tt = 0;
-        for (size_t i = 0; i < 0x240; i++) ht += (size_t)snprintf(hex + ht, sizeof hex - ht, "%02X", pl[i]);
-        for (size_t i = 0; i < 0x240 && tt < sizeof txt - 40;) {
-            int k = printable(pl + i, 0x240 - i);
-            if (k >= 3) { tt += (size_t)snprintf(txt + tt, sizeof txt - tt, " +%zX:\"%.*s\"", i, k > 32 ? 32 : k, (const char *)pl + i); i += (size_t)k; }
-            else i++;
-        }
-        /* MsString members: an inline or heap std::string whose size/cap pair looks right */
-        for (size_t i = 8; i + 32 <= 0x240 && tt < sizeof txt - 48; i += 8) {
-            const MsString *ms = (const MsString *)(pl + i);
-            if (ms->size >= 1 && ms->size <= 40 && ms->cap > 15 && ms->cap < 0x100 && ms->cap >= ms->size && ms->u.ptr && printable((const uint8_t *)ms->u.ptr, ms->size) == (int)ms->size)
-                tt += (size_t)snprintf(txt + tt, sizeof txt - tt, " +%zX:str\"%.*s\"", i, (int)ms->size, ms->u.ptr);
-        }
-        logf_("  player %u: object %p | number byte +4 = %u | bot byte +0x%X = %u | texts:%s", n, (void *)pl, pl[4], o_bot, pl[o_bot], tt ? txt : " none");
-        logf_("    hex %s", hex);
-    }
+    if (cfg_owner > 0) { *why = "ini Owner"; return cfg_owner; }
+    uint8_t *human = find_human(game);
+    if (human) { *why = "the human player himself"; return (int)human[o_num]; }
+    *why = o_players ? "no human record found: the triggers' default" : "record layout not found: the triggers' default";
+    return 2;
 }
 
 static const char *find_all(uint8_t *base)
@@ -705,8 +354,7 @@ static const char *find_all(uint8_t *base)
     const char *err = find_research();
     if (err) return err;
     f_men = (MenFn)men; f_getvar = (GetVarFn)p; f_setvar = (SetVarFn)q;
-    g_probe_why = find_players();
-    g_mate_why = find_mate();
+    g_layout_why = find_layout();           /* optional: without it Owner=human writes 2 */
     return NULL;
 }
 
@@ -766,6 +414,7 @@ static int level_of(void)
 }
 static int cp_of(int lvl) { return lvl > 0 && lvl <= cfg_nlevel ? cfg_cp[lvl - 1] : 0; }
 
+
 static int g_battles;
 static void *hk_men(uint8_t *game, uint8_t *out, uint8_t *tag)
 {
@@ -776,14 +425,10 @@ static void *hk_men(uint8_t *game, uint8_t *out, uint8_t *tag)
     int lvl = level_of(), cp = cp_of(lvl);
     var_set(cfg_var, lvl);
     if (cfg_cpvar[0]) var_set(cfg_cpvar, cp);
-    int owner = cfg_owner >= 0 ? owner_number(g_game ? g_game : (g_gameslot ? (uint8_t *)*g_gameslot : NULL)) : 0;
+    if (game && readable(game, 0x480)) g_game = game;
+    const char *why = "";
+    int owner = cfg_owner != -1 ? owner_number(g_game, &why) : 0;
     if (cfg_ownervar[0] && owner > 0) var_set(cfg_ownervar, owner);
-    if (g_swarm && g_battles <= 2) {
-        const uint8_t *sp = *(const uint8_t **)(g_swarm + o_bound);
-        if (!sp) logf_("  team-mate record is not bound to a scene player (units given to it will land on a map default slot)");
-        else if (sp_number(sp) != g_swarm[o_num]) logf_("  WARNING: the team-mate's scene player now carries number %d, record is %u (slot taken by a later bind?)", sp_number(sp), g_swarm[o_num]);
-        if (g_battles == 1) log_scene_players(g_game, "at deploy");
-    }
     if (cfg_log) {
         char nodes[MAX_LEVEL * 64]; size_t n = 0;
         for (int i = 0; i < cfg_nlevel; i++)
@@ -792,8 +437,8 @@ static void *hk_men(uint8_t *game, uint8_t *out, uint8_t *tag)
         logf_("builder call %d: research entries read: %d | %s -> level %d (cp %d) -> %s=%d%s%s=%d (read back %d)",
               g_battles, read, nodes, lvl, cp, cfg_var, lvl, cfg_cpvar[0] ? " " : "", cfg_cpvar[0] ? cfg_cpvar : "",
               cfg_cpvar[0] ? cp : 0, var_get(cfg_var));
-        if (cfg_ownervar[0] && owner > 0) logf_("  swarm owner: %s=%d (%s)", cfg_ownervar, owner, cfg_owner > 0 ? "ini Owner" : g_swarm ? "the team-mate player added" : "first bot on the human's team");
-        if (cfg_probe && g_battles <= 6) probe_players();
+        if (cfg_ownervar[0] && owner > 0) logf_("  swarm owner: %s=%d (%s)", cfg_ownervar, owner, why);
+        if (g_battles == 1) log_players(g_game);
     }
     return r;
 }
@@ -853,6 +498,7 @@ static const char *patch_site(void)
     if (!site_write(men, patch, HOOK_LEN)) { orig_men = NULL; return "builder entry not writable"; }
     return NULL;
 }
+/* the same for the lobby's FillBots (0.7): its first 15 bytes move to a trampoline at +0x80 of a page of their own */
 
 #ifndef HS_TEST
 static void install(void)
@@ -861,20 +507,16 @@ static void install(void)
     if (err) { logf_("[GEM HiveSwarm %s] NOT installed: %s", HS_VERSION, err); return; }
     if (!cfg_enabled) { logf_("[GEM HiveSwarm %s] Enabled=0: not installed", HS_VERSION); return; }
     if ((err = patch_site())) { logf_("[GEM HiveSwarm %s] NOT installed: %s", HS_VERSION, err); return; }
-    if (!g_mate_why && (err = patch_vtables())) g_mate_why = err;
     char nodes[MAX_LEVEL * 56]; size_t n = 0;
     for (int i = 0; i < cfg_nlevel; i++) n += (size_t)snprintf(nodes + n, sizeof nodes - n, "%s%s:%d", i ? "," : "", cfg_node[i], cfg_cp[i]);
     logf_("[GEM HiveSwarm %s] installed | men pool builder exe+0x%llX hooked at its entry (trampoline %p) | "
           "GetVar exe+0x%llX SetVar exe+0x%llX | research getter exe+0x%llX | Var=%s CpVar=%s Mode=%s FirstIsFree=%d Log=%d | levels %s",
           HS_VERSION, OFF(f_men), (void *)orig_men, OFF(f_getvar), OFF(f_setvar), OFF(f_research),
           cfg_var, cfg_cpvar[0] ? cfg_cpvar : "none", cfg_highest ? "highest" : "count", cfg_first_free, cfg_log, nodes);
-    if (cfg_probe) logf_("[GEM HiveSwarm %s] player probe: %s", HS_VERSION, g_probe_why ? g_probe_why : "on (GetPlayerByNumber found, logged at the first 6 builder calls)");
-    if (g_mate_why) logf_("[GEM HiveSwarm %s] team-mate player: OFF (%s)", HS_VERSION, g_mate_why);
-    else logf_("[GEM HiveSwarm %s] team-mate player: on | SetupPlayers override exe+0x%llX in %d vtable slot(s) -> hooked | CreateDefenderPlayer exe+0x%llX "
-               "SetupDiplomacy exe+0x%llX string assign exe+0x%llX BindPlayers exe+0x%llX Bind exe+0x%llX | defender ptr +0x%X players +0x%X | budget override %s | CreatePlayer=%d PlayerBudget=%d PlayerName=%s PlayerArmies=%s Owner=%s",
-               HS_VERSION, OFF(f_adddef), g_nslot54, OFF(f_createdef), OFF(f_setupdipl), OFF(f_symassign), OFF(f_bind57), OFF(f_bind), o_def, o_players,
-               f_budget ? "hooked" : "not found (budget not skipped)", cfg_create, cfg_budget, cfg_swarm_name, cfg_armies,
-               cfg_owner > 0 ? "fixed" : cfg_owner ? "none" : "auto");
+    if (cfg_owner == -1 || !cfg_ownervar[0]) logf_("[GEM HiveSwarm %s] swarm owner: not written (the triggers use player 2)", HS_VERSION);
+    else if (cfg_owner > 0) logf_("[GEM HiveSwarm %s] swarm owner: %s=%d (ini Owner)", HS_VERSION, cfg_ownervar, cfg_owner);
+    else if (g_layout_why) logf_("[GEM HiveSwarm %s] swarm owner: Owner=human but the player records were not found (%s): %s=2", HS_VERSION, g_layout_why, cfg_ownervar);
+    else logf_("[GEM HiveSwarm %s] swarm owner: Owner=human -> %s = the human's own player number (records at game+0x%X: number +4, bot +0x1E1)", HS_VERSION, cfg_ownervar, o_players);
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
@@ -899,9 +541,9 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID res)
 }
 #else
 /* ---------------------------------------------------------------- offline test */
-/* hs_test                       the level rule on a fake research map and fake mission vars
-   hs_test <exe> [none]          the finder on that exe, mapped from the file ("none" = must find nothing),
-                                 then the call-site patch on the mapped image */
+/* hs_test                       the level rule on a fake research map and fake mission vars, the owner rule on fake records
+   hs_test <exe> [none]          the finders on that exe, mapped from the file ("none" = must find nothing),
+                                 then the entry hook on the mapped image */
 #define NR 16
 static __attribute__((aligned(16))) uint8_t t_rhead[0x78], t_rnode[NR][0x78], t_robj[0x40];
 static char t_rname[NR][48];
@@ -971,24 +613,16 @@ static uint8_t *map_file(const char *path)
     return base;
 }
 
-/* fake engine for the SetupPlayers hook test (records as the engine lays them out) */
-static uint8_t th_game[0x600], th_recs[8][0x268], *th_vec[8]; static int th_nrec, th_def_calls, th_dipl_calls, th_budget_calls;
-static uint64_t T_A = 0xA11, T_B = 0xB22, ARMY_TYR = 0x7171, ARMY_GER = 0x6e6e;
+
+/* fake records as the engine lays them out (number +4, name +8 std::string, team Tag +0x28, bot +0x1E1) */
+static uint8_t th_game[0x600], th_recs[8][0x268], *th_vec[8]; static int th_nrec;
 static void sym_mk(uint8_t *o, uint64_t id, const char *txt) { memset(o, 0, 0x60); *(uint64_t *)o = id; strcpy((char *)o + 0x40, txt); *(size_t *)(o + 0x50) = strlen(txt); *(size_t *)(o + 0x58) = 15; }
-static uint8_t *rec_mk(uint8_t num, int bot, const char *name, uint64_t team, const char *tt, uint64_t army, const char *at)
+static void rec_mk(uint8_t num, int bot, const char *name, uint64_t team, const char *tt)
 {
     uint8_t *r = th_recs[th_nrec]; memset(r, 0, 0x268); r[4] = num; strcpy((char *)r + 8, name); *(size_t *)(r + 0x18) = strlen(name); *(size_t *)(r + 0x20) = 15;
-    sym_mk(r + 0x28, team, tt); sym_mk(r + 0xE8, army, at); r[0x1E1] = (uint8_t)bot; th_vec[th_nrec++] = r;
-    *(uint8_t ***)(th_game + 0x160) = th_vec; *(uint8_t ***)(th_game + 0x168) = th_vec + th_nrec; return r;
+    sym_mk(r + 0x28, team, tt); r[0x1E1] = (uint8_t)bot; th_vec[th_nrec++] = r;
+    *(uint8_t ***)(th_game + 0x160) = th_vec; *(uint8_t ***)(th_game + 0x168) = th_vec + th_nrec;
 }
-static uint8_t *t_createdef(uint8_t *g)   /* the defending side is team T_B / ger */
-{
-    (void)g; th_def_calls++; uint8_t used[20] = {0}; for (int i = 0; i < th_nrec; i++) used[th_vec[i][4]] = 1; uint8_t n = 1; while (used[n]) n++;
-    return rec_mk(n, 1, "Defender AI", T_B, T_B == T_A ? "a" : "b", ARMY_GER, "ger");
-}
-static void *t_dipl(uint8_t *g) { (void)g; th_dipl_calls++; return NULL; }
-static void *t_assign(uint8_t *d, const uint8_t *src) { memcpy(d, src, 0x60); return d; }
-static void t_budget(uint8_t *g, uint8_t *r, void *a, void *b) { (void)g; (void)r; (void)a; (void)b; th_budget_calls++; }
 
 int main(int argc, char **argv)
 {
@@ -1004,19 +638,8 @@ int main(int argc, char **argv)
         if (err) { printf("%s: FAIL %s\n", argv[1], err); return 1; }
         printf("%s:\n  men pool builder exe+0x%llX | GetVar exe+0x%llX SetVar exe+0x%llX | research getter exe+0x%llX\n",
                argv[1], OFF(f_men), OFF(f_getvar), OFF(f_setvar), OFF(f_research));
-        if (g_mate_why) printf("  team-mate player: FAIL %s\n", g_mate_why);
-        else {
-            printf("  team-mate player: SetupPlayers override exe+0x%llX in %d vtable slot(s) | CreateDefenderPlayer exe+0x%llX SetupDiplomacy exe+0x%llX | "
-                   "defender ptr +0x%X players +0x%X | budget override %s (exe+0x%llX, %d slot(s))\n",
-                   OFF(f_adddef), g_nslot54, OFF(f_createdef), OFF(f_setupdipl), o_def, o_players,
-                   f_budget ? "found" : "NOT found", f_budget ? OFF(f_budget) : 0ULL, g_nslot16);
-            printf("  bind: BindPlayers exe+0x%llX (%d slot(s)) Bind exe+0x%llX | scene list exe+0x%llX team a exe+0x%llX team b exe+0x%llX\n",
-                   OFF(f_bind57), g_nslot57, OFF(f_bind), OFF(g_scene_begin), OFF(g_sym_a), OFF(g_sym_b));
-            const char *pe = patch_vtables();
-            int pok = !pe && *g_slot54[0] == (void *)hk_setup_players && (!g_nslot16 || *g_slot16[0] == (void *)hk_budget) && *g_slot57[0] == (void *)hk_bind_players;
-            printf("  vtable patch: %s  %s\n", pe ? pe : "written", pok ? "OK" : "FAIL");
-            if (!pok) bad = 1;
-        }
+        if (g_layout_why) { printf("  player records: FAIL %s\n", g_layout_why); bad = 1; }
+        else printf("  player records: vector at game+0x%X (number +4, team +0x28, bot +0x1E1)  OK\n", o_players);
         uint8_t *men = (uint8_t *)f_men, before[HOOK_LEN]; memcpy(before, men, HOOK_LEN);
         /* DefDoctrine's call site must still point at the builder's address (it calls through our new entry) */
         uint8_t *site = NULL; int sites = 0;
@@ -1081,36 +704,34 @@ int main(int argc, char **argv)
     parse_nodes(" prog_a, prog_b ,prog_c"); parse_cp("10, 20,30");
     { int ok = cfg_nlevel == 3 && !strcmp(cfg_node[1], "prog_b") && cfg_cp[2] == 30 && cfg_cp[3] == 0;
       printf("  %-56s %d levels, node[1]=%s cp=%d,%d,%d  %s\n", "ini: Nodes / Cp parsing", cfg_nlevel, cfg_node[1], cfg_cp[0], cfg_cp[1], cfg_cp[2], ok ? "OK" : "FAIL"); if (!ok) bad = 1; }
-    /* ---- the SetupPlayers hook on a fake game: records as the engine lays them out (number +4, name +8 std::string,
-       team +0x28 / army +0xE8 interned strings: id +0, text +0x40, size +0x50, cap +0x58, bot +0x1E1) */
+    /* ---- Owner on fake records: attack layout (enemy bot 1 / b, human 2 / a, defender 3 / b) and a co-op layout */
     {
-        f_createdef = t_createdef; f_setupdipl = t_dipl; f_symassign = t_assign; f_budget = t_budget;
-        o_def = 0x460; o_players = 0x160; cfg_create = 1; cfg_budget = 0; cfg_owner = 0; strcpy(cfg_armies, "tyr"); strcpy(cfg_swarm_name, "Hive Fleet");
-        /* attack: enemy bot (1, team b, ger), human (2, team a, tyr) -> defender 3 (b), Hive Fleet 4 (a, tyr), owner 4 */
-        th_nrec = 0; th_def_calls = th_dipl_calls = th_budget_calls = 0;
-        rec_mk(1, 1, "AI: Average", T_B, "b", ARMY_GER, "ger"); rec_mk(2, 0, "guga", T_A, "a", ARMY_TYR, "tyr");
-        hk_setup_players(th_game);
-        uint8_t *sw = g_swarm;
-        int ok = sw && th_nrec == 4 && th_def_calls == 2 && th_dipl_calls == 1 && sw[4] == 4 && sw[0x1E1] == 1 && *(uint64_t *)(sw + 0x28) == T_A
-                 && *(uint32_t *)(sw + 0x248) == 1
-                 && !strcmp((char *)sw + 8, "Hive Fleet") && !strcmp(sym_text(sw + 0x28), "a") && *(uint64_t *)(sw + 0xE8) == ARMY_TYR
-                 && *(uint8_t **)(th_game + 0x460) == th_vec[2] && !strcmp((char *)th_vec[2] + 8, "Defender AI") && owner_number(th_game) == 4;
-        hk_budget(th_game, sw, NULL, NULL); hk_budget(th_game, th_vec[0], NULL, NULL);
-        ok = ok && th_budget_calls == 1;
-        printf("  %-56s %s\n", "hook, attack: Hive Fleet 4 on team a, owner 4, no budget", ok ? "OK" : "FAIL"); if (!ok) bad = 1;
-        /* defence: human (1, team a, tyr), enemy bot (2, team b) and the defender lands on team a -> nothing added, owner = defender */
-        th_nrec = 0; th_def_calls = th_dipl_calls = 0; g_swarm = NULL; T_B = T_A;   /* defending side = the human's team */
-        rec_mk(1, 0, "guga", T_A, "a", ARMY_TYR, "tyr"); rec_mk(2, 1, "AI: Average", 0xB22, "b", ARMY_GER, "ger");
-        hk_setup_players(th_game);
-        ok = !g_swarm && th_nrec == 3 && th_def_calls == 1 && th_dipl_calls == 1 && owner_number(th_game) == 3;
-        printf("  %-56s %s\n", "hook, defence: nothing added, owner = Defender AI (3)", ok ? "OK" : "FAIL"); if (!ok) bad = 1;
-        /* another army: nothing added, owner falls back to 2 */
-        th_nrec = 0; th_def_calls = 0; g_swarm = NULL; T_B = 0xB22;
-        rec_mk(1, 1, "AI", T_B, "b", ARMY_GER, "ger"); rec_mk(2, 0, "guga", T_A, "a", ARMY_GER, "ger");
-        hk_setup_players(th_game);
-        ok = !g_swarm && th_nrec == 3 && owner_number(th_game) == 2;
-        printf("  %-56s %s\n", "hook, human army ger: nothing added, owner 2", ok ? "OK" : "FAIL"); if (!ok) bad = 1;
-        cfg_log = 1;
+        o_players = 0x160; cfg_owner = -2; const char *why = "";
+        th_nrec = 0; rec_mk(1, 1, "AI: Average", 0xB22, "b"); rec_mk(2, 0, "guga", 0xA11, "a"); rec_mk(3, 1, "Defender AI", 0xB22, "b");
+        int ok = owner_number(th_game, &why) == 2 && !strcmp(why, "the human player himself");
+        printf("  %-56s %s\n", "Owner=human, attack: the human's number (2)", ok ? "OK" : "FAIL"); if (!ok) bad = 1;
+        th_nrec = 0; rec_mk(3, 1, "Defender AI", 0xA11, "a"); rec_mk(5, 0, "guga", 0xA11, "a"); rec_mk(1, 1, "AI", 0xB22, "b"); rec_mk(4, 0, "alex", 0xA11, "a");
+        ok = owner_number(th_game, &why) == 5;
+        printf("  %-56s %s\n", "Owner=human, defence co-op: first human record (5)", ok ? "OK" : "FAIL"); if (!ok) bad = 1;
+        cfg_owner = 7; ok = owner_number(th_game, &why) == 7 && !strcmp(why, "ini Owner");
+        printf("  %-56s %s\n", "Owner=7: fixed", ok ? "OK" : "FAIL"); if (!ok) bad = 1;
+        cfg_owner = -2; th_nrec = 0; rec_mk(1, 1, "AI", 0xB22, "b");
+        ok = owner_number(th_game, &why) == 2 && strstr(why, "no human record");
+        printf("  %-56s %s\n", "Owner=human, no human record: 2", ok ? "OK" : "FAIL"); if (!ok) bad = 1;
+        o_players = 0; ok = owner_number(th_game, &why) == 2 && strstr(why, "layout");
+        printf("  %-56s %s\n", "Owner=human, layout not found: 2", ok ? "OK" : "FAIL"); if (!ok) bad = 1;
+        /* through the hook: hfs_owner written from the builder's game argument */
+        o_players = 0x160; th_nrec = 0; rec_mk(1, 1, "AI", 0xB22, "b"); rec_mk(6, 0, "guga", 0xA11, "a");
+        parse_nodes("prog_hfs_1,prog_hfs_2,prog_hfs_3,prog_hfs_4"); parse_cp("25,50,75,100");
+        t_res_reset(); t_res_add("prog_hfs_1", 1); t_nvar = 0; t_calls = 0; g_game = NULL;
+        hk_men(th_game, NULL, NULL);
+        ok = t_getvar(NULL, &(MsString){ .u.buf = "hfs_owner", .size = 9, .cap = 15 }) == 6 && t_getvar(NULL, &(MsString){ .u.buf = "hfs_level", .size = 9, .cap = 15 }) == 1;
+        printf("  %-56s %s\n", "hook: hfs_owner=6 and hfs_level=1 from the game argument", ok ? "OK" : "FAIL"); if (!ok) bad = 1;
+        /* Owner=none: not written */
+        cfg_owner = -1; t_nvar = 0; hk_men(th_game, NULL, NULL);
+        ok = t_nvar == 2 && t_getvar(NULL, &(MsString){ .u.buf = "hfs_owner", .size = 9, .cap = 15 }) == 0;
+        printf("  %-56s %s\n", "Owner=none: hfs_owner not written", ok ? "OK" : "FAIL"); if (!ok) bad = 1;
+        cfg_owner = -2;
     }
     printf(bad ? "RULES: FAIL\n" : "RULES: ALL OK\n");
     return bad;

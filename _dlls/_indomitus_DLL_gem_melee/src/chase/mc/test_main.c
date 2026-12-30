@@ -32,6 +32,7 @@ int main(int argc, char **argv)
     ok &= find_run_mode();
     ok &= find_hold();
     ok &= find_entity_tags();                                           /* 0.5.4 */
+    ok &= find_follow();                                                /* gem_melee 0.1.59-g2 */
     printf("smooth re-path helper: %s\n", g_finishSub ? "found" : "not found");
     printf(ok ? "ALL FOUND\n" : "FAILED\n");
     return !ok;

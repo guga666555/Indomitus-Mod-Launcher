@@ -12,6 +12,8 @@
  *           uses it and sends the result with the engine's inventory-remove and medic-heal commands]
  *   kills   small fauna are booked as infantry kills, not vehicle kills (veterancy and multiplayer tabs)
  *   vault   small fauna with props "fauna_can_vault" vault fences and low walls like soldiers  [simulation: every MP peer]
+ *   footik  units whose model has foot markers ("footik_<leg>" bones) keep their feet on sloped ground: the legs
+ *           are bent after the animation step, each foot by the ground under it          [simulation: every MP peer]
  *   diag    crash log, ui_debug tracing
  *
  * Every address is re-derived at startup from strings, RTTI and byte patterns (nothing is hard-coded
@@ -37,6 +39,8 @@
  *   fx/dcview.c      direct-control HUD rows (health; stamina only with a vitality {Stamina} block) for fauna
  *   fx/headicon.c    over-head marker icon from a def prop "icon_<name>"
  *   fx/iconheight.c  height of that marker from a def prop "iconheight_<N>" (any non-human unit)
+ *   fx/footik.c      foot IK: the unit list (eActor ctor / dtor), the hook after the animation stage, ini
+ *   fx/footik_core.c foot IK: the leg solve (no engine, no Windows; tests/footik_core_test.c)
  *   fx/crashlog.c    crash / process-exit logging
  *   fx/main.c        init sequence, DllMain
  *   fx/test_main.c   FX_TEST only: offline finder check against exe files (tests/run_offline_check.sh)
@@ -57,7 +61,7 @@
 #include <string.h>
 #include <stdarg.h>
 
-#define FX_VERSION "0.16.0"
+#define FX_VERSION "0.17.1"
 #define FX_NAME    "GEM Fauna"
 #define FX_INI     L"\\gem_fauna.ini"
 #define FX_LOG     L"\\gem_fauna.log"
@@ -79,6 +83,7 @@
 #include "fx/dcview.c"
 #include "fx/headicon.c"
 #include "fx/iconheight.c"
+#include "fx/footik.c"
 #include "fx/crashlog.c"
 #include "fx/main.c"
 #include "fx/test_main.c"

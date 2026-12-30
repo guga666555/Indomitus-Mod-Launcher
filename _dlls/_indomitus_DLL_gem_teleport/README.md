@@ -269,7 +269,7 @@ between ticks except a running order: no pair table, nothing to rebuild after a 
 ```
 {action
 	{button "portal_call"} {Key "actions/portal_call"}
-	{instructions {portal_call {gate_tag tyr_gate_ready} {max_units 10} {max_range 0} {pre_use_delay 0}}}
+	{instant {portal_call {gate_tag tyr_gate_ready} {max_units 10} {max_range 0} {pre_use_delay 0}}}   ; INSTANT: a no-target button; with {instructions} and no {target} the press never reaches the dll
 }
 ```
 

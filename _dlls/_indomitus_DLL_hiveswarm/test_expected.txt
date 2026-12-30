@@ -10,13 +10,20 @@
   empty research map                                       hfs_level=0 hfs_cp=0 (want 0 / 0)  OK
   Enabled=0: builder runs, nothing written                 vars written 0 calls 1  OK
   ini: Nodes / Cp parsing                                  3 levels, node[1]=prog_b cp=10,20,30  OK
-  hook, attack: Hive Fleet 4 on team a, owner 4, no budget OK
-  hook, defence: nothing added, owner = Defender AI (3)    OK
-  hook, human army ger: nothing added, owner 2             OK
+  Owner=human, attack: the human's number (2)              OK
+  Owner=human, defence co-op: first human record (5)       OK
+  Owner=7: fixed                                           OK
+  Owner=human, no human record: 2                          OK
+  Owner=human, layout not found: 2                         OK
+  hook: hfs_owner=6 and hfs_level=1 from the game argument OK
+  Owner=none: hfs_owner not written                        OK
 RULES: ALL OK
 /mnt/user-data/uploads/x64/call_to_arms.exe:
   men pool builder exe+0x437370 | GetVar exe+0x543520 SetVar exe+0x5435A0 | research getter exe+0xE4020
-  team-mate player: SetupPlayers override exe+0x434120 in 2 vtable slot(s) | CreateDefenderPlayer exe+0x436F10 SetupDiplomacy exe+0xD2B940 | defender ptr +0x460 players +0x160 | budget override found (exe+0x432E20, 2 slot(s))
-  bind: BindPlayers exe+0x434760 (2 slot(s)) Bind exe+0xD1F260 | scene list exe+0x14AD2C0 team a exe+0x15D43D0 team b exe+0x15D4430
-  vtable patch: written  OK
+  player records: vector at game+0x160 (number +4, team +0x28, bot +0x1E1)  OK
   entry hook: written | 1 call site(s) of the builder in .text (first exe+0x43560F) | trampoline = the 14 original bytes + jmp back: yes | second patch refused: men pool builder entry changed (patched by another dll?)  OK
+/mnt/user-data/uploads/x64/call_to_arms_server.exe:
+  men pool builder exe+0x288D50 | GetVar exe+0x35B8A0 SetVar exe+0x35B920 | research getter exe+0x28E700
+  player records: vector at game+0x160 (number +4, team +0x28, bot +0x1E1)  OK
+  entry hook: written | 1 call site(s) of the builder in .text (first exe+0x286FEF) | trampoline = the 14 original bytes + jmp back: yes | second patch refused: men pool builder entry changed (patched by another dll?)  OK
+/mnt/user-data/uploads/x64/call_to_arms_ed.exe: men pool builder not found (no conquest code in this exe, or its entry is already patched)

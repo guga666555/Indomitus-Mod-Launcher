@@ -114,6 +114,8 @@ FINAL = {
                    ("swing_trace", "0"),
                    ("swing_trace_anim_tag", "melee_sync_anm_is_playing"),
                    ("player_charge_max_m", "0"), ("player_charge_melee_only", "1"), ("player_charge_diag", "300"),
+                   ("player_charge_diag_hold", "20"), ("player_approach", "0"), ("player_approach_props", "fauna_main"),
+                   ("player_approach_range_factor", "0.85"), ("player_hunt_no_follow", "1"),
                    ("chassis_halt", "1"), ("chassis_halt_tags", "chassis_halt"),
                    ("smooth_repath", "1"), ("weapon_priority", "1"),
                    ("prop_prioritize_melee", "ai_prioritize_melee"), ("prop_prioritize_ranged", "ai_prioritize_ranged")],
@@ -286,8 +288,30 @@ ADDED = {
         "1 = a melee-only unit (no ranged weapon) charges even without the ai_prioritize_melee prop / tag (genestealers,",
         "hormagaunts). 0 = only melee-priority units, as 0.1.40 / 0.1.41. Units in ranged stance (melee_hold) never charge.",
     ]), ("player_charge_diag", [
-        "lines per process of 'player charge refused:' - a player's melee unit with a target out of reach that got no charge, and",
-        "why (hold position, its own order runs, an AI order runs, too far, ...), at most one per unit per 3 s. 0 = no such lines.",
+        "lines per mission (0.1.59-g2; was per process) of 'player charge refused:' / 'player approach refused:' - a player's unit",
+        "with a target out of reach that got no charge / approach, and why (its own order runs, an AI order runs, direct control,",
+        "hold fire, its squad leader runs a player order, too far, ...), at most one per unit and reason per 3 s. 0 = no such lines.",
+    ]), ("player_charge_diag_hold", [
+        "gem_melee 0.1.59-g2: of those, the lines for 'hold position' per mission - the common case (a unit handed to a player is on",
+        "hold); in every match of Dec 22-28 it used up the whole budget within 20 s and the free-move refusals were never seen.",
+    ]), ("player_approach", [
+        "gem_melee 0.1.59-g2 (Gustavo, Dec 28 2026: all fauna under user control stand still; ranged ones should \"freely move, if",
+        "it switches to melee priority mode, then charge\"). 1 = a player's ranged-stance unit (ranged priority / melee_hold, or no",
+        "priority and a ranged weapon) in free move with a target beyond its longest ranged weapon's range walks to weapon range of",
+        "it, as the AI does (an approach order like the charge's; it stops at the stand-off, goes again when the target leaves the",
+        "range). Hold position, direct control, hold fire, a running player order and the squad leader's running player order stop",
+        "it, like the charge. 0 (default; Gustavo, Dec 28 2026: ranged fauna are not to move on their own) = 0.1.41-g5 behaviour, only",
+        "melee-stance units move on their own.",
+    ]), ("player_approach_props", [
+        "def {props} words (comma list) that enable the player approach for a unit; empty = every vehicle-class unit (tanks too).",
+    ]), ("player_approach_range_factor", [
+        "the stand-off = the longest ranged weapon's range x this (0.1 .. 1.0).",
+    ]), ("player_hunt_no_follow", [
+        "gem_melee 0.1.59-g2: 1 = the engine's squad follow leaves a fauna squad member alone while it hunts (a player's unit in free",
+        "move that is after a target or fights one): the vehicle follow handler's IsFollower call is redirected, so the member is not",
+        "walked back to its formation slot every 0.3 s - that walk replaced the charge in the same AI order slot and pulled a member",
+        "fighting in reach away from its target. It rejoins the formation 1.5 s after it last had a target; a player order, hold",
+        "position or direct control hand it back at once. 0 = the follow is never touched.",
     ]), ("chassis_halt", [
         "gem_melee 0.1.28 (Alex, Dec 1 2026: \"vehicles doing melee actions that disable their chassis still slide forwards with",
         "inertia\"): 1 = a tracked-chassis walker (dreadnought, Knight, stalk tank) whose chassis is switched off ({chassis_work 0})",

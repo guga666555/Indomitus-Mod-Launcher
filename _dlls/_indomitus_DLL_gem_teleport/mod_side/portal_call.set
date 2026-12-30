@@ -1,4 +1,4 @@
-; GEM Teleport 0.3 SKETCH - the gate's "call the network" button (interface\action\portal_call.set, launcher-only folder)
+; GEM Teleport 0.3.1 - the gate's "call the network" button (interface\action\portal_call.set, launcher-only folder)
 ; Shown on the gate's own panel. No target: the instruction runs on the gate the button was pressed on.
 ; The panel slot comes from right_main.set / right_attack.set as for the other abilities (see ADDED LINES).
 {action
@@ -7,7 +7,7 @@
 	{item "tyr_ID_gate"}            ; a trait item of the gate entity = only gates show the button (same pattern as tyr_ID_lictor)
 	{item_in_box}
 	{button "portal_call"} {Key "actions/portal_call"}
-	{instructions
+	{instant                        ; INSTANT, not {instructions}: a no-target button runs its list on the press (like a vehicle's own ability). With {instructions} and no {target} the press never reaches the dll (seen Dec 30 2026)
 		{effect "portal_call_pressed"}    ; the engine's own instruction: {on "portal_call_pressed"} on the gate at once (sound, fx)
 		{portal_call {gate_tag tyr_gate_ready} {max_units 10} {max_range 0} {pre_use_delay 0}}
 	}

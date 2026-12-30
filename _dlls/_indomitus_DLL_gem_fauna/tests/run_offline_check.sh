@@ -12,3 +12,8 @@ for exe in "$@"; do ./out/fx_test "$exe" || exit 1; done
 CLANG_INC=$(clang -print-resource-dir)/include
 clang -fsyntax-only -target x86_64-windows-gnu -fshort-wchar -nostdinc -I tests/stub -I "$CLANG_INC" -I /usr/include -I /usr/include/x86_64-linux-gnu \
     -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Werror src/gem_fauna.c && echo "windows-target check OK (no warnings)"
+# 3. foot IK (0.17.0, 0.17.1): the leg solve, whole clips, the unit list and the entry stub on a fake engine
+gcc -O2 -Wall -Wextra -o out/footik_core_test tests/footik_core_test.c -lm && ./out/footik_core_test | tail -n 1
+gcc -O2 -Wall -Wextra -o out/footik_clip_test tests/footik_clip_test.c -lm && ./out/footik_clip_test tests/footik_clips.bin | tail -n 1
+gcc -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -I src -o out/footik_units_test tests/footik_units_test.c -lm && ./out/footik_units_test | tail -n 1
+gcc -O1 -Wall -Wextra -o out/footik_stub_test tests/footik_stub_test.c && ./out/footik_stub_test | tail -n 1

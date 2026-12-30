@@ -88,8 +88,15 @@ int chase_attach(void)                                                  /* gem_m
     g_clearLine = ini_int("hull_melee_clear_fire_line", 0);                    /* gem_melee 0.1.34-g2: 0 = a fire line the engine reports blocked stays blocked */
     g_pcMax = ini_float("player_charge_max_m", 0.0f, 0.0f, 2000.0f) * WORLD_SCALE;   /* gem_melee 0.1.41-g5: 0 = any target the unit has (0.1.40 / 0.1.41: 50 m fixed) */
     g_pcMeleeOnly = ini_int("player_charge_melee_only", 1);                   /* gem_melee 0.1.41-g5: melee-only units without the priority prop / tag charge too */
-    g_pcDiagMax = ini_int("player_charge_diag", 300);                         /* gem_melee 0.1.41-g5: refused player charges in the log (lines per process; 0 = off) */
+    g_pcDiagMax = ini_int("player_charge_diag", 300);                         /* gem_melee 0.1.41-g5: refused player charges in the log (lines per mission since 0.1.59-g2; 0 = off) */
     if (g_pcDiagMax < 0) g_pcDiagMax = 0;
+    g_pcDiagHold = ini_int("player_charge_diag_hold", 20);                    /* gem_melee 0.1.59-g2: of those, 'hold position' lines per mission (they filled the whole budget in 20 s) */
+    if (g_pcDiagHold < 0) g_pcDiagHold = 0;
+    g_pApproach = ini_int("player_approach", 0);                              /* gem_melee 0.1.59-g2: a player's ranged-stance unit in free move walks to weapon range (off by default: Gustavo, Dec 28 2026, ranged fauna are not to move on their own) */
+    ini_str("player_approach_props", "fauna_main", g_pApProps, sizeof g_pApProps);
+    g_pApProps[sizeof g_pApProps - 1] = 0;
+    g_pApFactor = ini_float("player_approach_range_factor", 0.85f, 0.1f, 1.0f);
+    g_pNoFollow = ini_int("player_hunt_no_follow", 1);                        /* gem_melee 0.1.59-g2: the squad follow leaves a hunting member alone */
     g_swingTrace = ini_int("swing_trace", 0);                                 /* gem_melee 0.1.34-g3: every melee swing of a vehicle-brain unit and what the unit did after it, in the log (nothing is changed) */
     ini_str("swing_trace_anim_tag", "melee_sync_anm_is_playing", g_swingTag, sizeof g_swingTag);
     if (g_chaseMode > 7) g_chaseMode = 2;
@@ -133,6 +140,9 @@ int chase_attach(void)                                                  /* gem_m
         if (found && g_chaseMode >= 0 && !find_run_mode()) o_modeSlot = 0;
         g_okVehicle = found && install_vehicle();
         if (!g_okVehicle) g_okPriority = g_okClose = 0;
+        if (g_okVehicle && g_okClose && g_vtCircle && find_follow()) {   /* gem_melee 0.1.59-g2 player hunt: the squad follow's IsFollower call (needs the player charge) */
+            if (!redirect_call(g_folSite, (void *)fol_wrap, (void **)&g_folOrig, "player hunt: squad follow IsFollower", (void *)g_isFollower)) { g_folOrig = NULL; logf_("player hunt: follow handler call not redirected - a member's charge is replaced by its walk back to the formation"); }
+        }
         if (g_okVehicle) logf_("vehicle melee chase            ON (re-path when the goal moves %.0f%% of the distance, %.1f..%.1f m; checked every %u ms, %u ms within %.0f m%s)",
                                g_repathFrac * 100, g_repathMin / WORLD_SCALE, g_repathMax / WORLD_SCALE, g_repathMs, g_repathMsClose, g_closeRange / WORLD_SCALE,
                                g_smooth && g_finishSub ? ", smooth" : "");

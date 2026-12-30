@@ -69,6 +69,7 @@ int main(int argc, char **argv)
     ok &= find_kill_stats();
     ok &= find_vault();
     ok &= find_fsm_weapons();
+    ok &= find_footik();                                         /* 0.17.0; it checks the two hooked prologues itself */
     {   /* 0.15.2: the two hooked entries must be relocatable (install_jmp5 refuses otherwise) */
         int a = prologue_len(g_fwAiming), r = prologue_len(g_fwRequest);
         printf("fsm weapons: AimingState prologue %d bytes, eFsm::Request prologue %d bytes%s\n", a, r, a && r ? "" : " - NOT relocatable");

@@ -23,6 +23,10 @@
      FSM, which engine callers are answered without the FSM (the real fsmweapons.c)
  12. tests\\vault_test.c (0.16.0): which fauna get the vault bit on their path query, what the engine's obstacle cost is
      handed (a copy with the borrowed profile, the real query untouched), the per-def animation cache (the real vault.c)
+ 13. tests\\footik_core_test.c, footik_clip_test.c, footik_units_test.c, footik_stub_test.c (0.17.0, 0.17.1): the foot IK
+     leg solve on the Hierophant skeleton (flat ground, slopes, lifted feet, limits), its walk and turn clips played
+     whole on slopes (tests\\footik_clips.bin: no jumps, feet on the ground), the unit list / hooks / off-ground rule
+     (the real footik.c), and the entry stub's bytes executed with integer, float and stack arguments
 usage: python -B tests\\run_offline_check_win.py <zig.exe> <old source dir or -> <exe> [<exe> ...]
 Output goes to stdout; the caller keeps it (out\\test_output.txt).
 """
@@ -174,6 +178,18 @@ def main():
     rc, t = run([vlt])
     print(t.rstrip())
     ok &= rc == 0
+    print("=== 13. foot IK tests")
+    for name, opt, extra in (("footik_core_test", "-O2", []),
+                             ("footik_clip_test", "-O2", []),
+                             ("footik_units_test", "-O1", ["-Wno-unused-parameter", "-Wno-unused-function", "-Wno-unused-variable", "-I", "src"]),
+                             ("footik_stub_test", "-O1", [])):
+        exe = os.path.join(HERE, "out", name + ".exe")
+        rc, t = run([zig, "cc", "-target", "x86_64-windows-gnu", opt, "-Wall", "-Wextra"] + extra + ["-o", exe, os.path.join("tests", name + ".c")])
+        print("%s build: exit" % name, rc, t.strip() or "")
+        ok &= rc == 0
+        rc, t = run([exe])
+        print(t.rstrip())
+        ok &= rc == 0
     for f in os.listdir(os.path.join(HERE, "out")):
         if f.endswith((".pdb", ".lib")) or f == "werror_check.dll":
             os.remove(os.path.join(HERE, "out", f))
