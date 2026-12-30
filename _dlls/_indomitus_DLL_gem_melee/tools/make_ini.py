@@ -53,7 +53,7 @@ FINAL = {
              ("Follow", "1"), ("FollowDistance", "300"),
              ("LeapTag", "tyr_lictor_tx_00"), ("LeapMinDistance", "200"), ("LeapMaxDistance", "560"), ("LeapStandOff", "20"), ("LeapLeadSeconds", "1.75"),   # gem_melee 0.1.48-g1
              ("Log", "1")],          # gem_melee 0.1.31
-    "FaunaMelee": [("Enabled", "1"), ("Prop", "fauna_main"), ("DrawExtra", "60")],   # gem_melee 0.1.32
+    "FaunaMelee": [("Enabled", "1"), ("Prop", "fauna_main"), ("DrawExtra", "0")],   # gem_melee 0.1.32; 60 -> 0 Dec 29 2026 (Alex: blades out too early)
     "Stare": [("Enabled", "1"), ("StareMs", "1000"), ("StepUnits", "32"), ("MaxSteps", "4"), ("RestMs", "4000"),
               ("BusyTags", "sc_request_tag_fight_attack"), ("Vehicles", "1"), ("VehicleStareMs", "1500"), ("ClearUnits", "14")],   # gem_melee 0.1.49
     "CloseSwitch": [("Enabled", "1"), ("Distance", "100"), ("KeepMs", "4000")],   # gem_melee 0.1.50
@@ -557,7 +557,7 @@ FAUNA_KEYS = [
     ("Enabled", ["1 = on. 0 = fauna are vehicles again (0.1.31: melee only from units in melee stance)."]),
     ("Prop", ["def prop that marks a fauna unit (the one gem_fauna.ini fauna_prop names). Needs the chase module's def finder."]),
     ("DrawExtra", ["the auto-draw sees a fauna this much farther than [AutoDraw] Distance (world units, 20 = 1 m; 60 = 3 m):",
-                   "the distance is measured to the middle of its body, and that body is wider than a man."]),
+                   "the distance is measured to the middle of its body. 60 until Dec 29 2026 (Alex: blades came out too early)."]),
 ]
 JUMP_KEYS = [
     ("Enabled", ["1 = on. 0 = no AI unit ever jumps on its own (the player's jump button is GEM Teleport's and is not touched)."]),
