@@ -118,9 +118,18 @@ static int   g_chaseAlways = 1, g_chaseMode = 2;
 static uint32_t o_chassis, o_modeSlot;                                   /* entity -> chassis; chassis vtable byte offset of SetMovementMode */
 static int   g_smooth = 1, g_logChase = 1;
 /* gem_melee 0.1.41-g5 player charge: [meleechase] player_charge_max_m (0 = any target the unit has), player_charge_melee_only,
-   player_charge_diag (lines per process; 0 = off) */
+   player_charge_diag (lines per mission since 0.1.59-g2; 0 = off) */
 static float g_pcMax = 0.0f;
 static int   g_pcMeleeOnly = 1, g_pcDiagMax = 300;
+/* gem_melee 0.1.59-g2 player hunt (Gustavo, Dec 28 2026: "all faunas [do not chase] when they are in user controlled mode";
+   ranged ones should "freely move, if it switches to melee priority mode, then charge"): [meleechase] player_approach (a
+   player's ranged-stance unit in free move walks to weapon range of its target, as the AI does), player_approach_props (def
+   props that enable it; empty = every vehicle-class unit), player_approach_range_factor (goal = longest ranged weapon's
+   range x this), player_hunt_no_follow (the squad follow leaves a hunting member alone), player_charge_diag_hold (lines per
+   mission of the 'hold position' refusal, the common and uninteresting one) */
+static int   g_pApproach = 0, g_pNoFollow = 1, g_pcDiagHold = 20;
+static float g_pApFactor = 0.85f;
+static char  g_pApProps[128] = "fauna_main";
 
 /* ------------------------------------------------------------------------------------ */
 /* helpers                                                                              */
@@ -616,11 +625,53 @@ static int find_entity_tags(void)
     return 1;
 }
 
+/* gem_melee 0.1.59-g2 player hunt: the engine's squad follow for vehicle-class members (what it does and why it is
+   redirected: see fol_wrap below the hooks). Finder: IsFollower(brain), the vehicle follow handler's call of it, and the
+   entity -> brain offset (from IsAIControlled, the test the engine's own approach runs). */
+typedef uint8_t (*IsFollowerFn)(void *brain);
+static uint8_t *g_folSite, *g_isFollower; static IsFollowerFn g_folOrig;
+static uint32_t o_brainSquad, o_squadLeader, o_entBrain;
+#define HUNT_UNITS 128
+#define HUNT_FRESH_MS 1500                                              /* a hunt stamp older than this (sim ms) has lapsed: no target seen for a while */
+static struct { const uint8_t *e; uint32_t ms; } g_hunt[HUNT_UNITS];
+static volatile LONG g_folSkipped, g_folLogged;
+static int find_follow(void)
+{
+    /* IsFollower: mov rax,[rcx+SQUAD] ; test rax,rax ; je +15 ; mov rax,[rax+LEADER] ; test rax,rax ; je +9 ; cmp rax,[rcx+38] ;
+       je +3 ; mov al,1 ; ret ; xor al,al ; ret  (one function in each of the three 1.069 exes) */
+    static const uint8_t a[] = { 0x48, 0x8B, 0x81 };
+    static const uint8_t b[] = { 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x15, 0x48, 0x8B, 0x80 };
+    static const uint8_t c[] = { 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x09, 0x48, 0x3B, 0x41, 0x38, 0x74, 0x03, 0xB0, 0x01, 0xC3, 0x32, 0xC0, 0xC3 };
+    uint8_t *fn = NULL; int n = 0;
+    for (uint8_t *p = g_text.p; (p = find_bytes(p, g_text.p + g_text.n - p - 48, a, sizeof a)); p++)
+        if (!memcmp(p + 5, b, sizeof b) && !memcmp(p + 17, c, sizeof c)) { n++; fn = p; }
+    if (n != 1) { logf_("player hunt: IsFollower not recognised (%d matches)", n); return 0; }
+    o_brainSquad = *(const uint16_t *)(fn + 3); o_squadLeader = *(const uint16_t *)(fn + 15);
+    if (o_brainSquad < 0x40 || o_brainSquad > 0x400 || (o_brainSquad & 7) || o_squadLeader < 0x10 || o_squadLeader > 0x400 || (o_squadLeader & 7)) { logf_("player hunt: IsFollower offsets odd (+0x%X / +0x%X)", o_brainSquad, o_squadLeader); o_brainSquad = o_squadLeader = 0; return 0; }
+    /* the vehicle follow handler: mov rcx,[rcx+30] ; call IsFollower ; mov r8,[rdi+30] ; test al,al ; jne  (its first call) */
+    static const uint8_t h[] = { 0x48, 0x8B, 0x49, 0x30, 0xE8 };
+    uint8_t *site = NULL; n = 0;
+    for (uint8_t *p = g_text.p; (p = find_bytes(p, g_text.p + g_text.n - p - 24, h, sizeof h)); p++)
+        if (p[9] == 0x4C && p[10] == 0x8B && p[11] == 0x47 && p[12] == 0x30 && p[13] == 0x84 && p[14] == 0xC0 && p[15] == 0x75 && rel32_target(p + 4, 5) == fn) { n++; site = p + 4; }
+    if (n != 1) { logf_("player hunt: follow handler call not recognised (%d matches)", n); o_brainSquad = o_squadLeader = 0; return 0; }
+    /* entity -> brain, from IsAIControlled(entity): mov rax,[rcx+BRAIN] ; test rax,rax ; je +C ; test byte [rax+398],3 ; jne +3 ;
+       mov al,1 ; ret ; xor al,al ; ret  (the test the engine's own approach runs on every vehicle) */
+    static const uint8_t d[] = { 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x0C, 0xF6, 0x80, 0x98, 0x03, 0x00, 0x00, 0x03, 0x75, 0x03, 0xB0, 0x01, 0xC3, 0x32, 0xC0, 0xC3 };
+    uint32_t eb = 0; n = 0;
+    for (uint8_t *p = g_text.p; (p = find_bytes(p, g_text.p + g_text.n - p - 48, a, sizeof a)); p++)
+        if (!memcmp(p + 5, d, sizeof d)) { n++; eb = *(const uint16_t *)(p + 3); }
+    if (n != 1 || eb < 0x100 || eb > 0x2000 || (eb & 7)) { logf_("player hunt: entity -> brain not recognised (%d matches)", n); o_brainSquad = o_squadLeader = 0; return 0; }
+    g_isFollower = fn; g_folSite = site; o_entBrain = eb;
+    logf_("player hunt: IsFollower exe+0x%llX (brain +0x%X -> squad, squad +0x%X -> leader), follow handler call @ exe+0x%llX, entity +0x%X -> brain",
+          EXE_OFF(fn), o_brainSquad, o_squadLeader, EXE_OFF(site), o_entBrain);
+    return 1;
+}
+
 #ifndef FX_TEST
 /* ------------------------------------------------------------------------------------ */
 /* vehicles: approach orders follow a moving target                                     */
 /* ------------------------------------------------------------------------------------ */
-typedef struct { void *order; uint8_t *ent, *brain; float cx, cy, r, reach; uint32_t next; uint8_t used, started, repath, wide; } Chase;   /* gem_melee 0.1.27: wide = an approach to a hull ring */
+typedef struct { void *order; uint8_t *ent, *brain; float cx, cy, r, reach; uint32_t next; uint8_t used, started, repath, wide, pc; uint32_t pcMs; } Chase;   /* gem_melee 0.1.27: wide = an approach to a hull ring; 0.1.59-g2: pc = a player charge / approach (1 melee, 2 ranged), pcMs = when it was given */
 #define MAX_CHASE 512
 static Chase g_ch[MAX_CHASE];
 static int g_chHigh;                                                   /* slots [0, g_chHigh) may be used */
@@ -1220,33 +1271,137 @@ static void log_no_melee(uint8_t *e)
 #define PC_UNITS 64
 static struct { const uint8_t *e; uint32_t ms; } g_pc[PC_UNITS];
 static volatile LONG g_pcLogged;
+/* gem_melee 0.1.59-g2 player hunt. The engine's squad follow for a vehicle-class squad member: every 0.3 s the squad update
+   raises brain+0x39C bit 10, the vehicle follow handler asks IsFollower(brain) (brain+SQUAD -> squad, squad+LEADER != the
+   entity) and, when the member is away from the leader (GEM Fauna: from its formation slot), puts an order list with a walk
+   back into the brain's AI order slot - the slot the player charge uses. So a member's charge was replaced by a walk back to
+   the formation within 0.3 s, and a member fighting in reach was pulled away from its target. The handler's IsFollower call
+   is redirected (fol_wrap): a unit that is hunting - a player's unit in free move with a target it goes after or fights - is
+   not a follower for it; the handler then only clears the follow flag. The leader itself was never a follower. */
+/* the squad leader of a unit that is a follower (NULL: no squad, or the unit leads it). Pointers compared / read as the engine does. */
+static uint8_t *squad_leader(const uint8_t *brain)
+{
+    if (!o_brainSquad || !brain) return NULL;
+    uint8_t *sq = *(uint8_t *const *)(brain + o_brainSquad);
+    if (!sq) return NULL;
+    uint8_t *l = *(uint8_t *const *)(sq + o_squadLeader);
+    return (l && l != *(uint8_t *const *)(brain + o_vBrainEntity)) ? l : NULL;
+}
+static int brain_user_busy(const uint8_t *b) { return (*(const uint32_t *)(b + 0x39C) & 0x1000) && *(const int32_t *)(b + 0x88) > 0; }
+/* the engine's IsManualControlled (direct control): chassis +0x18 != 0, or weaponry +0x70 bit 1 (pen and stance run the same
+   test); plus entity +0xBAA, the byte the eVS_Root tick itself tests before any approach (non-zero = no approach) */
+static int ent_manual(const uint8_t *e)
+{
+    const uint8_t *ch = o_chassis ? *(const uint8_t *const *)(e + o_chassis) : NULL, *wy = o_weaponry ? *(const uint8_t *const *)(e + o_weaponry) : NULL;
+    return (ch && *(void *const *)(ch + 0x18)) || (wy && (*(const uint32_t *)(wy + 0x70) & 2)) || e[0xBAA];
+}
+/* caller holds g_cs */
+static void hunt_mark(const uint8_t *e, uint32_t now)
+{
+    int k = -1, fr = -1;
+    for (int i = 0; i < HUNT_UNITS; i++) {
+        if (g_hunt[i].e == e) { k = i; break; }
+        if (fr < 0 && (!g_hunt[i].e || (uint32_t)(now - g_hunt[i].ms) > HUNT_FRESH_MS)) fr = i;
+    }
+    if (k < 0) k = fr >= 0 ? fr : (int)(((uintptr_t)e >> 4) % HUNT_UNITS);
+    g_hunt[k].e = e; g_hunt[k].ms = now;
+}
+static int hunt_on(const uint8_t *e, uint32_t now)                      /* caller holds g_cs */
+{
+    for (int i = 0; i < HUNT_UNITS; i++) if (g_hunt[i].e == e) return (uint32_t)(now - g_hunt[i].ms) <= HUNT_FRESH_MS;
+    return 0;
+}
+static void hunt_drop(const uint8_t *e)                                 /* caller holds g_cs */
+{
+    for (int i = 0; i < HUNT_UNITS; i++) if (g_hunt[i].e == e) { g_hunt[i].e = NULL; g_hunt[i].ms = 0; }
+}
+/* IsFollower as the vehicle follow handler sees it */
+static uint8_t fol_wrap(void *brain)
+{
+    if (brain && g_pNoFollow && g_simTime) {
+        uint8_t *e = *(uint8_t **)((uint8_t *)brain + o_vBrainEntity);
+        uint32_t now = *g_simTime;
+        EnterCriticalSection(&g_cs);
+        int h = e && hunt_on(e, now);
+        LeaveCriticalSection(&g_cs);
+        if (h) {
+            if (g_logChase && InterlockedIncrement(&g_folLogged) <= 20)
+                logf_("player hunt: [%u ms] squad member %p is hunting - the squad follow leaves it where it is", now, (void *)e);
+            InterlockedIncrement(&g_folSkipped);
+            return 0;
+        }
+    }
+    return g_folOrig(brain);
+}
 /* gem_melee 0.1.41-g5: a reason instead of 0/1, for the player charge diagnostic. PC_OK = charge.
    Move mode = brain +0x398 bits 12-13, the engine's setter exe+0x91B980: 0 free move, 1 hold position, 2 keep to the area
    (game 1.069). A melee-only unit (no ranged weapon, no priority tag / prop: prio 0) charges too unless
-   player_charge_melee_only=0 (0.1.40 / 0.1.41 asked for prio 2, so genestealers / hormagaunts without the prop never charged). */
-enum { PC_OK = 0, PC_OFF, PC_AI, PC_NOT_MELEE, PC_HOLD, PC_OWN_ORDER, PC_AI_ORDER, PC_FAR, PC_RING };
-static const char *const g_pcWhy[] = { "ok", "player charge off", "AI unit", "not a melee unit (ranged priority / melee_hold, or a ranged weapon without melee priority)",
-                                       "hold position", "its own order runs", "an AI order runs", "target farther than player_charge_max_m", "on its hull ring" };
-static int pc_eligible(uint8_t *brain, uint8_t *e, int prio, int meleeUnit)
+   player_charge_melee_only=0 (0.1.40 / 0.1.41 asked for prio 2, so genestealers / hormagaunts without the prop never charged).
+   0.1.59-g2: the gate is shared with the ranged approach (pc_gate); direct control, hold fire (the engine's own approach test
+   exe+0x91B2B0: fire mode 0, or 2 with 39C bit 18) and the leader's running player order refuse too; a follower's follow
+   order list in the AI slot does not (it is replaced). */
+enum { PC_OK = 0, PC_OFF, PC_AI, PC_NOT_MELEE, PC_HOLD, PC_OWN_ORDER, PC_AI_ORDER, PC_FAR, PC_RING, PC_MANUAL, PC_HOLDFIRE, PC_LEADER_ORDER, PC_NOT_RANGED, PC_NOT_FAUNA, PC_N };
+static const char *const g_pcWhy[PC_N] = { "ok", "player charge off", "AI unit", "not a melee unit (ranged priority / melee_hold, or a ranged weapon without melee priority)",
+                                           "hold position", "its own order runs", "an AI order runs", "target farther than player_charge_max_m", "on its hull ring",
+                                           "direct control", "hold fire", "its squad leader runs a player order", "no ranged weapon", "not a player_approach_props unit" };
+static int pc_gate(uint8_t *brain, uint8_t *e)
 {
-    (void)e;
     if (!g_vtCircle || !brain) return PC_OFF;
     uint32_t m398 = *(uint32_t *)(brain + 0x398), m39c = *(uint32_t *)(brain + 0x39C);
     if (!(m398 & 3)) return PC_AI;                                    /* AI unit (vanilla approaches) */
-    if (!(prio == 2 || (prio == 0 && meleeUnit && g_pcMeleeOnly))) return PC_NOT_MELEE;
     if ((m398 & 0x3000) == 0x1000) return PC_HOLD;                   /* hold position */
+    if (ent_manual(e)) return PC_MANUAL;                             /* 0.1.59-g2 */
+    { uint32_t fm = m398 & 0xC00; if (!(fm == 0 || (fm == 0x800 && ((m39c >> 18) & 1)))) return PC_HOLDFIRE; }   /* 0.1.59-g2: exe+0x91B2B0 */
     if (m39c & 0x1000) { if (*(int32_t *)(brain + 0x88) > 0) return PC_OWN_ORDER; }   /* the player's own order runs */
-    else if (*(void **)(brain + o_aiOrder)) return PC_AI_ORDER;
+    else {
+        void *o = *(void **)(brain + o_aiOrder);
+        if (o && (!g_folOrig || *(void ***)o == g_vtMoveTask || !squad_leader(brain))) return PC_AI_ORDER;   /* an approach (ours or the engine's) or an unknown order; a follower's follow list is replaced */
+    }
+    if (g_folOrig) {                                                 /* 0.1.59-g2: the brood follows the leader's player order (a retreat), nobody charges off */
+        uint8_t *l = squad_leader(brain);
+        if (l && ent_plausible(l) && !(l[ENT_FLAGS] & 4) && (l[ENT_FLAGS] & 2)) {
+            const uint8_t *lb = *(const uint8_t *const *)(l + o_entBrain);
+            if (lb && brain_user_busy(lb)) return PC_LEADER_ORDER;
+        }
+    }
     return PC_OK;                                                    /* gem_melee 0.1.41: any vehicle-class unit (was def prop fauna_main) */
 }
+static int pc_eligible(uint8_t *brain, uint8_t *e, int prio, int meleeUnit)
+{
+    if (!(prio == 2 || (prio == 0 && meleeUnit && g_pcMeleeOnly))) return g_vtCircle ? PC_NOT_MELEE : PC_OFF;
+    return pc_gate(brain, e);
+}
+/* 0.1.59-g2: a player's ranged-stance unit (ranged priority / melee_hold, or no priority and a ranged weapon) may walk to
+   weapon range of its target: the def props of player_approach_props (empty = any vehicle-class unit) */
+static int pa_unit(uint8_t *e)
+{
+    if (!g_pApProps[0]) return 1;
+    char buf[sizeof g_pApProps]; memcpy(buf, g_pApProps, sizeof buf);
+    for (char *s = buf, *q; s && *s; s = q) {
+        q = strchr(s, ','); if (q) *q++ = 0;
+        while (*s == ' ') s++;
+        size_t n = strlen(s); while (n && s[n - 1] == ' ') s[--n] = 0;
+        if (n && ent_def_has_prop(e, s)) return 1;
+    }
+    return 0;
+}
+static int pa_eligible(uint8_t *brain, uint8_t *e, int prio, int meleeUnit, float rng)
+{
+    if (!g_pApproach || !(rng > 0.0f)) return g_vtCircle ? PC_NOT_RANGED : PC_OFF;
+    if (meleeUnit || prio == 2) return PC_NOT_RANGED;                /* melee stance: the charge, not this */
+    if (!pa_unit(e)) return PC_NOT_FAUNA;
+    return pc_gate(brain, e);
+}
 /* gem_melee 0.1.41-g5: why a player's melee unit with a target out of reach got no charge. Own budget (player_charge_diag lines
-   per process), one line per unit per 3 s, so the AI units that fill the adiag budget cannot hide the player's. */
+   per mission since 0.1.59-g2, hold position player_charge_diag_hold lines), one line per unit and reason per 3 s, so the AI
+   units that fill the adiag budget cannot hide the player's. */
 #define PCD_UNITS 64
 static struct { const uint8_t *e; uint32_t ms; int why; } g_pcd[PCD_UNITS];
-static volatile LONG g_pcdLines;
-static void pc_diag(uint8_t *brain, uint8_t *e, int why, int prio, float dh, float mel)
+static volatile LONG g_pcdLines, g_pcdHold;
+static void pc_diag(uint8_t *brain, uint8_t *e, int why, int prio, float dh, float mel, const char *what)
 {
-    if (!g_logChase || g_pcDiagMax <= 0 || g_pcdLines >= g_pcDiagMax || !g_simTime || why == PC_AI || why == PC_OFF) return;
+    if (!g_logChase || g_pcDiagMax <= 0 || !g_simTime || why == PC_AI || why == PC_OFF || why == PC_NOT_RANGED || why == PC_NOT_FAUNA) return;
+    if (why == PC_HOLD ? g_pcdHold >= g_pcDiagHold : g_pcdLines >= g_pcDiagMax) return;
     uint32_t now = *g_simTime;
     EnterCriticalSection(&g_cs);
     int k = -1, fr = -1;
@@ -1255,18 +1410,22 @@ static void pc_diag(uint8_t *brain, uint8_t *e, int why, int prio, float dh, flo
     if (k < 0) { k = fr >= 0 ? fr : (int)(((uintptr_t)e >> 4) % PCD_UNITS); g_pcd[k].e = e; }
     g_pcd[k].ms = now; g_pcd[k].why = why;
     LeaveCriticalSection(&g_cs);
-    if (InterlockedIncrement(&g_pcdLines) > g_pcDiagMax) return;
+    LONG n = InterlockedIncrement(why == PC_HOLD ? &g_pcdHold : &g_pcdLines), cap = why == PC_HOLD ? g_pcDiagHold : g_pcDiagMax;
+    if (n > cap) return;
     uint32_t m398 = *(uint32_t *)(brain + 0x398), m39c = *(uint32_t *)(brain + 0x39C);
     void *ord = *(void **)(brain + o_aiOrder);
     const uint8_t *ovt = ord ? *(const uint8_t *const *)ord : NULL;
-    logf_("player charge refused: [%u ms] unit %p target %.1f m (reach %.1f m) - %s | prio %d, move mode %u (0 free, 1 hold, 2 area), "
-          "fire mode %u, user queue %s (%d), AI order vt %llX",
-          now, (void *)e, dh / WORLD_SCALE, mel / WORLD_SCALE, g_pcWhy[why], prio, (m398 >> 12) & 3, (m398 >> 10) & 3,
-          (m39c & 0x1000) ? "on" : "off", *(int32_t *)(brain + 0x88), ovt ? EXE_OFF(ovt) : 0ull);
-    if (g_pcdLines == g_pcDiagMax) logf_("player charge refused: player_charge_diag=%d lines reached, no more", g_pcDiagMax);
+    logf_("player %s refused: [%u ms] unit %p target %.1f m (%s %.1f m) - %s | prio %d, move mode %u (0 free, 1 hold, 2 area), "
+          "fire mode %u, user queue %s (%d), AI order vt %llX%s",
+          what, now, (void *)e, dh / WORLD_SCALE, why == PC_NOT_MELEE || mel <= 0.0f ? "reach" : "goal", mel / WORLD_SCALE, g_pcWhy[why], prio, (m398 >> 12) & 3, (m398 >> 10) & 3,
+          (m39c & 0x1000) ? "on" : "off", *(int32_t *)(brain + 0x88), ovt ? EXE_OFF(ovt) : 0ull, squad_leader(brain) ? ", squad member" : "");
+    if (n == cap) logf_("player %s refused: %s=%d lines reached, no more this mission", what, why == PC_HOLD ? "player_charge_diag_hold" : "player_charge_diag", (int)cap);
 }
-/* 1 = an approach order was built and set */
-static int player_charge(uint8_t *brain, uint8_t *e, float tx, float ty, float mel, float dh)
+/* 1 = an approach order was built and set. goal = the circle's radius (melee: the reach, ap_move tightens it; ranged: the
+   stand-off), dh = the distance now (log). kind 1 = melee charge, 2 = ranged approach. */
+static _Thread_local int t_pcKind;                                     /* 0.1.59-g2: for the chase table entry the tick registers */
+static _Thread_local float t_pcGoal;
+static int player_charge(uint8_t *brain, uint8_t *e, float tx, float ty, float goal, float dh, int kind)
 {
     uint32_t now = *g_simTime;
     EnterCriticalSection(&g_cs);
@@ -1276,16 +1435,39 @@ static int player_charge(uint8_t *brain, uint8_t *e, float tx, float ty, float m
     if (k < 0) { k = fr >= 0 ? fr : (int)(((uintptr_t)e >> 4) % PC_UNITS); g_pc[k].e = e; }
     g_pc[k].ms = now;
     LeaveCriticalSection(&g_cs);
-    struct { void **vt; float x, y, r; uint32_t pad; } circ = { g_vtCircle, tx, ty, mel * 0.95f, 0 };
+    struct { void **vt; float x, y, r; uint32_t pad; } circ = { g_vtCircle, tx, ty, kind == 2 ? goal : goal * 0.95f, 0 };
+    t_pcKind = kind; t_pcGoal = goal;
     void *o = ap_move(&circ, 0);
-    if (!o) return 0;
+    if (!o) { t_pcKind = 0; return 0; }
     if (o != *(void **)(brain + o_aiOrder)) {
         typedef void (*SetOrderFn)(void *brain, void *order);
         ((SetOrderFn)(*(void ***)brain)[o_setAiOrder / 8])(brain, o);
     }
-    if (g_logChase && InterlockedIncrement(&g_pcLogged) <= 40)
-        logf_("player charge: [%u ms] melee unit %p runs at its target %.1f m away (reach %.1f m), approach order %p", now, (void *)e, dh / WORLD_SCALE, mel / WORLD_SCALE, o);
+    if (g_logChase && InterlockedIncrement(&g_pcLogged) <= 60)
+        logf_(kind == 2 ? "player approach: [%u ms] ranged unit %p walks to %.1f m of its target %.1f m away, approach order %p%s"
+                        : "player charge: [%u ms] melee unit %p runs at its target %.1f m away (reach %.1f m), approach order %p%s",
+              now, (void *)e, kind == 2 ? goal / WORLD_SCALE : dh / WORLD_SCALE, kind == 2 ? dh / WORLD_SCALE : goal / WORLD_SCALE, o, squad_leader(brain) ? " (squad member)" : "");
     return 1;
+}
+/* 0.1.59-g2: the next charge of this unit may come at once (its last one ended by our own re-plan) */
+static void pc_allow_now(const uint8_t *e)                              /* caller holds g_cs */
+{
+    for (int i = 0; i < PC_UNITS; i++) if (g_pc[i].e == e) { g_pc[i].ms -= 1000; return; }
+}
+/* 0.1.59-g2: how a player charge / approach ended (log, per mission) */
+static volatile LONG g_pcEndLogged;
+static void pc_ended(const Chase *ch, const char *how, int deref)      /* deref 0 (from the order's dtor): the unit and brain are not read, they may be going too */
+{
+    if (!ch->pc || !g_logChase || !g_simTime || g_pcEndLogged >= 60 || InterlockedIncrement(&g_pcEndLogged) > 60) return;
+    uint32_t now = *g_simTime;
+    if (!deref) { logf_("player %s ended: [%u ms] unit %p, %s, after %u ms", ch->pc == 2 ? "approach" : "charge", now, (void *)ch->ent, how, now - ch->pcMs); return; }
+    uint8_t *brain = ch->brain; float *p = (float *)(ch->ent + ENT_POS);
+    void *ord = brain ? *(void **)(brain + o_aiOrder) : NULL;
+    const uint8_t *ovt = ord ? *(const uint8_t *const *)ord : NULL;
+    logf_("player %s ended: [%u ms] unit %p, %s, after %u ms, %.1f m from its goal | move mode %u, user queue %s (%d), AI order %s (vt %llX)",
+          ch->pc == 2 ? "approach" : "charge", now, (void *)ch->ent, how, now - ch->pcMs, dist2d(p[0], p[1], ch->cx, ch->cy) / WORLD_SCALE,
+          brain ? (*(uint32_t *)(brain + 0x398) >> 12) & 3 : 9, brain && (*(uint32_t *)(brain + 0x39C) & 0x1000) ? "on" : "off", brain ? *(int32_t *)(brain + 0x88) : -1,
+          ord == ch->order ? "still ours" : ord ? "another" : "none", ovt ? EXE_OFF(ovt) : 0ull);
 }
 
 /* gem_melee 0.1.39 diagnostic: why a melee unit that wants to close gets no approach (the gates of the eVS_Root tick) */
@@ -1294,7 +1476,13 @@ static int player_charge(uint8_t *brain, uint8_t *e, float tx, float ty, float m
 static volatile LONG g_adiagLines;
 static struct { const uint8_t *e; uint32_t ms; float x, y; } g_adiag[ADIAG_UNITS];
 /* 0.1.42: a new mission: caller holds g_cs (mission_check) */
-static void pc_reset(void) { memset(g_pc, 0, sizeof g_pc); memset(g_adiag, 0, sizeof g_adiag); }
+static void pc_reset(void)
+{
+    memset(g_pc, 0, sizeof g_pc); memset(g_adiag, 0, sizeof g_adiag);
+    memset(g_pcd, 0, sizeof g_pcd); memset(g_hunt, 0, sizeof g_hunt);                /* 0.1.59-g2: the diagnostic budgets are per mission */
+    InterlockedExchange(&g_pcdLines, 0); InterlockedExchange(&g_pcdHold, 0); InterlockedExchange(&g_pcLogged, 0);
+    InterlockedExchange(&g_pcEndLogged, 0); InterlockedExchange(&g_folLogged, 0);
+}
 static unsigned long long adiag_vt(const void *o)
 {
     const uint8_t *vt = o ? *(const uint8_t *const *)o : NULL;
@@ -1340,10 +1528,13 @@ static void adiag_log(uint8_t *brain, uint8_t *e, void *o, float ap0, void *ord0
 static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
 {
     int dgWant = 0, dgPrio = 0; float dgAp = 0, dgMel = 0, dgRng = 0, dgDc = 0; void *dgOrd = NULL;   /* gem_melee 0.1.39 adiag */
-    int pcWant = 0; float pcX = 0, pcY = 0;                                                         /* gem_melee 0.1.40 player charge */
+    int pcWant = 0, pcWhy = PC_OFF; float pcX = 0, pcY = 0;                                        /* gem_melee 0.1.40 player charge; 0.1.59-g2: pcWant 2 = ranged approach, pcWhy = the gate's answer (hunting) */
     { static volatile LONG pcSaid; if (g_vtCircle && !InterlockedExchange(&pcSaid, 1)) { if (g_pcMax > 0.0f) logf_("player charge ON (eBoundingCircle2 vtable exe+0x%llX, brain slot +0x%X, every vehicle-class unit, max %.0f m, melee-only units %s)", EXE_OFF(g_vtCircle), o_setAiOrder, g_pcMax / WORLD_SCALE, g_pcMeleeOnly ? "too" : "no");
-                                                                         else logf_("player charge ON (eBoundingCircle2 vtable exe+0x%llX, brain slot +0x%X, every vehicle-class unit, any distance, melee-only units %s)", EXE_OFF(g_vtCircle), o_setAiOrder, g_pcMeleeOnly ? "too" : "no"); } }
-    t_chase = 0; t_haveV = 0; t_mel = 0; t_air = 0; t_wide = 0; t_ent = NULL; t_tgt = NULL;
+                                                                         else logf_("player charge ON (eBoundingCircle2 vtable exe+0x%llX, brain slot +0x%X, every vehicle-class unit, any distance, melee-only units %s)", EXE_OFF(g_vtCircle), o_setAiOrder, g_pcMeleeOnly ? "too" : "no");
+                                                                         logf_("player approach %s (0.1.59-g2: a player's ranged-stance unit in free move walks to %.0f%% of its longest ranged weapon's range of its target; units with a def prop of \"%s\"%s; direct control, hold fire, hold position, a running player order and the leader's running player order stop it)",
+                                                                               g_pApproach ? "ON" : "off (ini: player_approach=0)", g_pApFactor * 100, g_pApProps, g_pApProps[0] ? "" : " = every vehicle-class unit");
+                                                                         logf_("player hunt: squad follow     %s", g_folOrig ? (g_pNoFollow ? "ON (0.1.59-g2: a fauna squad member that is after a target, or fights one, is left where it is by the squad follow; it rejoins the formation when it has no target for 1.5 s)" : "off (ini: player_hunt_no_follow=0)") : "OFF (engine code not recognised: a member's charge is replaced by the walk back to its formation slot within 0.3 s)"); } }
+    t_chase = 0; t_haveV = 0; t_mel = 0; t_air = 0; t_wide = 0; t_ent = NULL; t_tgt = NULL; t_pcKind = 0; t_pcGoal = 0;
     mission_check();                                                    /* 0.5.2 */
     uint8_t *brain = *(uint8_t **)((uint8_t *)s + o_vStateBrain);
     uint8_t *e = brain ? *(uint8_t **)(brain + o_vBrainEntity) : NULL;
@@ -1371,7 +1562,7 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
                     logf_("melee unit %p: target tagged %s - approach to melee reach (%.1f m) cancelled", (void *)e, g_tagAir, *cur / WORLD_SCALE);
                 *cur = -1.0f;
             }
-        } else if (mel != 0) {
+        } else if (mel != 0 || (g_pApproach && g_vtCircle && rng > 0.0f && (*(uint32_t *)(brain + 0x398) & 3))) {   /* 0.1.59-g2: a player's ranged-only unit enters for the player approach (t_mel 0: no melee rule applies; AI units of that kind are not touched) */
             t_chase = 1; t_mel = mel;
             if (rec && g_okClose) {
                 float vx, vy;
@@ -1435,9 +1626,29 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
                         if (why == PC_OK && g_pcMax > 0.0f && dh > g_pcMax) why = PC_FAR;
                         if (why == PC_OK && atRing) why = PC_RING;
                         if (why == PC_OK) { pcWant = 1; pcX = tx; pcY = ty; dgMel = mel; dgDc = dh; }
-                        else pc_diag(brain, e, why, prio, dh, mel);
+                        else pc_diag(brain, e, why, prio, dh, mel, "charge");
+                        pcWhy = why;
                     }
+                    else pcWhy = pc_eligible(brain, e, prio, meleeUnit);                                               /* 0.1.59-g2: in reach = fighting; still hunting */
+                } else if (!meleeUnit && g_pApproach && rng > 0.0f) {       /* 0.1.59-g2 player approach: a ranged-stance unit walks to weapon range */
+                    float dc = dist2d(p[0], p[1], tx, ty), dh = t_wide ? dc : tgt_dist(e, rec, tx, ty), goal = rng * g_pApFactor;
+                    if (goal < 2.0f * WORLD_SCALE) goal = 2.0f * WORLD_SCALE;
+                    int why = pa_eligible(brain, e, prio, meleeUnit, rng);
+                    if (why == PC_OK && g_pcMax > 0.0f && dh > g_pcMax) why = PC_FAR;
+                    if (dh > rng) {
+                        if (why == PC_OK) { pcWant = 2; pcX = tx; pcY = ty; dgMel = goal; dgDc = dh; }
+                        else pc_diag(brain, e, why, prio, dh, goal, "approach");
+                    }
+                    pcWhy = why;
                 }
+                if (g_folOrig && g_pNoFollow && (pcWhy == PC_OK || pcWhy == PC_FAR || pcWhy == PC_RING || pcWhy == PC_AI_ORDER)) {   /* 0.1.59-g2: hunting (the squad follow leaves it alone) */
+                    int hunt = pcWhy != PC_AI_ORDER;
+                    uint32_t now = *g_simTime;
+                    EnterCriticalSection(&g_cs);
+                    if (!hunt) { int j = ch_find(*(void **)(brain + o_aiOrder)); hunt = j >= 0 && g_ch[j].pc; }   /* the running AI order is our own charge / approach */
+                    if (hunt) hunt_mark(e, now);
+                    LeaveCriticalSection(&g_cs);
+                } else if (g_folOrig && pcWhy != PC_OFF && pcWhy != PC_AI) { EnterCriticalSection(&g_cs); hunt_drop(e); LeaveCriticalSection(&g_cs); }   /* a player order, hold, direct control, ...: the squad follow is back at once (no target at all: the stamp lapses after 1.5 s) */
                 if (prio != 1 && mel > 0 && *cur < 0) {
                     float d = t_wide ? dist2d(p[0], p[1], tx, ty) : tgt_dist(e, rec, tx, ty), back = receding(p[0], p[1], tx, ty, vx, vy);   /* gem_melee 0.1.10; 0.1.27: the centre with the hull ring */
                     int atHull = t_wide ? atRing : (d <= mel && d < dist2d(p[0], p[1], tx, ty) && !away);   /* gem_melee 0.1.21: in reach of a part of a wide target that is not getting away: the hold at the hull
@@ -1458,7 +1669,8 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
     if (dgWant) { dgAp = *(float *)(brain + o_approach); dgOrd = *(void **)(brain + o_aiOrder); }   /* gem_melee 0.1.39 adiag */
     t_apOrder = NULL;
     uint64_t r = g_vsTickOrig(s, a, b, c);
-    int pcDone = pcWant && !t_apOrder && player_charge(brain, e, pcX, pcY, dgMel, dgDc);             /* gem_melee 0.1.40 player charge */
+    int pcDone = pcWant && !t_apOrder && player_charge(brain, e, pcX, pcY, dgMel, dgDc, pcWant);     /* gem_melee 0.1.40 player charge; 0.1.59-g2: 2 = ranged approach */
+    if (!pcDone) t_pcKind = 0;
     void *o = t_apOrder; t_apOrder = NULL;
     if (dgWant) adiag_log(brain, e, o, dgAp, dgOrd, dgPrio, dgMel, dgRng, dgDc, pcDone);            /* gem_melee 0.1.39 adiag */
     if (!o || !brain || *(void **)(brain + o_aiOrder) != o) return r;  /* no approach, or not (any more) the AI order */
@@ -1474,8 +1686,8 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
         if (i < MAX_CHASE) { if (i >= g_chHigh) g_chHigh = i + 1; InterlockedIncrement(&g_chLive); }
     }
     if (i >= 0 && i < MAX_CHASE) {
-        Chase ch = { o, e, brain, t_apX, t_apY, t_apR, t_mel > 0 ? t_mel : t_apR,
-                     *g_simTime + (self < g_closeRange ? g_repathMsClose : g_repathMs), 1, 0, 0, (uint8_t)t_wide };
+        Chase ch = { o, e, brain, t_apX, t_apY, t_apR, t_pcKind == 2 ? t_pcGoal / 0.9f : t_mel > 0 ? t_mel : t_apR,   /* 0.1.59-g2: a ranged approach is "in reach" at its stand-off */
+                     *g_simTime + (self < g_closeRange ? g_repathMsClose : g_repathMs), 1, 0, 0, (uint8_t)t_wide, (uint8_t)t_pcKind, *g_simTime };
         g_ch[i] = ch;
     }
     LeaveCriticalSection(&g_cs);
@@ -1491,6 +1703,7 @@ static uint64_t vs_tick(void *s, uint64_t a, uint64_t b, uint64_t c)
     CORE_TRACE(CORE_MOD_CHASE, e, "approach registered: %.1f m away, goal radius %.1f m", self / WORLD_SCALE, t_apR / WORLD_SCALE);
     if (g_logChase && InterlockedIncrement(&g_regLogged) <= 20)
         logf_("melee unit %p approaches (%.1f m away, goal radius %.1f m) - following the target", (void *)e, self / WORLD_SCALE, t_apR / WORLD_SCALE);
+    t_pcKind = 0;
     return r;
 }
 
@@ -1518,8 +1731,11 @@ static uint64_t mt_update(void *o, uint64_t phase, uint64_t a, uint64_t b)
                 smooth = g_pursue && gets_away(p[0], p[1], *(float *)(*rb + o_recX), *(float *)(*rb + o_recY), vx, vy);   /* gem_melee 0.1.34-g1 */
             }
         }
+        Chase done = g_ch[i];                                             /* 0.1.59-g2: a player charge that ended by our re-plan may be given again at once */
+        if (done.pc && done.repath) pc_allow_now(done.ent);
         ch_remove(i);
         LeaveCriticalSection(&g_cs);
+        if (done.pc) pc_ended(&done, done.repath ? "re-plan (the goal moved)" : "the move ended (goal reached, in reach, or no path)", 1);
         if (smooth) { g_finishSub(o); return 1; }                         /* drop the path, keep the chassis rolling */
         return g_mtUpdateOrig(o, phase, a, b);
     }
@@ -1568,9 +1784,11 @@ static uint64_t mt_update(void *o, uint64_t phase, uint64_t a, uint64_t b)
 static void *mt_dtor(void *o, uint64_t flags)
 {
     if (g_chLive) {
+        Chase done; memset(&done, 0, sizeof done);
         EnterCriticalSection(&g_cs);
-        int i = ch_find(o); if (i >= 0) ch_remove(i);
+        int i = ch_find(o); if (i >= 0) { done = g_ch[i]; ch_remove(i); }
         LeaveCriticalSection(&g_cs);
+        if (done.pc) pc_ended(&done, done.started ? "deleted while running (replaced by another order)" : "deleted before it started (replaced by another order)", 0);   /* 0.1.59-g2 */
     }
     return g_mtDtorOrig(o, flags);
 }

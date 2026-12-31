@@ -1,4 +1,27 @@
-# GEM CampaignLink 0.41
+# GEM CampaignLink 0.41-g1
+
+0.41-g1 (Dec 30 2026, Gustavo, on top of Alex's 0.41): **STC pools as a mod file.** A mod holds the relic pools of every faction in ONE file, `resource\set\dynamic_campaign\stc_pool.set` (also under `resource\40k_set\`), next to its `unit_research_<army>.set`:
+
+    {stc_pool
+        {faction "ig"
+            {"sentinel_custom" 100}                ; {"<units_<army>.set entry>" <chance>}: the faction's own pool
+            {doctrine "cad"                        ; a regiment's pool, used once rows under prog_*_cad_doctrine are researched
+                {"sentinel_custom"     1}
+                {"wyvern"            1.5 from 2}   ; optional: only from 2 played games on
+            }
+        }
+        {faction "tyr"
+            {"lev_carnifex_oldoneye" 100}
+        }
+    }
+
+- `{faction "<army>"}`: the army id of the save (`ig`, `tg`, `sm`, `tyr`, `ork` ...). The group **replaces** the ini's `Pool_<army>`, each `{doctrine "<tag>"}` group inside it its `Pool_<tag>`; an army with neither has no STC worlds, and a group without a valid line switches that army's STCs off. Unit lines outside a faction group are not read (counted in the log).
+- `chance` = the entry's weight among the pool's open entries (75 and 25: three draws in four, one in four; decimals with a dot). The Guard regiments' newest-first table is used for ini pools only. Lines without a name, without a chance or with chance 0 are skipped (counted in the log).
+- Read once at the start of the game, from the disk (the engine never loads the file): `<library>\steamapps\workshop\content\400750\<id>` first, then `<game>\mods\<mod>` by folder name, `set` before `40k_set`; the last mod that names a faction wins it (indomitus_002 over indomitus_001, a local mod over a Workshop one), a faction it does not name keeps the earlier mod's. Every installed mod folder is read, enabled or not. Folder names the game does not take as a mod (`- bckp`) and `stc_pool.set.bak` are not read.
+- A change needs a restart of the game, not a launcher build. Co-op: the host's campaign decides, as before.
+- `[Relics] ModPools=1` (0 = ini pools only). Up to 32 entries per pool (was 16), 16 pools. Log: `relics: pools: ig 1 (mod) ... tyr 1 (mod)` and `relics: mod pools ...: 1 file(s): ig 1 + doctrines cad 9 dk 9 ely 8 sl 8; tg 1 + doctrines bp 9 dg 9; sm 5; tyr 1 <- indomitus_002`.
+- `mod_side\resource\set\dynamic_campaign\stc_pool.set` = the ini's pools as that file, plus the Tyranids (regiment chances = the newest-first table as fixed weights: exact with every entry open, close before). The ten `stc_pool_<tag>.set` beside it are stubs of the evening's first two versions and are not read: delete them.
+- Offline tests ALL OK (5 new, under Wine). **Not run in game.**
 
 0.41 (Dec 28 2026). An attacked world becomes known when its battle ends, no longer when it starts. Starting and then restarting or leaving a mission scouted the world for free. Worlds already known in a campaign stay known. No new INI settings. Offline tests passed. **Not run in game.**
 

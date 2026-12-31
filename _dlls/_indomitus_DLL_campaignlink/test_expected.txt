@@ -319,6 +319,11 @@ names: 2 shown name(s) for world type forge
   0.37: the ammo cache pays its AP once on the first win, nothing on a loss, no MP, kept in the store OK
   the map shows a condition on the user's own worlds and on scouted enemy worlds only; the battle uses it either way OK
   relics: Chance=7: about one world in 14 holds a relic of the user's army pool, every pool unit drawn; never HQ or column one; the same at every call; every other world keeps its condition OK
+  0.41-g1 mod pool: {"unit" chance [from N]} lines replace the ini's Pool_<tag>; comments, no chance, chance 0, no name: skipped OK
+  0.41-g1 mod pool: chance 75 / 25 = three draws in four / one in four; an entry "from 6" is not drawn before 6 played games OK
+  0.41-g1 mod pool: a group without a valid line takes the tag's pool away (no STC for that army); chance 0.5 is taken OK
+  0.41-g1 one stc_pool.set: {faction "<army>" ...} = that army's pool, {doctrine "<tag>" ...} inside it = the regiment's; a unit line outside a faction group and a group without a tag are not read OK
+  0.41-g1 stc_pool.set of <game>\mods\<mod>\resource\[40k_]set\dynamic_campaign and the Workshop folder; the last mod that names a faction wins it, a local mod wins over a Workshop one, a faction no file names keeps the ini's pool; "- bckp", .set.bak, stc_pool_<tag>.set: not read OK
   relics: Chance=0: none                                                         OK
   relics: Relics=0: none                                                         OK
   relics: an army without a pool: none                                           OK
@@ -386,3 +391,4 @@ the last battle's campaign session is gone: no campaign values outside a campaig
 ALL OK
 src\gem_campaignlink.ini: Lanes=1 | short 16 lanes / 10 points normal 21 lanes / 14 points long 24 lanes / 18 points verylong 33 lanes / 22 points unlimited 18 lanes / 12 points  OK
   Worlds: Shuffle=1 Planets=1 Names=1 | types: agri 15 maps / 48 names forge 10 maps / 48 names hive 10 maps / 48 names | short 10 points in 7 systems normal 14 points in 9 systems long 18 points in 9 systems verylong 22 points in 9 systems unlimited 12 points in 4 systems | Storms=1 Chance=12 2-3 battles FirstBattle=2 Gap=2 | Conditions=1 Chance=20 Fortified=1 SupplyCache=1 CacheMP=300 CacheMPLate=1000 CacheLateGame=20 AmmoChance=10 AmmoAP=1500 AmmoAPMid=2000 AmmoAPLate=3000  OK
+  Relics: Relics=1 Chance=15 Unlock=1 Grant=1 ModPools=1 | pools: ig 1 tg 1 cad 9 dk 9 ely 8 sl 8 bp 9 dg 9 sm 5 | mod pool files: 0

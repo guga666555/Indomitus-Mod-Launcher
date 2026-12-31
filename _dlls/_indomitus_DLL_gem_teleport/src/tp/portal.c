@@ -13,7 +13,7 @@
  *
  *   {action
  *       {button "portal_call"} {Key "actions/portal_call"}  ; on the gate's panel (no target: it runs on the gate)
- *       {instructions
+ *       {instant                                             ; INSTANT: with {instructions} and no {target} the press never reaches execute (Dec 30 2026)
  *           {portal_call {gate_tag tyr_gate_ready} {max_units 10} {max_range 0} {pre_use_delay 0} {allies 0}}
  *       }
  *   }
@@ -381,9 +381,11 @@ static void pt_instr_parse(PtInstr *i, void *reader)
 static uint8_t pt_instr_execute(PtInstr *i, uint8_t *action, uint8_t *order, uint8_t *entity, uint8_t *target, uint8_t *f0)
 {
     (void)action; (void)target; (void)f0;
+    if (g_ptLogged < 40) { g_ptLogged++; logf_("{portal_call}: pressed on entity %p (flags 0x%02X%s, order %p)", entity, entity ? entity[ENT_FLAGS] : 0,
+                                              entity && i->gateTag[0] && tp_has_tag(entity, i->gateTag) ? ", ready tag present" : ", ready tag ABSENT", order); }
     if (!g_okPortal) { logf_("{portal_call}: portals are OFF (see the 'portals' line at start-up) - action failed"); return 0; }
-    if (!i->gateTag[0] || !pt_is_gate(entity, i->gateTag)) {
-        if (g_verbose) logf_("{portal_call}: entity %p is not a ready gate (alive, vehicle-class, tag \"%s\") - action failed", entity, i->gateTag);
+    if (!i->gateTag[0] || !entity || !pt_is_gate(entity, i->gateTag)) {
+        logf_("{portal_call}: entity %p is not a ready gate (needs alive + vehicle-class flags, got 0x%02X, and the tag \"%s\") - action failed", entity, entity ? entity[ENT_FLAGS] : 0, i->gateTag);
         return 0;
     }
     if (!order) {                            /* no order to hang the sub-order on: move and settle in this tick */

@@ -1,4 +1,17 @@
-# GEM Fauna 0.16.0
+# GEM Fauna 0.17.1
+
+0.17.1 (Dec 30 2026, steadier foot IK; offline finder check on game / editor / server 1.069, host tests and the zig build of the dll OK, NOT run in game):
+- the foot IK's leg solve is replaced. 0.17.0 (run in the editor by the mod's author: loads, chains with GEM Cloth, feet
+  follow the ground, but the legs glitch during animations) searched for the best pose of a weighted goal, and that best
+  pose can jump between two shapes of a leg from one tick to the next. 0.17.1 moves each foot straight up or down with
+  the smallest joint turns that do it, computed directly: the same clip pose on the same ground always gives the same leg.
+  New defaults `footik_speed_deg=240` (was 120) and `footik_max_reach_m=5.0` (was 3.0; cap 35% of the leg, was 30%).
+  The rig convention and the mod side do not change. See "Foot IK" below.
+
+0.17.0 (Dec 30 2026, foot IK; offline finder check on game / editor / server 1.069, host tests and the zig build of the dll OK, NOT run in game):
+- a unit whose model has foot marker bones (`footik_<leg>`) and leg wrapper bones (`footik_<leg>_<n>`) keeps every marked
+  foot on the ground under it: on a slope the legs bend instead of sinking in or hanging. Any unit, any rig, up to 16 legs;
+  the Hierophant's patched skeleton is in `mod_side\footik\hierophant\` (copied into Indomitus_002 the same day). See "Foot IK" below.
 
 0.16.0 (Dec 20 2026, small fauna vault; offline finder check on game / editor / server 1.069 and host tests OK, NOT built with zig, NOT run in game):
 - a fauna with `{props "fauna_can_vault"}` and `fauna_size1` / `fauna_size2` vaults fences and low walls like a soldier
@@ -60,6 +73,7 @@ fails only turns its feature off (see `gem_fauna.log`).
 | soldiers do not get out of the way of small fauna: `fauna_size1` and `fauna_size2` no longer make a soldier run aside like a vehicle does (0.14.0) | `fauna_soldier_flee_min_size=3` | **simulation** |
 | killing a small fauna counts as an **infantry kill**, not a vehicle kill: the killer's man kill counter and the experience of a man kill (1 instead of 5), and the infantry block of the multiplayer statistics tabs (0.15.0) | `fauna_kill_as_man`, `fauna_kill_as_man_max_size=3`, `fauna_size_prop` | **simulation** + statistics |
 | small fauna **vault fences and low walls** like soldiers: a fauna with `{props "fauna_can_vault"}` and `fauna_size1` / `fauna_size2` crosses the objects whose obstacle type has `{flag_vaultable}` with the soldier's vault rule and cost, through the engine's own move order and the unit's vault animation (`getover_middle`) (0.16.0) | `fauna_vault`, `fauna_vault_prop`, `fauna_vault_max_size=2`, `fauna_vault_profile=human`, `fauna_vault_log` | **simulation** |
+| **foot IK**: a unit whose model has marker bones `footik_<leg>` (one per foot) and empty wrapper bones `footik_<leg>_<n>` around its leg bones gets the legs bent after the animation step, so every marked foot keeps its animated height above the ground under it (slopes, uneven ground); any unit, fauna or not; hit volumes on the legs follow (0.17.0; solve replaced in 0.17.1) | `footik`, `footik_speed_deg=240`, `footik_max_angle_deg=60`, `footik_max_reach_m=5.0`, `footik_off_ground_m=1.0`, `footik_debug` | **simulation** |
 | foot fauna: the **weapons no longer drive the unit's engine FSM** - aim / fire / recoil / reload requests are answered as for a unit without an FSM, so a multi-weapon fauna (carnifex) keeps its aim, turns its body and fires like a track fauna; legs, idle, death and script requests still use the FSM (0.15.2) | `fauna_fsm_weapons`, `fauna_fsm_weapons_debug` | **simulation** |
 | `{extender "vitality"}` (Health) on a wheel/track/human_carrier chassis no longer kills the game (any unit, not only fauna) | `vitality_any_chassis` | **simulation** |
 | diagnostics | `crash_log`, `ui_debug`, `fauna_sprint_debug`, `fauna_dc_trace` (off) | - |
@@ -114,9 +128,16 @@ src/fx/kills.c      find_kill_credit / install_kill_credit: Actor's kill credit 
 src/fx/vault.c      find_vault / install_vault: the pather query constructor's builder call (vault bit for a vault fauna),
                     both calls of the obstacle cost (vaultable types judged with the borrowed profile, on a copy of
                     the query), the move order's vault step call (log only) (0.16.0)
+src/fx/footik.c     find_footik / install_footik: eBone::SetLocal / UpdateWorld, the terrain height query, the quant length,
+                    eActor's constructor and destructor (entry hooks: the unit list), the call that ends the animation
+                    stage (redirect: the solve of the listed units) (0.17.0)
+src/fx/footik_core.c the leg solve: clip pose from the bone locals, the foot moved straight up or down with the smallest joint
+                    turns (one 3x3 linear solve per step, 0.17.1), joint limit, easing;
+                    no engine and no Windows in it
+src/fx/footik_stub.h the bytes of the entry stub that keeps a hooked function's arguments
 src/fx/fsmweapons.c find_fsm_weapons / install_fsm_weapons: eAimer::AimingState and eFsm::Request entry hooks - a fauna with an
                     active FSM gets the no-FSM weapon behaviour (0.15.2); FSM -> owner offset calibrated at run time
-src/fx/main.c       init order: tag ctor + prop cond -> squads (sim: elect, formation) -> pace + sprint -> kills -> vault -> fsm weapons -> vitality -> bandages -> UI
+src/fx/main.c       init order: tag ctor + prop cond -> squads (sim: elect, formation) -> pace + sprint -> kills -> vault -> fsm weapons -> foot IK -> vitality -> bandages -> UI
                     (+ stamina fields, head icon) -> box select (+ box create) -> icon height
 src/fx/test_main.c  FX_TEST main
 ```
@@ -886,7 +907,147 @@ Not known yet (needs the game): whether the foot chassis carries a vehicle-class
 animation's movement as it does a soldier; what the fauna's physics collider does with the fence while it passes;
 whether the direct-control vault key reaches a fauna's control class (its executor uses the same marked ctx).
 
+## Foot IK (0.17.0, solve of 0.17.1)
+
+What the engine does (1.069, read from the three exes): a foot-chassis unit is placed by `eChassisFoot`'s placement method
+at the terrain height under its origin with its up axis straight up (movement types 0 and 2); nothing looks at the ground
+under the feet. Vehicles have a suspension (prismatic `suspension*` bones above `wheel*` bones, eased to the terrain
+height under each wheel) and a body tilt; a foot chassis has neither. On a 15 degree slope the Hierophant's uphill feet
+are 1.6 m in the ground and its downhill feet 1.9 m in the air.
+
+What 0.17.0 adds: the legs of a unit whose model asks for it are bent every quant, right after the engine's animation
+stage, so each marked foot keeps the height its clip gives it above the ground under that foot.
+
+### Mod side: two kinds of bones in the skeleton
+
+| Bone | Name | Where | Contains |
+|---|---|---|---|
+| marker, one per foot | `footik_<leg>` | child of the bone the sole is skinned to, at the point that touches the ground | `{Position x y z}` only |
+| joint wrapper, 1 to 3 per leg | `footik_<leg>_<anything>` | wrapped around a leg bone that may bend, on the path from the body to the marker | only the bone it wraps (no matrix, never keyed by a clip) |
+
+`<leg>` = letters and digits, no underscore, under 16 characters, different per leg (`fl`, `fr`, `hl`, `hr`). Lower-case
+`footik_`. The three wrappers nearest the marker are used. Up to 16 legs per unit, up to 256 such units at once.
+
+```
+{bone "def-spine_008"
+    {bone "footik_fl_1"                         ; thigh joint: wraps the bone that starts at the hip
+        {bone "def-front_thigh_l"
+            {Matrix34 ...}                      ; unchanged
+            {bone "footik_fl_2"                 ; knee joint
+                {bone "def-front_shin_l"
+                    {Matrix34 ...}
+                    {bone "footik_fl_3"         ; foot joint
+                        {bone "def-front_foot_l"
+                            {Matrix34 ...}
+                            {bone "footik_fl" {Position -0.10 75.77 1.40}}      ; marker at the sole
+                            ...
+```
+
+A wrapper turns the bone it wraps about that bone's own origin, so wrap the bone whose origin is the joint. The dll picks
+the turning axes from the pose: the first joint lifts the leg (horizontal axis across the hip-to-foot line), the others
+bend in the plane of the two segments they join. One or two wrappers work too (stiffer leg). Skin, volumes, clips and
+script commands address bones by name and are not affected. The rig guide (Claude doc "Foot IK rig setup guide (GEM
+Fauna)") has the step-by-step, the checks and the troubleshooting table; `mod_side\footik\hierophant\Skeleton.inc` is the
+Hierophant's skeleton with its 16 new bones (192 -> 208 bones, the rest pose of every old bone unchanged) - it replaces
+`entity\[40k]heavy_inf\tyranids\hierophant\T_hierophant\MDL\Skeleton.inc` and is NOT copied there by anything.
+
+### Engine side
+
+| What | How it is found | What the dll does |
+|---|---|---|
+| `eActor`'s constructor and destructor | the two functions that load the `eActor` vtable (RTTI); the destructor is the one vtable slot 0 calls | entry hooks through a stub that keeps the registers (`footik_stub.h`): a new unit is put on a waiting list and its skeleton looked at once, 30 quants later; units with a marker go on the unit list; the destructor takes a unit off both |
+| the call that ends the animation stage | `"scene:quant.anim"`, the loop over the running animations, the call after it (game exe+0xA39F3E, editor exe+0x8B9198, server exe+0x84C013) | redirected: the engine's call runs, then the listed units are solved. GEM Cloth redirects the same call; whichever loads second chains to the first |
+| `eBone::SetLocal` (double, quiet), `eBone::UpdateWorld`, the terrain height query, the quant length (ms) | byte patterns, each unique in the three exes | called / read only |
+
+Per leg and quant: the clip pose is rebuilt from the bone locals with the wrappers at identity; the wanted height is
+`terrain(marker.xy) + the marker's animated height above the body's base plane`, limited to `footik_max_reach_m` (and 35% of
+the leg length) from where the clip has the foot. The marker is then moved straight up or down to that height with the
+smallest joint turns that do it (0.17.1): least squares over the turns of all the leg's joints, where a knee or ankle
+turning off its own bend axis (the normal of the two segments it joins) costs twice as much as turning about it. It is
+taken in 6 equal steps from the clip pose plus 2 closing steps, each one 3x3 linear solve - no search, nothing accepted
+or rejected, no early exit, nothing remembered between quants. If a joint would pass `footik_max_angle_deg` the foot is
+moved by the largest share of the way that keeps every joint inside it. Every wrapper is eased from the matrix it holds
+by at most `footik_speed_deg` x quant length and written with `SetLocal` only when it changes. On flat ground nothing is
+written. The legs go back to the clip pose while the unit's origin is more than `footik_off_ground_m` from the terrain; a
+unit whose up axis leans more than 60 degrees is left as it is. A leg with one wrapper swings about the hip.
+
+What the foot does and does not do: it does not move sideways (0.17.0 let it drift up to 0.8 m); a foot the clip lifts
+stays that high above the ground under it; the sole turns with the leg (Hierophant, 15 degree slope: up to 15 degrees
+walking, up to 21 on a slope with bumps), it is not held at the clip's angle.
+
+Why the 0.17.0 solve was replaced (measured, the Hierophant's clips played at 30 quants a second on a 15 degree slope
+by the real core on the fake engine): 0.17.0 minimised a weighted goal (height, sideways drift, sole direction, small
+angles) with 10 damped least-squares iterations from zero. On flat ground and in the walk it was mostly right. In the
+turn clip the hind legs - thigh and shin folded sharply, the foot tucked under the hip - have two leg shapes that score
+almost the same, and the best one changes with the clip pose: the joint targets went from (2, 34, -22) to (15, -3, 3)
+to (23, -17, 2) degrees within 3 quants and back 10 quants later. Starting the search from the last answer, a
+stay-near-the-last-answer term and a fixed-step solver did not remove it: the goal itself has the two answers.
+
+| 7 scenarios: walk x3, turn x2, idle, melee; 15 degree slope, with and without bumps | 0.17.0 | 0.17.1 |
+|---|---|---|
+| planted foot off the ground, worst | 1.06 m | 0 cm |
+| lifted foot off its animated height, worst | 1.07 m | 0 cm |
+| foot inside the ground, worst | 1.02 m | 0 cm |
+| joints moved by the solve, largest change in one quant | 9.0 m | 1.1 m (the melee clip; walk 0.3 m, turn 0.6 m) |
+| changes above 0.2 m in one quant | 304 | 152 |
+| acceleration added to the foot, rms / worst | 23 / 1392 m/s2 | 3.9 / 132 m/s2 (the clips' own: 130 to 620) |
+
+Halving the quant halves 0.17.1's largest change per quant (turn clip: 57 cm at 33 ms, 17 cm at 8 ms); 0.17.0's stayed
+at 9 m at 33 and 17 ms. Part of 0.17.0's foot error was its limits, not the jumps: the 3 m reach left the front feet 0.4 m
+in the ground walking up 15 degrees, and at 120 degrees a second the easing was the largest remaining source of jolts
+once the target was steady - hence the new defaults.
+
+Effects outside the legs: hit volumes follow their bones (the engine rebuilds a volume when its bone's change counter
+moved, so volumes on leg bones are where the legs are drawn). The unit's path obstacle is built from the entity's
+placement, not from bones, and the pather is not touched. Bridges and objects are not ground: the height comes from the
+terrain heightmap. The body still stands level, so low parts can dip into a hill (Hierophant facing up 15 degrees: cannon
+arm tips 0.3 m in the ground).
+
+### What was checked, and what was not
+
+- `tests/footik_core_test.c` (the real `footik_core.c`, fake bones laid out like `eBone`, the Hierophant skeleton in three
+  clip poses): flat ground = 0 writes; 15 degree slopes uphill / downhill / across, with standing and lifted feet: height
+  error and sideways move 0.00 units, no writes once settled, first-quant step = the speed limit; 2 joints and 1 joint;
+  the solve alone (-4 m .. +4 m: height, sideways and segment lengths exact to 5e-5 units; a 20 degree joint limit gives
+  a share of the move; a 0.01 unit nudge of the input moves the solved joints by 0.012 units); a moved, turned and 1.5x
+  scaled root; a 40 degree slope stops exactly at the reach limit.
+- `tests/footik_clip_test.c` (0.17.1; fixture `tests/footik_clips.bin`, the walk and turn clips at 30 quants a second,
+  body walking 3.3 m/s or turning 12.7 degrees a second): flat ground = 0 writes over the whole clip; on a 15 degree
+  slope along / across / with bumps: planted and lifted feet 0.0 cm off, 0.0 cm in the ground, joints moved by the solve
+  change by at most 36 cm in one quant (limit 100), acceleration added to the foot at most 97 m/s2 (limit 150).
+- `tests/footik_units_test.c` (the real `footik.c`): hook order, the 30-quant wait, units without markers or without a
+  skeleton, the engine's call run once per quant, the off-ground rule, a quant length of 0, a model that loses its
+  markers, the destructor, the ini numbers.
+- `tests/footik_stub_test.c`: the entry stub's bytes executed - 4 register arguments (integer and float) and 3 stack
+  arguments arrive at the hooked function unchanged although the callback overwrites every volatile register.
+- The finders (`FX_TEST`) on game / editor / server 1.069: every address found, and equal to the ones read by hand.
+- In the editor (the mod's author, 0.17.0, Dec 30): the dll loads, the finder line shows the addresses read by hand, the
+  end-of-animation call is "already redirected by another dll: chained" (GEM Cloth), foot IK ON, and the Hierophant's
+  feet follow the ground - with glitches during animations, which 0.17.1 answers. So a wrapper no clip keys does keep
+  the local the dll wrote, and lower-case `footik_` names are found.
+- 0.17.1 itself is NOT run in the game or the editor. Open: how the new solve looks while walking and turning (the
+  numbers above are from clips played offline; blends between clips, `{smooth}`, were not simulated); the quant length
+  the game really runs at (33 ms assumed; the solve was also run at 17, 8 and 4 ms); a wrapper whose bone flag 0x4 is
+  still clear cannot be written (GEM Cloth saw that on a freshly spawned unit; the solve tries again every quant and
+  the debug line says so); the look of a dying or dead unit on a slope; cost with many units (a walk through the bone
+  tree and, per leg, up to 16 small linear solves per quant - 2 passes of 8 - or about 250 when a joint limit binds).
+
 ## History
+- 0.17.1 - Dec 30 2026: **foot IK: steadier leg solve.** `footik_core.c`: the weighted search of 0.17.0 (which could jump
+  between two leg shapes from one quant to the next - Hierophant hind legs, turn clip, on a slope) is replaced by a
+  direct solve that moves the foot straight up or down with the smallest joint turns; the ground is read a second time
+  under the solved foot (this matters for a one-wrapper leg, whose foot shifts sideways as the leg swings). Defaults:
+  `footik_speed_deg` 120 -> 240, `footik_max_reach_m` 3.0 -> 5.0, reach cap 30% -> 35% of the leg. The debug line prints
+  how far each joint and the sole are turned. New `tests/footik_clip_test.c` + `tests/footik_clips.bin` (whole clips);
+  `footik_core_test.c` adapted. No new patch, no change to the hooks, the rig convention or the mod side.
+  0.17.0's files are in `_backup\gem_fauna_0.17.0_before_stable_solve.zip`.
+- 0.17.0 - Dec 30 2026: **foot IK.** Units whose model has `footik_<leg>` marker bones and `footik_<leg>_<n>` wrapper
+  bones get their legs bent after the animation stage so every marked foot keeps its animated height above the ground
+  under it. New `src/fx/footik.c`, `footik_core.c`, `footik_stub.h`; `tests/footik_core_test.c`, `footik_units_test.c`,
+  `footik_stub_test.c` (+ `footik_fake.h`, `footik_hiero_data.h`); `mod_side\footik\hierophant\Skeleton.inc`; ini keys
+  `footik`, `footik_speed_deg`, `footik_max_angle_deg`, `footik_max_reach_m`, `footik_off_ground_m`, `footik_debug`.
+  3 new patches: 2 entry hooks (`eActor` constructor / destructor) and 1 call redirect (end of the animation stage).
+  First version built with zig (0.17.1, `python -m ziglang`) on the host; not run in game.
 - 0.16.0 - Dec 20 2026: **small fauna vault fences and low walls.** A fauna with `{props "fauna_can_vault"}` and
   `fauna_size1` / `fauna_size2` (`fauna_vault_max_size`) gets the vault bit on its path queries (the constructor's
   builder call) when its chassis has a forward-moving vault animation; both calls of the obstacle cost judge

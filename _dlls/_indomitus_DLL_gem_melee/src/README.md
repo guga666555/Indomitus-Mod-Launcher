@@ -1,4 +1,45 @@
-# GEM Melee 0.1.59-g1
+# GEM Melee 0.1.59-g2
+
+0.1.59-g2 (Dec 28 2026, Gustavo: "all faunas [do not chase targets] when they are in user controlled mode", even in free move;
+ranged ones should "freely move, if it switches to melee priority mode, then charge"; on top of 0.1.59-g1, all of it kept). Chase
+module only (`chase\mc\melee.c`, `chase\mc\main.c`, `chase\mc\test_main.c`), five new `[meleechase]` keys, no engine site of the
+other modules touched. What the logs of Dec 22-28 showed: every `player charge refused:` line of every match was `hold position`
+(a unit handed to a player is on hold), the 300-line budget was gone 20 s into the first mission and the free-move case was never
+visible; where units did charge (Dec 25, Dec 28), the charge was given again every 3-10 s and the units covered 200 m at 3 m/s.
+- **Player approach** (`player_approach=0` - OFF by default, Gustavo Dec 28: ranged fauna are not to move on their own; `player_approach_props=fauna_main`, `player_approach_range_factor=0.85`): a player's
+  ranged-stance unit (ranged priority / `melee_hold`, or no priority and a ranged weapon; units with one of the def props, empty =
+  every vehicle-class unit) in free move with a target beyond its longest ranged weapon's range walks to 85% of that range of it,
+  the same approach order as the charge (`player_charge` kind 2, logged `player approach:`); it stops at the stand-off and goes
+  again when the target leaves the range. The melee-priority charge is as before: the `melee_toggle` switch chooses between the two.
+- **The squad follow leaves a hunting member alone** (`player_hunt_no_follow=1`). Engine (game 1.069): every 0.3 s the squad update
+  raises brain+0x39C bit 10 on each member; the vehicle follow handler (game exe+0x9B0B60) asks IsFollower(brain) (exe+0x91B310:
+  brain+0x100 squad, squad+0xA8 leader != the entity), and for a member away from the leader - with GEM Fauna, from its formation
+  slot (1.5 m) - puts an order list with the walk back into the brain's AI order slot (+0xF0, SetAIOrder vt+0x68): the slot the
+  player charge uses. A member's charge was replaced within 0.3 s and a member fighting in reach was pulled back into formation.
+  The handler's IsFollower call (exe+0x9B0B6D; editor 0x8314C6, server 0x7C2EED) is redirected (`fol_wrap`): a unit that is
+  hunting answers "not a follower" and the handler only clears the follow flag (bit 9). Hunting = a player's unit, free move, not
+  in direct control, fire at will, no player order of its own, its squad leader runs none, and it has a target it goes after or
+  fights (the gate's answer PC_OK / FAR / RING, or its own charge runs). The stamp lapses 1.5 s after the last tick with a target;
+  a player order, hold position or direct control drops it at once. GEM Fauna's own patch in the same handler (the GetLeader
+  call, 0x63 bytes later) is a different site. Finder `find_follow` (IsFollower by its bytes, the call site, entity+0xDC8 -> brain
+  from IsAIControlled); all three exes, offline check ALL FOUND. Not found = the g5 behaviour, logged.
+- **Gate** (`pc_gate`, shared by charge and approach): new refusals `direct control` (the engine's IsManualControlled: chassis+0x18,
+  weaponry+0x70 bit 1, plus entity+0xBAA which the eVS_Root tick tests itself), `hold fire` (the engine's own approach test
+  exe+0x91B2B0: fire mode 0, or 2 with 39C bit 18), `its squad leader runs a player order` (a retreat order moves the brood). An
+  AI order in the slot refuses when it is an eMoveTask (an approach, ours or the engine's) or the unit is no squad member;
+  a member's follow list is replaced. A charge that ended by our own re-plan may be given again at once (`pc_allow_now`), not
+  after the 1 s pacing.
+- **Log budgets per mission** (`pc_reset`): `player_charge_diag` (300) for the refusals, of which `player_charge_diag_hold` (20)
+  for hold position; `player charge:` / `player approach:` 60; new `player charge ended:` / `player approach ended:` lines (60;
+  how: re-plan, the move ended, deleted while running = replaced by another order, deleted before it started) with the move
+  mode, the user queue and what is in the AI slot now; `player hunt:` lines for the first 20 members the follow left alone.
+  `player ... refused:` lines carry `, squad member` when the unit is one.
+- Start-up lines: `player approach ON (...)`, `player hunt: squad follow ON (...)`, `player hunt: IsFollower exe+...`.
+- Checks: chase finder harness (`gcc -DFX_TEST src\chase\chase.c`, Linux) ALL FOUND on game 6AFC6D57, editor 6AFC6E14, server
+  6AFC6DAF; host test `host_test_pc.c` (gate table 50 cases, hunt table, budgets; ASan + UBSan) ALL OK; clang / gcc whole-unit
+  check of `chase.c` 0 warnings (the same 3 misleading-indentation notes as g1). Not built with zig, not run in game.
+
+## 0.1.59-g1
 
 0.1.59 (Dec 28 2026, player report; on top of 0.1.58-g1, all of it kept): `link\ammo_icon.h`. A blade's 999 rounds hid the
 out-of-ammo marker and gave the pistol squad icon. Two engine calls are repointed: a man's melee-tagged weapon counts as empty
