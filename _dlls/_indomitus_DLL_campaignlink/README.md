@@ -1,4 +1,22 @@
-# GEM CampaignLink 0.41-g1
+# GEM CampaignLink 0.42
+
+0.42 (Dec 30 2026, Alex, on top of 0.41-g1): **the map's force numbers as a mod file.** After how many played battles a regiment can be shown with tanks, artillery, anti-air, mechanised squads or air assault comes from the mod, `resource\set\dynamic_campaign\map_forces.set`:
+
+    {map_forces
+        {regiment "cad"
+            {tanks 11} {artillery 6} {anti_air 7} {mechanised 4} {air_assault 14}
+        }
+        {regiment "dk"
+            {tanks 11} {artillery 6} {anti_air 7} {mechanised 6} {air_assault never}
+        }
+    }
+
+- Regiments `bp`, `dg`, `cad`, `ely`, `dk`, `sl`; a number = battles played, `never` = not shown. It replaces the ini's `TanksFromGame` / `ArtilleryFromGame` / `AntiAirFromGame` / `MechanisedFromGame` / `AirAssaultFromGame` rows for what it names; what it does not name, and a mod without the file, keeps the ini's numbers.
+- Read once at the start of the game, from the disk like `stc_pool.set` (a loose file, not one in a pak). `[Garrison] ModForces=1` (0 = ini only).
+- **When several installed mods have the file, the mod switched on in the game wins** (`{mods}` in the profile's `options.set`), for `stc_pool.set` too. Without that list the order is by folder name, as before.
+- Log: `map forces: ...` lists the numbers in use, the files read and how many lines were not read.
+- `mod_side\resource\set\dynamic_campaign\map_forces.set` = the numbers for the next mod version, with a syntax guide.
+- Offline tests ALL OK (3 new). **Not run in game.**
 
 0.41-g1 (Dec 30 2026, Gustavo, on top of Alex's 0.41): **STC pools as a mod file.** A mod holds the relic pools of every faction in ONE file, `resource\set\dynamic_campaign\stc_pool.set` (also under `resource\40k_set\`), next to its `unit_research_<army>.set`:
 

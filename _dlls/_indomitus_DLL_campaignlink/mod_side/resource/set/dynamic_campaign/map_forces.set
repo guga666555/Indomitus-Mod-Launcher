@@ -1,0 +1,94 @@
+;SDL
+
+;//////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+; MAP FORCES - after how many battles the campaign map can show a regiment with tanks, artillery and so on.
+; Read by GEM CampaignLink 0.42, NOT by the engine. Restart the game after a change.
+;
+; SYNTAX
+;   {regiment "<tag>"            one group per regiment
+;       {<force> <battles>}      one line per force
+;   }
+;
+;   <tag>      cad = Cadian    dk = Krieg      ely = Elysian    sl = Steel Legion
+;              bp  = Blood Pact                dg  = Moebian
+;
+;   <force>    tanks          tanks
+;              artillery      field guns and howitzers
+;              anti_air       Hydras
+;              mechanised     squads in Chimeras, Tauroxes, Salamanders, Centaurs
+;              air_assault    squads in Valkyries
+;
+;   <battles>  a number       battles played before the map can show that force. 0 = from the start
+;              never          the map never shows it
+;
+; EXAMPLE
+;   {regiment "cad"
+;       {tanks       11}       ; Cadian tanks from 11 battles on
+;       {air_assault never}    ; no Cadian air assaults
+;   }
+;
+; RULES
+;   - Whole numbers only, nothing else inside the brackets.
+;   - Too early for a force: tanks, mechanised and air assault armies show as infantry, support shows as none.
+;   - The enemy leans towards the shown force in that battle, but can only buy what min_stage in units_ig.set /
+;     units_tg.set allows, so match the number to the regiment's first unit of that kind:
+;
+;       min_stage   2   3   4   5   6   7   8   9  10  11  12  13  14
+;       battles     2   4   6   7   9  11  13  14  17  19  21  23  25
+;
+;   - A line you delete or misspell falls back to the launcher's own number.
+;   - To check: gem_campaignlink.log, line "map forces", lists the numbers in use and how many lines were not read.
+;//////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+{map_forces
+
+;_________________________________________________
+;  Imperial Guard
+;_________________________________________________
+	{regiment "cad"		; Cadian
+		{tanks       11}
+		{artillery   6}
+		{anti_air    7}
+		{mechanised  4}
+		{air_assault 14}
+	}
+	{regiment "dk"		; Krieg
+		{tanks       11}
+		{artillery   6}
+		{anti_air    7}
+		{mechanised  6}
+		{air_assault never}
+	}
+	{regiment "ely"		; Elysian
+		{tanks       never}
+		{artillery   6}
+		{anti_air    7}
+		{mechanised  4}
+		{air_assault 7}
+	}
+	{regiment "sl"		; Steel Legion
+		{tanks       11}
+		{artillery   6}
+		{anti_air    7}
+		{mechanised  7}
+		{air_assault never}
+	}
+
+;_________________________________________________
+;  Traitor Guard
+;_________________________________________________
+	{regiment "bp"		; Blood Pact
+		{tanks       11}
+		{artillery   6}
+		{anti_air    7}
+		{mechanised  4}
+		{air_assault 19}
+	}
+	{regiment "dg"		; Moebian
+		{tanks       11}
+		{artillery   6}
+		{anti_air    7}
+		{mechanised  2}
+		{air_assault 7}
+	}
+}
