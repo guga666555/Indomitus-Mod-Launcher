@@ -321,9 +321,9 @@ names: 2 shown name(s) for world type forge
   relics: Chance=7: about one world in 14 holds a relic of the user's army pool, every pool unit drawn; never HQ or column one; the same at every call; every other world keeps its condition OK
   0.41-g1 mod pool: {"unit" chance [from N]} lines replace the ini's Pool_<tag>; comments, no chance, chance 0, no name: skipped OK
   0.41-g1 mod pool: chance 75 / 25 = three draws in four / one in four; an entry "from 6" is not drawn before 6 played games OK
-  0.41-g1 mod pool: a file without a valid line takes the tag's pool away (no STC for that army); chance 0.5 is taken OK
-  0.41-g1 one file per faction: {doctrine "<tag>" ...} inside it = the regiment's pool, the faction's own lines keep theirs; a file of its own for a doctrine's tag is not read; a doctrine group without a tag is skipped OK
-  0.41-g1 mod pool files: <game>\mods\<mod>\resource\[40k_]set\dynamic_campaign\stc_pool_<tag>.set and the Workshop folder; a later mod wins a tag, a local mod wins over a Workshop one, a tag without a file keeps the ini's pool; "- bckp", .set.bak, no tag: not read OK
+  0.41-g1 mod pool: a group without a valid line takes the tag's pool away (no STC for that army); chance 0.5 is taken OK
+  0.41-g1 one stc_pool.set: {faction "<army>" ...} = that army's pool, {doctrine "<tag>" ...} inside it = the regiment's; a unit line outside a faction group and a group without a tag are not read OK
+  0.41-g1 stc_pool.set of <game>\mods\<mod>\resource\[40k_]set\dynamic_campaign and the Workshop folder; the last mod that names a faction wins it, a local mod wins over a Workshop one, a faction no file names keeps the ini's pool; "- bckp", .set.bak, stc_pool_<tag>.set: not read OK
   relics: Chance=0: none                                                         OK
   relics: Relics=0: none                                                         OK
   relics: an army without a pool: none                                           OK

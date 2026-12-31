@@ -272,9 +272,10 @@
  *   regiments' newest-first table is for ini pools only). A file without a valid line = no STC for that tag. Read once, at load,
  *   from the disk (the engine does not load these files): Workshop mods first, then <game>\mods by folder name, the last one wins.
  *   [Relics] ModPools=0 = ini pools only. MAX_RENT 16 -> 32. On top of Alex's 0.41.
- *   One file per FACTION (Gustavo, same evening: "you made one for each doctrine? it should be per faction"): the pool of a regiment
- *   is a group {doctrine "<tag>" {"unit" chance} ...} inside its faction's file (it replaces Pool_<tag>). A file of its own for a
- *   tag that any file names as a doctrine is not read.
+ *   ONE file for all factions (Gustavo, same evening: "it should be per faction", then "make all be in one big stc_pool file"):
+ *   set\dynamic_campaign\stc_pool.set = {stc_pool {faction "<army>" {"unit" chance} ... {doctrine "<tag>" {"unit" chance} ...}} ...}.
+ *   A faction group replaces Pool_<army>, a doctrine group inside it Pool_<tag>. When several mods hold the file, the last mod that
+ *   names a faction wins it. The stc_pool_<tag>.set files of the first two versions of this evening are NOT read any more.
  *
  * Build: build.bat    Offline test: build.bat test <binaries\x64>
  */
@@ -418,7 +419,7 @@ static int   cfg_inv = 1;                                    /* 0.20: invasion w
 #define MAX_RENT   32
 #define RL_NAME    64
 static int   cfg_relic = 1, cfg_rl_chance = 7, cfg_rl_unlock = 1, cfg_rl_grant = 1, cfg_rl_modpools = 1;
-/* 0.41-g1: mod = 1: read from a mod's stc_pool_<tag>.set; w = the entry's chance x 100 (its weight among the open entries) */
+/* 0.41-g1: mod = 1: read from a mod's stc_pool.set; w = the entry's chance x 100 (its weight among the open entries) */
 static struct { char army[12]; int n; char e[MAX_RENT][RL_NAME]; int g[MAX_RENT]; int w[MAX_RENT]; int mod; } cfg_rpool[MAX_RPOOL];   /* g: played games from which the entry can be drawn (entry@N) */   /* army = Pool_<tag>: an army or a regiment tag */
 static char g_rl_tag[12];                                      /* 0.24b: the pool in use */
 static int  g_rl_tagok;
@@ -702,7 +703,7 @@ static void parse_rpool(const char *army, const char *spec)
     }
     if (cfg_rpool[i].n) cfg_nrpool++;
 }
-/* 0.41-g1: the text of a mod's stc_pool_<tag>.set -> the pool of <tag>, in place of the ini's Pool_<tag>.
+/* 0.41-g1: the unit lines of one faction or doctrine group of a mod's stc_pool.set -> the pool of <tag>, in place of the ini's Pool_<tag>.
        ; comment                                   (to the end of the line)
        {stc_pool
            {"<unit set entry>" <chance>}           chance > 0, the entry's weight among the pool's open entries
@@ -758,12 +759,20 @@ static int parse_mpool(const char *tag, char *text, int *skipped)
     if (i == cfg_nrpool) cfg_nrpool++;
     return n;
 }
-/* 0.41-g1: the stc_pool_<tag>.set files of every mod folder under the game's root. Workshop mods first, then <root>\mods by
-   folder name; inside a mod resource\set before resource\40k_set; applied in that order, so the last one wins a tag. */
+/* 0.41-g1: the STC pools of a mod: ONE file, resource\set\dynamic_campaign\stc_pool.set (also under resource\40k_set):
+       {stc_pool
+           {faction "ig"                              the army id of the save; in place of Pool_ig
+               {"unit" chance}                        the faction's own pool (no regiment researched)
+               {doctrine "cad"  {"unit" chance} ...}  the pool of the regiment `cad` (rows under prog_*_cad_doctrine), in place of Pool_cad
+           }
+           {faction "tyr" {"unit" chance} ...}
+       }
+   Read from every mod folder under the game's root: Workshop mods first, then <root>\mods by folder name; inside a mod
+   resource\set before resource\40k_set; applied in that order, so the last file that names a faction wins it. */
 #define CL_APPID  "400750"
 #define MP_MAX    48
-#define MP_PRE    "stc_pool_"
-typedef struct { char key[96], mod[64], tag[12], path[MAX_PATH]; } MpFile;
+#define MP_FILE   "stc_pool.set"
+typedef struct { char key[96], mod[64], path[MAX_PATH]; } MpFile;
 static char g_mp_log[1600], g_mp_root[MAX_PATH];
 static int  g_mp_files;
 static int mp_cmp(const void *a, const void *b) { return strcmp(((const MpFile *)a)->key, ((const MpFile *)b)->key); }
@@ -771,7 +780,7 @@ static void mp_collect(const char *base, int workshop, MpFile *f, int *n)
 {
     static const char *const SUB[2] = { "resource\\set\\dynamic_campaign", "resource\\40k_set\\dynamic_campaign" };
     char pat[MAX_PATH];
-    WIN32_FIND_DATAA fd, ff;
+    WIN32_FIND_DATAA fd;
     if (snprintf(pat, sizeof pat, "%s\\*", base) >= (int)sizeof pat) return;
     HANDLE h = FindFirstFileA(pat, &fd);
     if (h == INVALID_HANDLE_VALUE) return;
@@ -780,129 +789,135 @@ static void mp_collect(const char *base, int workshop, MpFile *f, int *n)
         int good = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && ml && ml < 56;
         for (const char *c = fd.cFileName; *c && good; c++) good = isalnum((unsigned char)*c) || *c == '_' || *c == '-';   /* the names the game takes for a mod */
         if (!good) continue;
-        for (int s = 0; s < 2; s++) {
-            if (snprintf(pat, sizeof pat, "%s\\%s\\%s\\" MP_PRE "*.set", base, fd.cFileName, SUB[s]) >= (int)sizeof pat) continue;
-            HANDLE g = FindFirstFileA(pat, &ff);
-            if (g == INVALID_HANDLE_VALUE) continue;
-            do {
-                size_t L = strlen(ff.cFileName), pl = sizeof MP_PRE - 1;
-                if ((ff.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || L <= pl + 4 || L - pl - 4 >= sizeof f[0].tag) continue;
-                if (_strnicmp(ff.cFileName, MP_PRE, pl) || _stricmp(ff.cFileName + L - 4, ".set")) continue;   /* not "x.set.bak", "x.settings" */
-                if (*n >= MP_MAX) break;
-                MpFile *m = &f[*n];
-                size_t tl = L - pl - 4; int tok = 1;
-                for (size_t k = 0; k < tl; k++) { char ch = (char)tolower((unsigned char)ff.cFileName[pl + k]); m->tag[k] = ch; tok &= isalnum((unsigned char)ch) || ch == '_'; }
-                m->tag[tl] = 0;
-                if (!tok) continue;
-                snprintf(m->mod, sizeof m->mod, "%s%s", workshop ? "mod_" : "", fd.cFileName);
-                for (char *c = m->mod; *c; c++) *c = (char)tolower((unsigned char)*c);
-                snprintf(m->key, sizeof m->key, "%d%s|%d|%s", workshop ? 0 : 1, m->mod, s, m->tag);
-                if (snprintf(m->path, sizeof m->path, "%s\\%s\\%s\\%s", base, fd.cFileName, SUB[s], ff.cFileName) >= (int)sizeof m->path) continue;
-                (*n)++;
-            } while (FindNextFileA(g, &ff));
-            FindClose(g);
+        for (int s = 0; s < 2 && *n < MP_MAX; s++) {
+            MpFile *m = &f[*n];
+            if (snprintf(m->path, sizeof m->path, "%s\\%s\\%s\\" MP_FILE, base, fd.cFileName, SUB[s]) >= (int)sizeof m->path) continue;
+            DWORD at = GetFileAttributesA(m->path);
+            if (at == INVALID_FILE_ATTRIBUTES || (at & FILE_ATTRIBUTE_DIRECTORY)) continue;
+            snprintf(m->mod, sizeof m->mod, "%s%s", workshop ? "mod_" : "", fd.cFileName);
+            for (char *c = m->mod; *c; c++) *c = (char)tolower((unsigned char)*c);
+            snprintf(m->key, sizeof m->key, "%d%s|%d", workshop ? 0 : 1, m->mod, s);
+            (*n)++;
         }
     } while (FindNextFileA(h, &fd));
     FindClose(h);
 }
-/* 0.41-g1: one file per faction. A regiment's pool is a group inside its faction's file:
-       {stc_pool
-           {"unit" chance}                          the faction's own pool (no regiment researched)
-           {doctrine "cad"  {"unit" chance} ...}    the pool of the regiment `cad` (rows under prog_*_cad_doctrine), in place of Pool_cad
-       }
-   mp_file cuts the doctrine groups out of `text` (comments blanked first). apply = 0: only their tags are noted in g_mp_doc.
-   apply = 1: each group becomes the pool of its tag, the rest of the text the pool of `ftag`; what was read is added to `note`. */
-#define MP_DOCS 32
-static char g_mp_doc[MP_DOCS][12];
-static int  g_mp_ndoc;
-static int mp_is_doc(const char *tag) { for (int i = 0; i < g_mp_ndoc; i++) if (!strcmp(g_mp_doc[i], tag)) return 1; return 0; }
-static void mp_file(const char *ftag, char *text, int apply, char *note, size_t ncap)
+/* ';' comments blanked, to the end of the line (not inside quotes) */
+static void mp_strip(char *text)
 {
-    static char sub[32768];
-    int q = 0, sk = 0, skb = 0;
-    size_t nn = 0;
-    if (note && ncap) note[0] = 0;
+    int q = 0;
     for (char *c = text; *c; c++) {
         if (*c == '"') q = !q;
         else if (*c == '\n' || *c == '\r') q = 0;
         else if (*c == ';' && !q) { while (*c && *c != '\n') *c++ = ' '; if (!*c) break; }
     }
-    for (char *c = text; (c = strchr(c, '{')) != NULL; ) {
+}
+/* the next group {<word> "<tag>" ...} from `from` on: [*s, *x) = the whole group, [*b, *e) = what follows the tag up to the closing
+   brace (braces inside quotes do not count; an open group runs to the text's end), tag in lower case ("" = none, too long or
+   other characters than letters, digits, _). Returns 0 when there is none. */
+static int mp_group(char *from, const char *word, char **s, char **x, char **b, char **e, char tag[12])
+{
+    size_t wl = strlen(word);
+    for (char *c = from; (c = strchr(c, '{')) != NULL; ) {
         char *s0 = c++, *w = c;
         while (*w == ' ' || *w == '\t') w++;
-        if (_strnicmp(w, "doctrine", 8) || isalnum((unsigned char)w[8]) || w[8] == '_') continue;
-        /* the group's end: the brace that closes it (braces inside quotes do not count) */
-        char *e = w + 8; int depth = 1; q = 0;
-        for (; *e && depth; e++) {
-            if (*e == '"') q = !q;
-            else if (*e == '\n' || *e == '\r') q = 0;
-            else if (!q && *e == '{') depth++;
-            else if (!q && *e == '}') depth--;
+        if (_strnicmp(w, word, wl) || isalnum((unsigned char)w[wl]) || w[wl] == '_') continue;
+        char *p = w + wl; int depth = 1, q = 0;
+        for (; *p && depth; p++) {
+            if (*p == '"') q = !q;
+            else if (*p == '\n' || *p == '\r') q = 0;
+            else if (!q && *p == '{') depth++;
+            else if (!q && *p == '}') depth--;
         }
-        char *end = depth ? e : e - 1;                          /* the closing brace, or the text's end */
-        char tag[12] = ""; char *t = w + 8;
+        char *end = depth ? p : p - 1, *t = w + wl;
         while (t < end && (*t == ' ' || *t == '\t' || *t == '\r' || *t == '\n')) t++;
-        char *body = t;
+        tag[0] = 0; *b = t;
         if (t < end && *t == '"') {
             char *t2 = t + 1; size_t k = 0; int good = 1;
-            while (t2 < end && *t2 != '"') { if (k < sizeof tag - 1) tag[k++] = (char)tolower((unsigned char)*t2); else good = 0; good &= isalnum((unsigned char)*t2) || *t2 == '_'; t2++; }
+            while (t2 < end && *t2 != '"') { if (k < 11) tag[k++] = (char)tolower((unsigned char)*t2); else good = 0; good &= isalnum((unsigned char)*t2) || *t2 == '_'; t2++; }
             tag[good ? k : 0] = 0;
-            body = t2 < end ? t2 + 1 : end;
+            *b = t2 < end ? t2 + 1 : end;
         }
+        *s = s0; *x = p; *e = end;
+        return 1;
+    }
+    return 0;
+}
+static void mp_blank(char *s, char *x) { for (; s < x; s++) if (*s != '\n' && *s != '\r') *s = ' '; }
+/* one faction's text: its {doctrine "<tag>" ...} groups become the pools of their tags, the rest the pool of `ftag`.
+   What was read is written to `note`. `text` is changed. */
+static void mp_faction(const char *ftag, char *text, char *note, size_t ncap)
+{
+    static char sub[32768];
+    char docs[300] = "", tag[12], *s, *x, *b, *e;
+    int sk = 0, skb = 0; size_t dn = 0;
+    mp_strip(text);
+    for (char *c = text; mp_group(c, "doctrine", &s, &x, &b, &e, tag); c = x) {
         if (!tag[0]) sk++;
-        else if (!apply) { if (!mp_is_doc(tag) && g_mp_ndoc < MP_DOCS) strcpy(g_mp_doc[g_mp_ndoc++], tag); }
         else {
-            size_t bl = (size_t)(end - body);
+            size_t bl = (size_t)(e - b);
             if (bl >= sizeof sub) bl = sizeof sub - 1;
-            memcpy(sub, body, bl); sub[bl] = 0;
+            memcpy(sub, b, bl); sub[bl] = 0;
             int s1 = 0, kept = parse_mpool(tag, sub, &s1);
             sk += s1;
-            if (note && nn + 40 < ncap) nn += (size_t)snprintf(note + nn, ncap - nn, kept < 0 ? " %s NOT taken" : kept ? " %s %d" : " %s none", tag, kept);
+            if (dn + 40 < sizeof docs) dn += (size_t)snprintf(docs + dn, sizeof docs - dn, kept < 0 ? " %s NOT taken" : kept ? " %s %d" : " %s none", tag, kept);
         }
-        for (char *z = s0; z < e; z++) if (*z != '\n' && *z != '\r') *z = ' ';
-        c = e;
+        mp_blank(s, x);
     }
-    if (!apply) return;
     int kept = parse_mpool(ftag, text, &skb);
     sk += skb;
-    char head[80];
-    if (kept < 0) snprintf(head, sizeof head, "%s NOT taken (%d pools already)", ftag, MAX_RPOOL);
-    else if (!kept) snprintf(head, sizeof head, "%s no valid entry: no STC for it", ftag);
-    else snprintf(head, sizeof head, "%s %d", ftag, kept);
-    if (note && ncap) {
-        char tail[400]; snprintf(tail, sizeof tail, "%s", note);
-        nn = (size_t)snprintf(note, ncap, "%s%s%s", head, tail[0] ? " + doctrines" : "", tail);
-        if (sk && nn < ncap) snprintf(note + nn, ncap - nn, " (%d line(s) skipped)", sk);
-    }
+    size_t nn;
+    if (kept < 0) nn = (size_t)snprintf(note, ncap, "%s NOT taken (%d pools already)", ftag, MAX_RPOOL);
+    else if (!kept) nn = (size_t)snprintf(note, ncap, "%s none (no STC without a regiment)", ftag);
+    else nn = (size_t)snprintf(note, ncap, "%s %d", ftag, kept);
+    if (docs[0] && nn < ncap) nn += (size_t)snprintf(note + nn, ncap - nn, " + doctrines%s", docs);
+    if (sk && nn < ncap) snprintf(note + nn, ncap - nn, " (%d line(s) skipped)", sk);
 }
-static size_t mp_read(const char *path, char *buf, size_t cap)
+/* a whole stc_pool.set: every {faction "<army>" ...} group; unit lines outside one are not read (counted). `text` is changed. */
+static void mp_file(char *text, char *note, size_t ncap)
 {
-    FILE *fp = fopen(path, "rb");
-    if (!fp) return 0;
-    size_t got = fread(buf, 1, cap - 1, fp);
-    fclose(fp);
-    buf[got] = 0;
-    for (size_t k = 0; k < got; k++) if (!buf[k]) buf[k] = ' ';
-    return got;
+    static char fac[32768];
+    char one[420], tag[12], *s, *x, *b, *e;
+    int stray = 0, nf = 0; size_t nn = 0;
+    if (ncap) note[0] = 0;
+    mp_strip(text);
+    for (char *c = text; mp_group(c, "faction", &s, &x, &b, &e, tag); c = x) {
+        if (!tag[0]) stray++;
+        else {
+            size_t bl = (size_t)(e - b);
+            if (bl >= sizeof fac) bl = sizeof fac - 1;
+            memcpy(fac, b, bl); fac[bl] = 0;
+            mp_faction(tag, fac, one, sizeof one);
+            if (nn + strlen(one) + 8 < ncap) nn += (size_t)snprintf(note + nn, ncap - nn, "%s%s", nf ? "; " : "", one);
+            nf++;
+        }
+        mp_blank(s, x);
+    }
+    for (const char *c = text; (c = strchr(c, '{')) != NULL; ) { c++; while (*c == ' ' || *c == '\t') c++; stray += *c == '"'; }
+    if (!nf && nn + 24 < ncap) nn += (size_t)snprintf(note + nn, ncap - nn, "no faction group");
+    if (stray && nn + 60 < ncap) snprintf(note + nn, ncap - nn, " (%d line(s) outside a faction group: not read)", stray);
 }
 static void mod_pools_scan(const char *root)
 {
     static MpFile f[MP_MAX];
-    static char buf[32768];
-    char base[MAX_PATH], note[420];
+    static char buf[65536];
+    char base[MAX_PATH], note[1000];
     int n = 0; size_t ln = 0;
-    g_mp_log[0] = 0; g_mp_files = 0; g_mp_ndoc = 0;
+    g_mp_log[0] = 0; g_mp_files = 0;
     snprintf(g_mp_root, sizeof g_mp_root, "%s", root);
     if (snprintf(base, sizeof base, "%s\\..\\..\\workshop\\content\\" CL_APPID, root) < (int)sizeof base) mp_collect(base, 1, f, &n);
     if (snprintf(base, sizeof base, "%s\\mods", root) < (int)sizeof base) mp_collect(base, 0, f, &n);
     qsort(f, (size_t)n, sizeof f[0], mp_cmp);
-    for (int i = 0; i < n; i++) if (mp_read(f[i].path, buf, sizeof buf)) mp_file(f[i].tag, buf, 0, NULL, 0);   /* which tags are doctrines */
     for (int i = 0; i < n; i++) {
-        if (!mp_read(f[i].path, buf, sizeof buf)) continue;
+        FILE *fp = fopen(f[i].path, "rb");
+        if (!fp) continue;
+        size_t got = fread(buf, 1, sizeof buf - 1, fp);
+        fclose(fp);
+        buf[got] = 0;
+        for (size_t k = 0; k < got; k++) if (!buf[k]) buf[k] = ' ';
         g_mp_files++;
-        if (mp_is_doc(f[i].tag)) snprintf(note, sizeof note, "%s NOT read (a doctrine: its pool is the {doctrine \"%s\"} group of its faction's file)", f[i].tag, f[i].tag);
-        else mp_file(f[i].tag, buf, 1, note, sizeof note);
-        if (ln + strlen(note) + 80 < sizeof g_mp_log) ln += (size_t)snprintf(g_mp_log + ln, sizeof g_mp_log - ln, "%s%s <- %s", ln ? ", " : "", note, f[i].mod);
+        mp_file(buf, note, sizeof note);
+        if (ln + strlen(note) + 80 < sizeof g_mp_log) ln += (size_t)snprintf(g_mp_log + ln, sizeof g_mp_log - ln, "%s%s <- %s", ln ? " | " : "", note, f[i].mod);
     }
 }
 /* the game's root = the first folder above the exe that holds "mods" or "resource" (<root>\binaries\x64\<exe>) */
@@ -1062,7 +1077,7 @@ static void load_ini(const char *ini)
         }
     }
     cfg_rl_modpools = GetPrivateProfileIntA(CL_RELIC, "ModPools", 1, ini);
-    if (cfg_rl_modpools) mod_pools_load();                      /* 0.41-g1: a mod's stc_pool_<tag>.set replaces Pool_<tag> */
+    if (cfg_rl_modpools) mod_pools_load();                      /* 0.41-g1: a mod's stc_pool.set replaces the Pool_ lines of the factions it names */
     else { g_mp_log[0] = 0; g_mp_files = 0; g_mp_root[0] = 0; }
     cfg_snd       = GetPrivateProfileIntA("MapSounds", "MapSounds", 1, ini);
     for (int i = 0; i < SE_N; i++) {
@@ -6348,7 +6363,7 @@ static void install(void)
               OFF(f_buy), g_buy_res, g_buy_ses, OFF(f_cost), OFF(f_squads), OFF(f_lookup));
         /* 0.41-g1 */
         if (!cfg_rl_modpools) logf_("relics: mod pools: ModPools=0, the ini's Pool_ lines only");
-        else logf_("relics: mod pools (set\\dynamic_campaign\\" MP_PRE "<tag>.set, each replaces Pool_<tag>): %d file(s)%s%s | mod folders under %s",
+        else logf_("relics: mod pools (set\\dynamic_campaign\\" MP_FILE ": a faction group replaces Pool_<army>, a doctrine group Pool_<tag>): %d file(s)%s%s | mod folders under %s",
                    g_mp_files, g_mp_files ? ": " : "", g_mp_log, g_mp_root[0] ? g_mp_root : "(the game's folder was not found)");
     }
     {   /* 0.21 */
@@ -8617,9 +8632,9 @@ int main(int argc, char **argv)
                         int k2 = parse_mpool(ua, t2, &sk), gone = cfg_nrpool == 1 && !strcmp(cfg_rpool[0].army, "zz") && !rl_raw("point_3_1", 9);
                         int k3 = parse_mpool("zz", t3, &sk);
                         ok(k2 == 0 && gone && k3 == 2 && cfg_nrpool == 1 && cfg_rpool[0].mod && cfg_rpool[0].w[0] == 50 && cfg_rpool[0].w[1] == 200,
-                           "0.41-g1 mod pool: a file without a valid line takes the tag's pool away (no STC for that army); chance 0.5 is taken");
-                        {   /* the files on the disk: Workshop first, then mods by name, set before 40k_set; the last one wins */
-                            char root[MAX_PATH], tp[MAX_PATH], fn[MAX_PATH + 160], own[40];
+                           "0.41-g1 mod pool: a group without a valid line takes the tag's pool away (no STC for that army); chance 0.5 is taken");
+                        {   /* the files on the disk: Workshop first, then mods by name, set before 40k_set; the last one wins a faction */
+                            char root[MAX_PATH], tp[MAX_PATH], fn[MAX_PATH + 160];
                             static const char *const D[] = {
                                 "game", "game\\mods", "game\\mods\\indomitus_001", "game\\mods\\indomitus_001\\resource", "game\\mods\\indomitus_001\\resource\\set",
                                 "game\\mods\\indomitus_001\\resource\\set\\dynamic_campaign", "game\\mods\\Indomitus_002", "game\\mods\\Indomitus_002\\resource",
@@ -8628,18 +8643,18 @@ int main(int argc, char **argv)
                                 "game\\mods\\- bckp\\resource\\set\\dynamic_campaign", "workshop", "workshop\\content", "workshop\\content\\" CL_APPID, "workshop\\content\\" CL_APPID "\\777",
                                 "workshop\\content\\" CL_APPID "\\777\\resource", "workshop\\content\\" CL_APPID "\\777\\resource\\set", "workshop\\content\\" CL_APPID "\\777\\resource\\set\\dynamic_campaign",
                                 "common" };
+                            /* %s in a text = the user's army */
                             struct { const char *f, *t; } F[] = {
-                                { "game\\mods\\indomitus_001\\resource\\set\\dynamic_campaign\\stc_pool_%s.set", "{stc_pool {\"one_a\" 1} {\"one_b\" 1} {\"one_c\" 1}}" },
-                                { "game\\mods\\indomitus_001\\resource\\set\\dynamic_campaign\\stc_pool_cad.set", "{stc_pool {\"cad_local\" 10}}" },
-                                { "game\\mods\\indomitus_001\\resource\\set\\dynamic_campaign\\stc_pool_dk.set.bak", "{stc_pool {\"bak\" 10}}" },
-                                { "game\\mods\\indomitus_001\\resource\\set\\dynamic_campaign\\stc_pool_.set", "{stc_pool {\"notag\" 10}}" },
-                                { "game\\mods\\Indomitus_002\\resource\\set\\dynamic_campaign\\STC_Pool_%s.set",
-                                  "{stc_pool {\"two_a\" 1}\r\n {doctrine \"zzd\" ; {\"ghost\" 9}\r\n  {\"zzd_doc\" 4} {\"zzd_b\" 1 from 3}\r\n }\r\n {\"two_b\" 3} { Doctrine \"ZZE\" } {doctrine {\"lost\" 1}} }" },
-                                { "game\\mods\\Indomitus_002\\resource\\set\\dynamic_campaign\\stc_pool_zzd.set", "{stc_pool {\"zzd_alone\" 1}}" },
-                                { "game\\mods\\Indomitus_002\\resource\\40k_set\\dynamic_campaign\\stc_pool_ork.set", "{stc_pool {\"ork_a\" 100}}" },
-                                { "game\\mods\\- bckp\\resource\\set\\dynamic_campaign\\stc_pool_%s.set", "{stc_pool {\"backup\" 1}}" },
-                                { "workshop\\content\\" CL_APPID "\\777\\resource\\set\\dynamic_campaign\\stc_pool_cad.set", "{stc_pool {\"cad_ws\" 10} {\"cad_ws2\" 10}}" },
-                                { "workshop\\content\\" CL_APPID "\\777\\resource\\set\\dynamic_campaign\\stc_pool_sl.set", "{stc_pool {\"sl_ws\" 10}}" } };
+                                { "game\\mods\\indomitus_001\\resource\\set\\dynamic_campaign\\stc_pool.set",
+                                  ";SDL\r\n{stc_pool\r\n {faction \"%s\" {\"one_a\" 1} {\"one_b\" 1} {\"one_c\" 1}}\r\n {faction \"cad\" {\"cad_local\" 10}}\r\n {\"stray\" 5}\r\n}" },
+                                { "game\\mods\\indomitus_001\\resource\\set\\dynamic_campaign\\stc_pool.set.bak", "{stc_pool {faction \"dk\" {\"bak\" 10}}}" },
+                                { "game\\mods\\indomitus_001\\resource\\set\\dynamic_campaign\\stc_pool_dk.set", "{stc_pool {\"old_dk\" 10}}" },
+                                { "game\\mods\\Indomitus_002\\resource\\set\\dynamic_campaign\\STC_Pool.set",
+                                  "{stc_pool {faction \"%s\" {\"two_a\" 1}\r\n {doctrine \"zzd\" ; {\"ghost\" 9}\r\n  {\"zzd_doc\" 4} {\"zzd_b\" 1 from 3}\r\n }\r\n {\"two_b\" 3} { Doctrine \"ZZE\" } {doctrine {\"lost\" 1}} }\r\n}" },
+                                { "game\\mods\\Indomitus_002\\resource\\40k_set\\dynamic_campaign\\stc_pool.set", "{stc_pool { Faction \"ORK\" {\"ork_a\" 100} } {faction {\"nobody\" 1}}}" },
+                                { "game\\mods\\- bckp\\resource\\set\\dynamic_campaign\\stc_pool.set", "{stc_pool {faction \"%s\" {\"backup\" 1}}}" },
+                                { "workshop\\content\\" CL_APPID "\\777\\resource\\set\\dynamic_campaign\\stc_pool.set",
+                                  "{stc_pool {faction \"cad\" {\"cad_ws\" 10} {\"cad_ws2\" 10}} {faction \"sl\" {\"sl_ws\" 10}}}" } };
                             GetTempPathA(sizeof tp, tp);
                             snprintf(root, sizeof root, "%scl_mp_%u", tp, (unsigned)GetCurrentProcessId());
                             CreateDirectoryA(root, NULL);
@@ -8648,11 +8663,9 @@ int main(int argc, char **argv)
                             for (int i = 0; i < (int)ARRAYSIZE(D) - 1; i++) {
                                 snprintf(fn, sizeof fn, "%s\\%s%s", root, strncmp(D[i], "workshop", 8) ? "common\\" : "", D[i]); CreateDirectoryA(fn, NULL);
                             }
-                            snprintf(own, sizeof own, "%s", ua);
                             for (int i = 0; i < (int)ARRAYSIZE(F); i++) {
-                                char rel[300]; snprintf(rel, sizeof rel, F[i].f, own);
-                                snprintf(fn, sizeof fn, "%s\\%s%s", root, strncmp(rel, "workshop", 8) ? "common\\" : "", rel);
-                                FILE *fp = fopen(fn, "wb"); if (fp) { fputs(F[i].t, fp); fclose(fp); }
+                                snprintf(fn, sizeof fn, "%s\\%s%s", root, strncmp(F[i].f, "workshop", 8) ? "common\\" : "", F[i].f);
+                                FILE *fp = fopen(fn, "wb"); if (fp) { fprintf(fp, F[i].t, ua); fclose(fp); }
                             }
                             cfg_nrpool = 0; parse_rpool(ua, "ini_a"); parse_rpool("cad", "ini_cad"); parse_rpool("dk", "ini_dk");
                             snprintf(fn, sizeof fn, "%s\\common\\game", root);
@@ -8666,22 +8679,21 @@ int main(int argc, char **argv)
                                 if (!strcmp(cfg_rpool[i].army, "ork")) io = i;
                                 if (!strcmp(cfg_rpool[i].army, "zzd")) iz = i;
                             }
-                            int scan = g_mp_files == 7 && cfg_nrpool == 6
+                            int scan = g_mp_files == 4 && cfg_nrpool == 6
                                 && iu >= 0 && cfg_rpool[iu].mod && cfg_rpool[iu].n == 2 && !strcmp(cfg_rpool[iu].e[0], "two_a") && cfg_rpool[iu].w[1] == 300
                                 && ic >= 0 && cfg_rpool[ic].mod && cfg_rpool[ic].n == 1 && !strcmp(cfg_rpool[ic].e[0], "cad_local")
                                 && id >= 0 && !cfg_rpool[id].mod && !strcmp(cfg_rpool[id].e[0], "ini_dk")
                                 && is >= 0 && cfg_rpool[is].mod && !strcmp(cfg_rpool[is].e[0], "sl_ws")
                                 && io >= 0 && cfg_rpool[io].mod && !strcmp(cfg_rpool[io].e[0], "ork_a");
                             int doc = iz >= 0 && cfg_rpool[iz].mod && cfg_rpool[iz].n == 2 && !strcmp(cfg_rpool[iz].e[0], "zzd_doc") && cfg_rpool[iz].w[0] == 400
-                                && !strcmp(cfg_rpool[iz].e[1], "zzd_b") && cfg_rpool[iz].g[1] == 3 && g_mp_ndoc == 2 && strstr(g_mp_log, "zzd NOT read") != NULL;
-                            if (!scan || !doc) printf("    files %d pools %d docs %d | %s\n", g_mp_files, cfg_nrpool, g_mp_ndoc, g_mp_log);
-                            ok(doc, "0.41-g1 one file per faction: {doctrine \"<tag>\" ...} inside it = the regiment's pool, the faction's own lines keep theirs; "
-                                    "a file of its own for a doctrine's tag is not read; a doctrine group without a tag is skipped");
-                            ok(scan, "0.41-g1 mod pool files: <game>\\mods\\<mod>\\resource\\[40k_]set\\dynamic_campaign\\stc_pool_<tag>.set and the Workshop folder; "
-                                     "a later mod wins a tag, a local mod wins over a Workshop one, a tag without a file keeps the ini's pool; \"- bckp\", .set.bak, no tag: not read");
+                                && !strcmp(cfg_rpool[iz].e[1], "zzd_b") && cfg_rpool[iz].g[1] == 3 && strstr(g_mp_log, "1 line(s) outside a faction group") != NULL;
+                            if (!scan || !doc) printf("    files %d pools %d | %s\n", g_mp_files, cfg_nrpool, g_mp_log);
+                            ok(doc, "0.41-g1 one stc_pool.set: {faction \"<army>\" ...} = that army's pool, {doctrine \"<tag>\" ...} inside it = the regiment's; "
+                                    "a unit line outside a faction group and a group without a tag are not read");
+                            ok(scan, "0.41-g1 stc_pool.set of <game>\\mods\\<mod>\\resource\\[40k_]set\\dynamic_campaign and the Workshop folder; the last mod that names a faction "
+                                     "wins it, a local mod wins over a Workshop one, a faction no file names keeps the ini's pool; \"- bckp\", .set.bak, stc_pool_<tag>.set: not read");
                             for (int i = 0; i < (int)ARRAYSIZE(F); i++) {
-                                char rel[300]; snprintf(rel, sizeof rel, F[i].f, own);
-                                snprintf(fn, sizeof fn, "%s\\%s%s", root, strncmp(rel, "workshop", 8) ? "common\\" : "", rel); DeleteFileA(fn);
+                                snprintf(fn, sizeof fn, "%s\\%s%s", root, strncmp(F[i].f, "workshop", 8) ? "common\\" : "", F[i].f); DeleteFileA(fn);
                             }
                             for (int i = (int)ARRAYSIZE(D) - 2; i >= 0; i--) {
                                 snprintf(fn, sizeof fn, "%s\\%s%s", root, strncmp(D[i], "workshop", 8) ? "common\\" : "", D[i]); RemoveDirectoryA(fn);

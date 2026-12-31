@@ -56,6 +56,7 @@ call :build _indomitus_DLL_contactdamage         build.bat           dist       
 call :build _indomitus_DLL_costred               src\build.bat       src\out      gem_costred
 call :build _indomitus_DLL_crewvoice             src\build.bat       src\out      gem_crewvoice
 call :build _indomitus_DLL_defdoctrine           build.bat           dist         gem_defdoctrine
+call :build _indomitus_DLL_doctrinefix           build.bat           dist         gem_doctrinefix
 call :build _indomitus_DLL_gem_fauna             build.bat           dist         gem_fauna
 call :build _indomitus_DLL_flagpick              build.bat           dist         gem_flagpick
 call :build _indomitus_DLL_flyer                 build.bat           dist         gem_flyer
@@ -77,6 +78,7 @@ call :build _indomitus_DLL_scriptext             build.bat           dist       
 call :build _indomitus_DLL_scripttags            build.bat           dist         gem_scripttags
 call :build _indomitus_DLL_sessiondump           build.bat           dist         gem_sessiondump
 call :build _indomitus_DLL_smokelauncher         build.bat           dist         gem_smokelauncher
+call :build _indomitus_DLL_spawnowner            build.bat           dist         gem_spawnowner
 call :build _indomitus_DLL_squadfollow           build.bat           dist         gem_squadfollow
 call :build _indomitus_DLL_stealthevents         build.bat           dist         gem_stealthevents
 call :build _indomitus_DLL_gem_supplytags        build.bat           out          gem_supplytags
@@ -89,6 +91,10 @@ call :build _indomitus_DLL_unitname              build.bat           dist       
 call :build _indomitus_DLL_usercontrol           src\build.bat       src\out      gem_usercontrol
 call :build _indomitus_DLL_new_weaponscript      build.bat           out          gem_weaponscript
 
+rem gem_doctrinefix and gem_spawnowner were added Dec 30 2026: both build, neither has been run in the game
+rem yet and neither is in launcher\payload. Leave their two files here when moving the rest to the payload
+rem until they are tested.
+rem
 rem Left out on purpose (these three are not in launcher\payload):
 rem   gem_lobbycheck   - never shipped, never run in the game
 rem   gem_sensortags   - replaced by gem_scripttags; build_zig.bat refuses a payload that has both

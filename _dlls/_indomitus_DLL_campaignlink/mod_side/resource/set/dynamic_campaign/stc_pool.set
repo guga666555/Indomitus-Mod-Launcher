@@ -1,0 +1,127 @@
+;SDL
+
+;//////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+; STC POOLS - every faction's STC (relic) units in one file. Read by GEM CampaignLink 0.41-g1, NOT by the engine.
+;
+; A world with an STC holds one unit of the player's faction: the first battle won there (or a cutoff that hands the
+; world over) unlocks that unit's research row for free and gives one free squad on the next campaign map screen.
+;
+;   {faction "<army>" ...}           one group per faction; <army> = the army id (ig, tg, sm, tyr, ork ...)
+;   {"<name>" <chance>}              name   = a unit of set\multiplayer\units\conquest\units_<army>.set, without "(<army>)"
+;                                    chance = its weight among the units of its list that are open at that point
+;   {"<name>" <chance> from <N>}     optional third part: only from N played battles on
+;   {doctrine "<tag>" ...}           inside a faction: the list of a regiment, used instead of the faction's own lines once
+;                                    rows under prog_*_<tag>_doctrine are researched (the regiment with the most research points)
+;
+; A faction without a group here (or with no valid line in it) has NO STCs. How many worlds hold an STC at all is
+; [Relics] Chance in gem_campaignlink.ini (15 %). Read when the game starts: restart the game after a change.
+; ig / tg / sm lists: Alex's, moved here on Dec 30 2026 from the ini (same units, same order, same "from" battles;
+; regiment chances = his newest-first table: the last unit of a list is the most likely one).
+;//////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+{stc_pool
+
+;_________________________________________________
+;  Imperial Guard
+;_________________________________________________
+	{faction "ig"
+		; no regiment researched yet
+		{"sentinel_custom"   100}
+
+		{doctrine "cad"		; Cadian
+			{"sentinel_custom"         1}
+			{"wyvern"                1.5 from 2}
+			{"destroyer_thunderer"   2.5 from 9}
+			{"manticore"               5 from 9}
+			{"colossus_bombard"        8 from 9}
+			{"destroyer_laser"        12 from 13}
+			{"lr_pc_lc_hb"            17 from 13}
+			{"macharius_ac_hkm"       23 from 17}
+			{"ig_knight_paladin"      30 from 21}
+		}
+
+		{doctrine "dk"		; Death Korps of Krieg
+			{"dk_sentinel_lc"                1}
+			{"dk_salamander_heavyflamer"   1.5 from 2}
+			{"dk_lr_pc_lc_pc_eng"          2.5 from 7}
+			{"minotaur"                      5 from 9}
+			{"dk_lr_dc_mm_fl_eng"            8 from 9}
+			{"malcador_infernus"            12 from 11}
+			{"malcador_valdor"              17 from 17}
+			{"dk_macharius_vc"              23 from 21}
+			{"dk_knight_errant"             30 from 21}
+		}
+
+		{doctrine "ely"		; Elysian Drop Troops
+			{"ely_sentinel_custom"       2}
+			{"ely_hippogriff_gat"        3}
+			{"ely_sentinel_pc_twin"      5 from 2}
+			{"ely_hippogriff_lc_hkm"     8 from 2}
+			{"ely_taurox_w_rl"          12 from 4}
+			{"tauros_venator_lc_hkm"    17 from 4}
+			{"ely_lr_mg_lc_hb"          23 from 7}
+			{"ely_knight_warden"        30 from 21}
+		}
+
+		{doctrine "sl"		; Steel Legion
+			{"sl_chimera_lc_hkm"              2}
+			{"sl_devildog_mm"                 3 from 2}
+			{"sl_salamander_hkm"              5 from 4}
+			{"sl_manticore"                   8 from 9}
+			{"sl_destroyer_laser"            12 from 13}
+			{"sl_rg_oc_dc"                   17 from 19}
+			{"sl_macharius_vulcan_ac_hkm"    23 from 21}
+			{"sl_knight_crusader"            30 from 21}
+		}
+	}
+
+;_________________________________________________
+;  Traitor Guard
+;_________________________________________________
+	{faction "tg"
+		; no regiment researched yet
+		{"bp_sentinel_hb_hkm"   100}
+
+		{doctrine "bp"		; Blood Pact
+			{"bp_sentinel_hb_hkm"            1}
+			{"bp_stalk_tank"               1.5 from 2}
+			{"bp_devildog_eng_hkm"         2.5 from 2}
+			{"bp_colossus_bombard"           5 from 9}
+			{"bp_stalk_tank_scorpian_lc"     8 from 11}
+			{"possessed_leman_russ"         12 from 19}
+			{"bp_macharius_vc"              17 from 21}
+			{"bp_macharius_vulcan_fl"       23 from 21}
+			{"bp_knight_khorne"             30 from 21}
+		}
+
+		{doctrine "dg"		; Moebian (dg)
+			{"dg_salamander_ac_tox"            1}
+			{"dg_chimera_lc_tox"             1.5 from 6}
+			{"dg_taurox_bc"                  2.5 from 6}
+			{"dg_malcador_infernus"            5 from 11}
+			{"dg_plaguecrawler"                8 from 14}
+			{"dg_malcador_vc"                 12 from 17}
+			{"dg_malcador_valdor"             17 from 17}
+			{"possessed_leman_russ_nurgle"    23 from 19}
+			{"csm_knight_warden"              30 from 21}
+		}
+	}
+
+;_________________________________________________
+;  Space Marines
+;_________________________________________________
+	{faction "sm"
+		{"sm_predator"                20}
+		{"sm_predator_annihilator"    20 from 8}
+		{"sm_landraider_crusader"     20 from 11}
+		{"sm_landraider_phobos"       20 from 11}
+		{"sm_landraider_redeemer"     20 from 12}
+	}
+
+;_________________________________________________
+;  Tyranids (Hive Fleet Leviathan)
+;_________________________________________________
+	{faction "tyr"
+		{"lev_carnifex_oldoneye"   100}
+	}
+}

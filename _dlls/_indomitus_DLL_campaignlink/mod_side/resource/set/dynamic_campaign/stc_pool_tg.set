@@ -1,42 +1,4 @@
 ;SDL
 
-; STC pool - Traitor Guard. Read by GEM CampaignLink 0.41-g1, NOT by the engine. One file per faction.
-; Moved here on Dec 30 2026 from gem_campaignlink.ini (Alex's Pool_ lists: same units, same order, same "from" battles).
-;
-;   {"<name>" <chance>}              name   = a unit of set\multiplayer\units\conquest\units_tg.set, without "(tg)"
-;                                    chance = its weight among the entries that are open at that point of the campaign
-;   {"<name>" <chance> from <N>}     only from N played battles on
-;   {doctrine "<tag>" ...}           the pool of a regiment: used instead of the faction's own lines once rows under
-;                                    prog_*_<tag>_doctrine are researched (the regiment with the most research points).
-;                                    Chances there = Alex's newest-first table: the last unit of a list is the most likely one.
-;
-; No valid line in the whole file = no STCs for this faction. Restart the game after a change.
-
-{stc_pool
-	; no regiment researched yet
-	{"bp_sentinel_hb_hkm"   100}
-
-	{doctrine "bp"		; Blood Pact
-		{"bp_sentinel_hb_hkm"            1}
-		{"bp_stalk_tank"               1.5 from 2}
-		{"bp_devildog_eng_hkm"         2.5 from 2}
-		{"bp_colossus_bombard"           5 from 9}
-		{"bp_stalk_tank_scorpian_lc"     8 from 11}
-		{"possessed_leman_russ"         12 from 19}
-		{"bp_macharius_vc"              17 from 21}
-		{"bp_macharius_vulcan_fl"       23 from 21}
-		{"bp_knight_khorne"             30 from 21}
-	}
-
-	{doctrine "dg"		; Moebian (dg)
-		{"dg_salamander_ac_tox"            1}
-		{"dg_chimera_lc_tox"             1.5 from 6}
-		{"dg_taurox_bc"                  2.5 from 6}
-		{"dg_malcador_infernus"            5 from 11}
-		{"dg_plaguecrawler"                8 from 14}
-		{"dg_malcador_vc"                 12 from 17}
-		{"dg_malcador_valdor"             17 from 17}
-		{"possessed_leman_russ_nurgle"    23 from 19}
-		{"csm_knight_warden"              30 from 21}
-	}
-}
+; NOT USED ANY MORE - this file can be deleted (GEM CampaignLink does not read it).
+; Every faction's STC pool is in ONE file now: stc_pool.set, in this folder.

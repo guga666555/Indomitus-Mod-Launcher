@@ -1,4 +1,4 @@
 ;SDL
 
 ; NOT USED ANY MORE - this file can be deleted (GEM CampaignLink does not read it).
-; One STC pool file per faction: the pool of this regiment (Elysian Drop Troops) is the {doctrine "ely"} group of stc_pool_ig.set.
+; Every faction's STC pool is in ONE file now: stc_pool.set, in this folder.
