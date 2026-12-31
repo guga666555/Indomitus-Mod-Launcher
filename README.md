@@ -106,6 +106,7 @@ builds every payload DLL and gathers the files in its own folder (it copies noth
 | `gem_libdelay` | `_indomitus_DLL_libdelay` | the Units Library preview models run their entity `{delay}` blocks (random pauldrons / gear); game exe only |
 | `gem_lobbycheck` | `_indomitus_DLL_lobbycheck` | multiplayer: a message when host and players run different launcher builds (not in `launcher\payload\`, never shipped) |
 | `gem_melee` | `_indomitus_DLL_gem_melee` | melee stance, charge and auto-draw; fauna and vehicles chase melee targets; the AI holds armour-piercing fire it cannot get through; AI jump pack jumps |
+| `gem_melta` | `_indomitus_DLL_melta` | melta weapons fire a short cone blast instead of a flying round; damage, burning and kill credit by script events per distance band |
 | `gem_minimapside` | `_indomitus_DLL_minimapside` | `{able "minimap" 0 enemy}`: takes a unit off the minimap of one side only (`enemy`, `ally`, `neutral`) |
 | `gem_noprone` | `_indomitus_DLL_gem_noprone\source` | `cannot_lie` units never go prone by AI decision |
 | `gem_pathing` | `_indomitus_DLL_pathing` | ground vehicles drive round corners instead of stopping and turning; the route search does fewer checks |

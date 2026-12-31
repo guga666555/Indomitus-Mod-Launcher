@@ -216,6 +216,17 @@ summary=A `{teleport}` instruction for action buttons: the jump pack.
 - GEM Melee can order the jump for AI soldiers (`ai_jump=1`); it is the same order a player's click gives, so the flight, the scatter and the cooldown are the same (0.2.15).
 - 0.2.18 (with GEM Melee 0.1.34): range rings no longer wait for GEM Melee; {teleport} accepts vehicle-class units (the Terminator teleport button); bot-owned hammer / claw / sword Terminators teleport at enemies on their own.
 
+[gem_melta]
+name=Melta
+group=Vehicles and weapons
+summary=Melta weapons fire a short cone of heat instead of a flying round.
+- Everything in the cone is hit at once as the blast travels: men, creatures, vehicles, friend or foe. Damage falls off in four bands with distance.
+- Walls, buildings and wrecks stop the blast. Bushes, trees and crops do not, and catch fire.
+- Men close to the muzzle are set on fire; vehicles take hull damage and can lose crew or have the engine set alight.
+- Kills count for the firer (kills, veterancy, Kill Reward).
+- Force fields take the hit before their wearer.
+- Works in network games; damage is decided on the host.
+
 [gem_pathing]
 name=Pathing
 group=Vehicles and weapons
