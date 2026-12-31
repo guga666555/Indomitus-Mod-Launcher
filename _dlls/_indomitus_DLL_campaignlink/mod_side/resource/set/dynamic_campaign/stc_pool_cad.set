@@ -1,0 +1,4 @@
+;SDL
+
+; NOT USED ANY MORE - this file can be deleted (GEM CampaignLink does not read it).
+; One STC pool file per faction: the pool of this regiment (Cadian) is the {doctrine "cad"} group of stc_pool_ig.set.

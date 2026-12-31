@@ -1,4 +1,4 @@
-/* GEM SpawnOwner 0.1.0 - {spawn "<entity>" "<bone>" x owner}: what a unit's script spawns kills in the unit's name
+/* GEM SpawnOwner 0.1.1 - {spawn "<entity>" "<bone>" x owner}: what a unit's script spawns kills in the unit's name
  * Call to Arms: Gates of Hell (GEM 2, 1.069: game, editor, server)
  *
  * Script use: the extra word "owner" in a {spawn} call (anywhere the engine takes a word: after the name, the bone or the axis,
@@ -14,11 +14,14 @@
  *   SourceOf(rec, entity) (0xA741F0 / 0x8F45E0 / 0x885260): entity with a stuff extender ([[ent+0x578]+0x20]) that holds an item
  *     (+0x88) -> the record kept in the extender (+0xA8); else an actor -> itself; else empty. The contact event calls it for the
  *     toucher and copies the result to the victim ("who hit me last"), which delayed script damage reads later.
- * Hooks: Read / Execute vtable slots; in Read the word reader call and the script error call; in Execute the create call; SourceOf's
+ * Hooks: destructor / Read / Execute vtable slots; in Read the word reader call and the script error call; in Execute the create call; SourceOf's
  *   entry (first instruction moved to a trampoline).
  * Owner = the script's own entity if it is a unit; a weapon's or other carried entity's holder (flamers fire from the gun's script);
  *   a thing that has an owner itself passes it on. Kept in the spawned entity's extender when it has one (melee contactors:
  *   contact_all.ext "dummy_checker"), exactly like a thrown grenade; otherwise (40k_bullet_flamer* pieces) in this dll's table.
+ * 0.1.1 (Dec 30 2026, found by Alex): the list of owner spawns stopped at 12288; his melee scripts have 23868 (each hit is written
+ *   out per team and attack group), the rest had no owner. The list now grows, and vtable slot 0 (deleting destructor, 0x767070 /
+ *   0x5DC3A0 / 0x57A3B0) takes an action off it when the engine frees its script.
  * MP: damage is decided on the host, so the host needs it; every peer needs it to read the scripts (unknown word = script error).
  *
  * Build: build.bat
@@ -35,7 +38,7 @@
 #define MS __attribute__((ms_abi))
 #define HOOK __attribute__((used, ms_abi, force_align_arg_pointer))
 
-#define SO_VERSION "0.1.0"
+#define SO_VERSION "0.1.1"
 #define SO_WORD    "owner"
 
 /* ---------------------------------------------------------------- config / log */
@@ -72,6 +75,7 @@ static void logf_(const char *fmt, ...)
 #define ACT_NAME   0x50                      /* eAction_Spawn: entity name std::string */
 
 typedef MS uint64_t (*exec_fn)(void *self, void **ctx, void *a3, void *a4);
+typedef MS void *(*dtor_fn)(void *self, uint64_t flags);
 typedef MS uint64_t (*read_fn)(void *self, void *reader, void *a3, void *a4);
 typedef MS uint8_t *(*word_fn)(void *reader, uint64_t flag);
 typedef MS uint64_t (*err_fn)(const char *file, uint64_t line, const char *text, uint64_t code);
@@ -80,7 +84,7 @@ typedef MS uint8_t *(*source_fn)(uint8_t *rec, uint8_t *ent);
 typedef MS uint8_t *(*ctor_fn)(uint8_t *rec);
 typedef MS uint8_t *(*copy_fn)(uint8_t *dst, uint8_t *src);
 typedef MS void     (*fill_fn)(uint8_t *rec, uint8_t *actor);
-static exec_fn o_exec; static read_fn o_read; static word_fn o_word; static err_fn o_err; static create_fn o_create;
+static dtor_fn o_dtor; static exec_fn o_exec; static read_fn o_read; static word_fn o_word; static err_fn o_err; static create_fn o_create;
 static source_fn o_source; static ctor_fn e_ctor; static copy_fn e_copy; static fill_fn e_fill;
 static const void *g_stuffVt;
 
@@ -92,30 +96,51 @@ static const char *str_get(const uint8_t *p, size_t *n)
     return cap > 15 ? *(const char *const *)p : (const char *)p;
 }
 
-/* ---------------------------------------------------------------- marked {spawn} actions (open addressing, tombstones reused) */
-#define MARK_N 0x4000
-#define TOMB   ((void *)(uintptr_t)1)
-static void *volatile g_mark[MARK_N];
-static int g_marks;
-static uint32_t mhash(const void *p) { uint64_t x = (uint64_t)(uintptr_t)p >> 4; x *= 0x9E3779B97F4A7C15ull; return (uint32_t)(x >> 50) & (MARK_N - 1); }
-static int mark_find(const void *a)
+/* ---------------------------------------------------------------- marked {spawn} actions
+ * open addressing, at most half full (doubles when it would pass that), backward-shift delete: a miss always ends at a free slot */
+#define MARK_MIN 0x10000
+static void **g_mark;
+static uint32_t g_markCap, g_marks;
+static uint32_t mhash(const void *p) { uint64_t x = (uint64_t)(uintptr_t)p >> 4; x *= 0x9E3779B97F4A7C15ull; return (uint32_t)(x >> 36); }
+static int64_t mark_find(const void *a)
 {
     if (!g_marks) return -1;
-    for (uint32_t i = mhash(a), k = 0; k < MARK_N; k++, i = (i + 1) & (MARK_N - 1)) {
-        if (g_mark[i] == a) return (int)i;
-        if (!g_mark[i]) return -1;
-    }
+    uint32_t m = g_markCap - 1;
+    for (uint32_t i = mhash(a) & m; g_mark[i]; i = (i + 1) & m) if (g_mark[i] == a) return i;
     return -1;
+}
+static void mark_put(void **t, uint32_t m, void *a)
+{
+    uint32_t i = mhash(a) & m;
+    while (t[i]) i = (i + 1) & m;
+    t[i] = a;
 }
 static int mark_set(void *a)
 {
     if (mark_find(a) >= 0) return 1;
-    if (g_marks >= MARK_N * 3 / 4) return 0;
-    for (uint32_t i = mhash(a), k = 0; k < MARK_N; k++, i = (i + 1) & (MARK_N - 1))
-        if (!g_mark[i] || g_mark[i] == TOMB) { g_mark[i] = a; g_marks++; return 1; }
-    return 0;
+    if ((g_marks + 1) * 2 > g_markCap) {
+        uint32_t nc = g_markCap ? g_markCap * 2 : MARK_MIN;
+        void **t = nc <= 0x8000000 ? (void **)calloc(nc, sizeof *t) : NULL;
+        if (t) {
+            for (uint32_t i = 0; i < g_markCap; i++) if (g_mark[i]) mark_put(t, nc - 1, g_mark[i]);
+            free(g_mark); g_mark = t; g_markCap = nc;
+        } else if (g_marks + 1 >= g_markCap) return 0;            /* no memory: use the old one up, always one free slot */
+    }
+    mark_put(g_mark, g_markCap - 1, a);
+    g_marks++;
+    return 1;
 }
-static void mark_clear(const void *a) { int i = mark_find(a); if (i >= 0) { g_mark[i] = TOMB; g_marks--; } }
+static void mark_clear(const void *a)
+{
+    int64_t f = mark_find(a);
+    if (f < 0) return;
+    uint32_t m = g_markCap - 1, i = (uint32_t)f;
+    for (uint32_t j = (i + 1) & m; g_mark[j]; j = (j + 1) & m) {
+        uint32_t h = mhash(g_mark[j]) & m;
+        if (((j - h) & m) >= ((j - i) & m)) { g_mark[i] = g_mark[j]; i = j; }   /* its search path crosses the hole */
+    }
+    g_mark[i] = NULL; g_marks--;
+}
 
 /* ---------------------------------------------------------------- per-thread state (scripts can be read on a loading thread) */
 typedef struct { void *reading; int word_owner; void *exec; uint8_t *self; } tls_t;
@@ -210,6 +235,11 @@ static const char *act_name(const void *act, char *buf, size_t cap)
     return buf;
 }
 
+HOOK void *hk_dtor(void *self, uint64_t flags)
+{
+    lock(); mark_clear(self); unlock();
+    return o_dtor(self, flags);
+}
 HOOK uint64_t hk_read(void *self, void *reader, void *a3, void *a4)
 {
     tls_t *t = tls(); void *pr = t->reading; int pw = t->word_owner;
@@ -232,7 +262,7 @@ HOOK uint64_t hk_err(const char *file, uint64_t line, const char *text, uint64_t
     if (!t->word_owner || !t->reading) return o_err(file, line, text, code);
     t->word_owner = 0;
     lock(); int ok = mark_set(t->reading); unlock();
-    if (!ok && g_warns++ < 5) logf_("WARNING: too many \"" SO_WORD "\" spawns in the scripts, this one is not owned");
+    if (!ok && g_warns++ < 5) logf_("WARNING: out of memory for the list of \"" SO_WORD "\" spawns (%u so far): this one is not owned", g_marks);
     return 0;
 }
 HOOK uint64_t hk_exec(void *self, void **ctx, void *a3, void *a4)
@@ -258,7 +288,7 @@ static void give_owner(const void *act, uint8_t *e, uint8_t *self)
     else   { dst = own_new(e)->rec; how = "table"; st_table++; }
     if (rec) { if (rec != dst) e_copy(dst, rec); } else e_fill(dst, actor);
     if (g_lines < cfg_log) {
-        g_lines++;
+        if (!g_lines++) logf_("\"" SO_WORD "\" spawns in the loaded scripts: %u", g_marks);
         size_t n; const char *s = str_get(dst + 0x80, &n);
         logf_("owned: \"%s\" -> player %d, %.*s (%s%s)", act_name(act, nm, sizeof nm), dst[REC_PLAYER], (int)(n > 60 ? 60 : n), s, how, rec ? ", passed on" : "");
     }
@@ -292,7 +322,7 @@ HOOK uint8_t *hk_source(uint8_t *rec, uint8_t *ent)
 /* ---------------------------------------------------------------- finders (raw PE, no windows headers) */
 typedef struct { uint8_t *base; uint32_t size; uint8_t *lo, *hi, *pd, *pde; uint64_t pref; } img_t;
 typedef struct {
-    void **vt; uint8_t *read, *exec, *source, *wordsite, *errsite, *createsite;
+    void **vt; uint8_t *dtor, *read, *exec, *source, *wordsite, *errsite, *createsite;
     uint8_t *word, *err, *create, *ctor, *copy, *fill; void **stuff;
 } sites_t;
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
@@ -349,8 +379,13 @@ static const char *find_all(uint8_t *base, sites_t *s)
     if (!img_open(&im, base)) return "no .text section";
     if (!(s->vt = vtable(&im, ".?AUeAction_Spawn@Interaction@@"))) return "eAction_Spawn vtable not found";
     if (!(s->stuff = vtable(&im, ".?AVeStuffExtender@Entity@@"))) return "eStuffExtender vtable not found";
+    s->dtor = fixp(&im, (uint64_t)(uintptr_t)s->vt[0]);
     s->exec = fixp(&im, (uint64_t)(uintptr_t)s->vt[1]); s->read = fixp(&im, (uint64_t)(uintptr_t)s->vt[5]);
-    if (!in_text(&im, s->exec) || !in_text(&im, s->read)) return "spawn vtable slots 1 / 5 not in .text (already hooked?)";
+    if (!in_text(&im, s->dtor) || !in_text(&im, s->exec) || !in_text(&im, s->read)) return "spawn vtable slots 0 / 1 / 5 not in .text (already hooked?)";
+    /* slot 0 = a deleting destructor: test bl,1 ; je ; mov edx,size ; mov rcx,rdi ; call delete */
+    static const uint8_t DD[] = { 0xF6, 0xC3, 0x01, 0x74, 0x0D, 0xBA };
+    int dd = 0; for (uint8_t *p = s->dtor; p < s->dtor + 0x60; p++) if (!memcmp(p, DD, sizeof DD)) dd = 1;
+    if (!dd) return "spawn vtable slot 0 is not the destructor";
     uint8_t *re = func_end(&im, s->read), *xe = func_end(&im, s->exec);
     if (!re || !xe) return "spawn Read / Execute extent not found";
     /* Read: exactly one script error (mov r9d,0BAD0001h ... call) and one word read (mov dl,1 ; mov rcx,r12 ... call) */
@@ -429,14 +464,14 @@ static int near_ok(const uint8_t *a, const uint8_t *b) { int64_t d = a - b; retu
 /* page: 0x00 word, 0x10 err, 0x20 create, 0x30 source, 0x40 source trampoline. The code pages must be writable now. */
 static void patch(const sites_t *s, uint8_t *page)
 {
-    o_exec = (exec_fn)s->exec; o_read = (read_fn)s->read; o_word = (word_fn)s->word; o_err = (err_fn)s->err; o_create = (create_fn)s->create;
+    o_dtor = (dtor_fn)s->dtor; o_exec = (exec_fn)s->exec; o_read = (read_fn)s->read; o_word = (word_fn)s->word; o_err = (err_fn)s->err; o_create = (create_fn)s->create;
     e_ctor = (ctor_fn)s->ctor; e_copy = (copy_fn)s->copy; e_fill = (fill_fn)s->fill; g_stuffVt = s->stuff;
     put_abs(page, (void *)hk_word); put_abs(page + 0x10, (void *)hk_err); put_abs(page + 0x20, (void *)hk_create); put_abs(page + 0x30, (void *)hk_source);
     memcpy(page + 0x40, s->source, 5); put_abs(page + 0x45, s->source + 5);
     o_source = (source_fn)(page + 0x40);
     put_rel(s->wordsite, 0xE8, page); put_rel(s->errsite, 0xE8, page + 0x10); put_rel(s->createsite, 0xE8, page + 0x20);
     put_rel(s->source, 0xE9, page + 0x30);
-    s->vt[1] = (void *)hk_exec; s->vt[5] = (void *)hk_read;
+    s->vt[0] = (void *)hk_dtor; s->vt[1] = (void *)hk_exec; s->vt[5] = (void *)hk_read;
 }
 
 #ifndef SO_TEST
@@ -468,7 +503,7 @@ static void install(void)
     if (!page || !near_ok(page, s.source) || !near_ok(page, s.exec)) { logf_("[GEM SpawnOwner %s] NOT installed: no memory near the exe", SO_VERSION); return; }
     g_tlsi = TlsAlloc();
     if (g_tlsi == TLS_OUT_OF_INDEXES) { logf_("[GEM SpawnOwner %s] NOT installed: no thread slot", SO_VERSION); return; }
-    uint8_t *at[5] = { s.wordsite, s.errsite, s.createsite, s.source, (uint8_t *)&s.vt[1] }; SIZE_T len[5] = { 5, 5, 5, 5, 40 };
+    uint8_t *at[5] = { s.wordsite, s.errsite, s.createsite, s.source, (uint8_t *)&s.vt[0] }; SIZE_T len[5] = { 5, 5, 5, 5, 48 };
     DWORD old[5];
     /* call sites can share a page: unlock one by one, restore in reverse */
     for (int i = 0; i < 5; i++) if (!VirtualProtect(at[i], len[i], i < 4 ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE, &old[i])) {

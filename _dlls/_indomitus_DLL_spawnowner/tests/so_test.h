@@ -17,6 +17,7 @@ static MS uint64_t fk_tail(void) { f_tails++; return 0; }
 static MS uint64_t fk_err(const char *f, uint64_t l, const char *t, uint64_t c) { (void)f; (void)l; if (!strcmp(t, "invalid parameter") && (uint32_t)c == 0xBAD0001) f_errs++; return 0; }
 static MS uint64_t fk_imp(void) { return 1; }
 static MS void fk_fill(uint8_t *r, uint8_t *a) { if (!a) { r[0x10] = 0xFF; return; } r[0x10] = a[OFF_PLAYER]; memcpy(r + 0x80, "unit", 5); r[0x90] = 4; }
+static int f_dtors; static MS void *fk_dtor(void *s, uint64_t f) { (void)f; f_dtors++; return s; }
 static uint8_t *B;
 static void jmpto(uint32_t rva, const void *f) { put_abs(B + rva, f); }
 
@@ -103,8 +104,14 @@ int main(int argc, char **argv)
     { int lg = cfg_log; cfg_log = 0; ent_t *first = ent(1, 0xFF), *last = NULL; spawn(A2, man, first); int ok = who(first) == 2;
       for (int i = 0; i < 20000; i++) { ent_t *n = i % 2 ? ent(1, 0xFF) : last ? last : ent(1, 0xFF); spawn(A2, i & 4 ? man : tank, n); if (who(n) != (i & 4 ? 2 : 5)) ok = 0; last = n; }
       PASS(ok && who(first) == 0xFF, "20000 owned pieces: newest always right, oldest forgotten"); cfg_log = lg; }
-    { int ok = 1; static uint8_t m[13000 * 16]; int n0 = g_marks; for (int i = 0; i < 11000; i++) ok &= mark_set(m + i * 16); for (int i = 0; i < 11000; i++) ok &= mark_find(m + i * 16) >= 0;
-      for (int i = 0; i < 11000; i++) mark_clear(m + i * 16); for (int i = 0; i < 11000; i++) ok &= mark_find(m + i * 16) < 0; PASS(ok && g_marks == n0 && mark_find(A1) >= 0, "11000 owner spawns in the scripts"); }
+    { /* the mark list against a plain model: random add / remove over addresses 0x10 and 0x170 apart */
+      enum { M = 60000 }; static uint8_t in[M]; uint8_t *mem = calloc(M, 0x170); uint32_t n0 = g_marks, cnt = 0, x = 12345; int ok = 1;
+      for (int i = 0; i < 3000000; i++) { x = x * 1664525u + 1013904223u; uint32_t k = (x >> 8) % M; void *a = mem + (size_t)k * (k & 1 ? 0x170 : 0x10) + (k & 1 ? 0 : 8 * 0);
+        if (!(k & 1) && k * 0x10 % 0x170 == 0) continue;                                  /* would share an address with an odd one */
+        if ((x >> 3) & 1) { ok &= mark_set(a); cnt += !in[k]; in[k] = 1; } else { mark_clear(a); cnt -= in[k]; in[k] = 0; }
+        if (!(i & 63)) ok &= (mark_find(a) >= 0) == in[k] && g_marks == n0 + cnt; }
+      for (uint32_t k = 0; k < M; k++) { if (!(k & 1) && k * 0x10 % 0x170 == 0) continue; void *a = mem + (size_t)k * (k & 1 ? 0x170 : 0x10); ok &= (mark_find(a) >= 0) == in[k]; mark_clear(a); }
+      PASS(ok && g_marks == n0 && mark_find(A1) >= 0 && mark_find(A2) >= 0, "mark list = model over 3000000 random adds / removes"); free(mem); }
     /* 2. the engine's real word loop, fed by a stand-in text reader */
     const uint32_t *r = R[which];
     jmpto(r[0], fk_name); jmpto(r[1], fk_peek); jmpto(r[2], fk_quoted); jmpto(r[3], fk_axis); jmpto(r[4], fk_tail);
@@ -121,6 +128,18 @@ int main(int argc, char **argv)
     P("parse \"m\" \"bone\" x bogus: still a script error", 0, 1, 1, "'m", "'bone", "x", "bogus");
     P("parse \"m\" owner bogus: owned, and still one error", 1, 1, 1, "'m", "owner", "bogus");
     P("parse \"m\" owners: not the word", 0, 1, 1, "'m", "owners");
+    { static const int N[2] = { 23868, 200000 };
+      for (int q = 0; q < 2; q++) { int n = N[q], got = 0; uint8_t *pool = calloc(n, 0x170); f_errs = 0;
+        for (int i = 0; i < n; i++) { const char *tk[] = { "'m", "'bone", "x", "owner", NULL }; T = tk; hk_read(pool + (size_t)i * 0x170, pool, 0, 0); }
+        for (int i = 0; i < n; i++) got += mark_find(pool + (size_t)i * 0x170) >= 0;
+        char nm[96]; snprintf(nm, sizeof nm, "%d owner spawns read by the engine: %d owned, %d not", n, got, n - got); PASS(got == n, nm);
+        o_dtor = fk_dtor; for (int i = 0; i < n; i++) hk_dtor(pool + (size_t)i * 0x170, 0);
+        PASS(g_marks == 2 && f_dtors == n, "  scripts unloaded (engine deletes them): list back to what it was"); f_dtors = 0;
+        free(pool); }
+      uint32_t cap = g_markCap; int ok = 1; uint8_t *pool = calloc(23868, 0x170);          /* 50 map loads, every other one without the word */
+      for (int r = 0; r < 50; r++) { for (int i = 0; i < 23868; i++) { const char *t1[] = { "'m", "'bone", "x", "owner", NULL }, *t2[] = { "'m", "'bone", "x", NULL }; T = r & 1 ? t2 : t1; hk_read(pool + (size_t)i * 0x170, pool, 0, 0); }
+        ok &= g_marks == (r & 1 ? 2u : 23870u); if (!(r & 1) && r % 4 == 0) for (int i = 0; i < 23868; i++) hk_dtor(pool + (size_t)i * 0x170, 1); }
+      PASS(ok && g_markCap == cap, "50 script loads on the same addresses: exact, list does not grow"); free(pool); }
     printf(bad ? "SOME FAILED\n" : "ALL OK\n");
     return bad != 0;
 }

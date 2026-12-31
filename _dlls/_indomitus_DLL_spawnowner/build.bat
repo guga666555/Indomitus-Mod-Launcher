@@ -1,5 +1,5 @@
 @echo off
-rem GEM SpawnOwner 0.1.0 build - Indomitus Launcher payload dll
+rem GEM SpawnOwner 0.1.1 build - Indomitus Launcher payload dll
 rem   build.bat          -> dist\gem_spawnowner.dll + dist\gem_spawnowner.ini
 rem   build.bat payload  -> the above, then copies both into ..\..\launcher\payload\
 rem zig: ..\..\zig\zig.exe, else zig on PATH, else python -m ziglang

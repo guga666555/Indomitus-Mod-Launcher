@@ -264,6 +264,18 @@
  * 0.41 (no new patch; Dec 28 2026): an attacked world is known once its battle has ENDED (hk_finish), no longer when it
  *   starts: starting and restarting or leaving a mission scouted the world for free.
  *
+ * 0.41-g1 (no new patch; Gustavo, Dec 30 2026: "bring this to frontend code in the dynamic campaign folder ... the pool list for each
+ *   faction's STCs (if none are found, no STCs for that faction), 2 arguments: the unit name and the chance of it showing"):
+ *   STC pools as mod files. set\dynamic_campaign\stc_pool_<tag>.set of every mod folder (<game>\mods\<mod>\resource\[40k_]set\..., and the
+ *   Workshop folder), <tag> = an army id or a regiment tag, lines {"<unit set entry>" <chance>} (optional: from <played games>).
+ *   Such a file REPLACES the ini's Pool_<tag>; chance = the entry's weight among the pool's open entries (any tag, the Guard
+ *   regiments' newest-first table is for ini pools only). A file without a valid line = no STC for that tag. Read once, at load,
+ *   from the disk (the engine does not load these files): Workshop mods first, then <game>\mods by folder name, the last one wins.
+ *   [Relics] ModPools=0 = ini pools only. MAX_RENT 16 -> 32. On top of Alex's 0.41.
+ *   One file per FACTION (Gustavo, same evening: "you made one for each doctrine? it should be per faction"): the pool of a regiment
+ *   is a group {doctrine "<tag>" {"unit" chance} ...} inside its faction's file (it replaces Pool_<tag>). A file of its own for a
+ *   tag that any file names as a doctrine is not read.
+ *
  * Build: build.bat    Offline test: build.bat test <binaries\x64>
  */
 #define WIN32_LEAN_AND_MEAN
@@ -275,7 +287,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define CL_VERSION "0.41"
+#define CL_VERSION "0.41-g1"
 #define CL_VERNUM  410
 #define CL_SECT    "CampaignLink"
 #define CL_LINKS   "Links"
@@ -403,10 +415,11 @@ static int   cfg_inv = 1;                                    /* 0.20: invasion w
 /* 0.24: relic worlds: a rare unit of the user's army; the first won battle there unlocks its research row and gives one free squad */
 #define CL_RELIC   "Relics"
 #define MAX_RPOOL  16
-#define MAX_RENT   16
+#define MAX_RENT   32
 #define RL_NAME    64
-static int   cfg_relic = 1, cfg_rl_chance = 7, cfg_rl_unlock = 1, cfg_rl_grant = 1;
-static struct { char army[12]; int n; char e[MAX_RENT][RL_NAME]; int g[MAX_RENT]; } cfg_rpool[MAX_RPOOL];   /* g: played games from which the entry can be drawn (entry@N) */   /* army = Pool_<tag>: an army or a regiment tag */
+static int   cfg_relic = 1, cfg_rl_chance = 7, cfg_rl_unlock = 1, cfg_rl_grant = 1, cfg_rl_modpools = 1;
+/* 0.41-g1: mod = 1: read from a mod's stc_pool_<tag>.set; w = the entry's chance x 100 (its weight among the open entries) */
+static struct { char army[12]; int n; char e[MAX_RENT][RL_NAME]; int g[MAX_RENT]; int w[MAX_RENT]; int mod; } cfg_rpool[MAX_RPOOL];   /* g: played games from which the entry can be drawn (entry@N) */   /* army = Pool_<tag>: an army or a regiment tag */
 static char g_rl_tag[12];                                      /* 0.24b: the pool in use */
 static int  g_rl_tagok;
 static int   cfg_nrpool;
@@ -666,15 +679,16 @@ static void world_defaults(void)
     for (int d = 0; d < N_DUR; d++) cfg_nwm[d] = cfg_ngrp[d] = 0;
     cfg_storm = 1; cfg_st_chance = 12; cfg_st_min = 2; cfg_st_max = 3; cfg_st_first = 2; cfg_st_gap = 2;
     cfg_cond = 1; cfg_cd_chance = 20; cfg_cdw[0] = 1; cfg_cdw[1] = 1; cfg_cachemp = 300; cfg_cachelate = 1000; cfg_cachegame = 20; cfg_ammoch = 10; cfg_ammoap = 1500; cfg_ammomid = 2000; cfg_ammolate = 3000; cfg_inv = 1; cfg_snd = 1; memset(cfg_snd_n, 0, sizeof cfg_snd_n);
-    cfg_relic = 1; cfg_rl_chance = 7; cfg_rl_unlock = 1; cfg_rl_grant = 1; cfg_nrpool = 0;
+    cfg_relic = 1; cfg_rl_chance = 7; cfg_rl_unlock = 1; cfg_rl_grant = 1; cfg_rl_modpools = 1; cfg_nrpool = 0;
 }
+static int file_there(const char *path);
 /* 0.24: "entry, entry, ..." -> the relic pool of an army (spaces around names are dropped) */
 static void parse_rpool(const char *army, const char *spec)
 {
     if (!army[0] || strlen(army) >= sizeof cfg_rpool[0].army || cfg_nrpool >= MAX_RPOOL) return;
     int i = cfg_nrpool;
     g_rl_tagok = 0;
-    strcpy(cfg_rpool[i].army, army); cfg_rpool[i].n = 0;
+    strcpy(cfg_rpool[i].army, army); cfg_rpool[i].n = 0; cfg_rpool[i].mod = 0;
     const char *c = spec;
     while (*c && cfg_rpool[i].n < MAX_RENT) {
         while (*c == ' ' || *c == ',' || *c == '\t') c++;
@@ -684,9 +698,229 @@ static void parse_rpool(const char *army, const char *spec)
         while (e > b && (e[-1] == ' ' || e[-1] == '\t')) e--;
         int g = 0;
         for (const char *a = b; a < e; a++) if (*a == '@') { g = atoi(a + 1); if (g < 0) g = 0; e = a; while (e > b && (e[-1] == ' ' || e[-1] == '\t')) e--; break; }
-        if (e > b && (size_t)(e - b) < RL_NAME) { memcpy(cfg_rpool[i].e[cfg_rpool[i].n], b, (size_t)(e - b)); cfg_rpool[i].e[cfg_rpool[i].n][e - b] = 0; cfg_rpool[i].g[cfg_rpool[i].n++] = g; }
+        if (e > b && (size_t)(e - b) < RL_NAME) { memcpy(cfg_rpool[i].e[cfg_rpool[i].n], b, (size_t)(e - b)); cfg_rpool[i].e[cfg_rpool[i].n][e - b] = 0; cfg_rpool[i].w[cfg_rpool[i].n] = 0; cfg_rpool[i].g[cfg_rpool[i].n++] = g; }
     }
     if (cfg_rpool[i].n) cfg_nrpool++;
+}
+/* 0.41-g1: the text of a mod's stc_pool_<tag>.set -> the pool of <tag>, in place of the ini's Pool_<tag>.
+       ; comment                                   (to the end of the line)
+       {stc_pool
+           {"<unit set entry>" <chance>}           chance > 0, the entry's weight among the pool's open entries
+           {"<unit set entry>" <chance> from <N>}  open from N played games on
+       }
+   Only the {"name" number ...} groups are read; a group without a name, without a chance or with chance <= 0 is skipped
+   (*skipped). No valid group: the tag has no pool (no STC for it). Returns the entries kept, -1 = not taken. `text` is changed. */
+static int parse_mpool(const char *tag, char *text, int *skipped)
+{
+    static char pe[MAX_RENT][RL_NAME];
+    int pg[MAX_RENT], pw[MAX_RENT], n = 0, sk = 0, q = 0;
+    if (skipped) *skipped = 0;
+    if (!tag[0] || strlen(tag) >= sizeof cfg_rpool[0].army) return -1;
+    for (char *c = text; *c; c++) {
+        if (*c == '"') q = !q;
+        else if (*c == '\n' || *c == '\r') q = 0;
+        else if (*c == ';' && !q) { while (*c && *c != '\n') *c++ = ' '; if (!*c) break; }
+    }
+    for (const char *c = text; (c = strchr(c, '{')) != NULL; ) {
+        c++;
+        while (*c == ' ' || *c == '\t') c++;
+        if (*c != '"') continue;
+        const char *b = ++c, *e = strchr(b, '"');
+        if (!e) break;
+        c = e + 1;
+        while (b < e && (*b == ' ' || *b == '\t')) b++;
+        while (e > b && (e[-1] == ' ' || e[-1] == '\t')) e--;
+        char *end = NULL;
+        double ch = strtod(c, &end);
+        int from = 0;
+        if (end && end != c) {
+            const char *f = end;
+            while (*f == ' ' || *f == '\t') f++;
+            if (!_strnicmp(f, "from", 4)) { from = atoi(f + 4); if (from < 0) from = 0; }
+        }
+        if (e == b || (size_t)(e - b) >= RL_NAME || !end || end == c || !(ch > 0) || n >= MAX_RENT) { sk++; continue; }
+        if (ch > 10000) ch = 10000;
+        memcpy(pe[n], b, (size_t)(e - b)); pe[n][e - b] = 0;
+        pw[n] = (int)(ch * 100 + 0.5); if (pw[n] < 1) pw[n] = 1;
+        pg[n++] = from;
+    }
+    if (skipped) *skipped = sk;
+    int i = 0;
+    while (i < cfg_nrpool && strcmp(cfg_rpool[i].army, tag)) i++;
+    g_rl_tagok = 0;
+    if (!n) {                                                   /* the file takes the tag's pool away */
+        if (i < cfg_nrpool) { for (int k = i; k + 1 < cfg_nrpool; k++) cfg_rpool[k] = cfg_rpool[k + 1]; cfg_nrpool--; }
+        return 0;
+    }
+    if (i >= MAX_RPOOL) return -1;
+    strcpy(cfg_rpool[i].army, tag); cfg_rpool[i].n = n; cfg_rpool[i].mod = 1;
+    for (int k = 0; k < n; k++) { strcpy(cfg_rpool[i].e[k], pe[k]); cfg_rpool[i].g[k] = pg[k]; cfg_rpool[i].w[k] = pw[k]; }
+    if (i == cfg_nrpool) cfg_nrpool++;
+    return n;
+}
+/* 0.41-g1: the stc_pool_<tag>.set files of every mod folder under the game's root. Workshop mods first, then <root>\mods by
+   folder name; inside a mod resource\set before resource\40k_set; applied in that order, so the last one wins a tag. */
+#define CL_APPID  "400750"
+#define MP_MAX    48
+#define MP_PRE    "stc_pool_"
+typedef struct { char key[96], mod[64], tag[12], path[MAX_PATH]; } MpFile;
+static char g_mp_log[1600], g_mp_root[MAX_PATH];
+static int  g_mp_files;
+static int mp_cmp(const void *a, const void *b) { return strcmp(((const MpFile *)a)->key, ((const MpFile *)b)->key); }
+static void mp_collect(const char *base, int workshop, MpFile *f, int *n)
+{
+    static const char *const SUB[2] = { "resource\\set\\dynamic_campaign", "resource\\40k_set\\dynamic_campaign" };
+    char pat[MAX_PATH];
+    WIN32_FIND_DATAA fd, ff;
+    if (snprintf(pat, sizeof pat, "%s\\*", base) >= (int)sizeof pat) return;
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        size_t ml = strlen(fd.cFileName);
+        int good = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && ml && ml < 56;
+        for (const char *c = fd.cFileName; *c && good; c++) good = isalnum((unsigned char)*c) || *c == '_' || *c == '-';   /* the names the game takes for a mod */
+        if (!good) continue;
+        for (int s = 0; s < 2; s++) {
+            if (snprintf(pat, sizeof pat, "%s\\%s\\%s\\" MP_PRE "*.set", base, fd.cFileName, SUB[s]) >= (int)sizeof pat) continue;
+            HANDLE g = FindFirstFileA(pat, &ff);
+            if (g == INVALID_HANDLE_VALUE) continue;
+            do {
+                size_t L = strlen(ff.cFileName), pl = sizeof MP_PRE - 1;
+                if ((ff.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || L <= pl + 4 || L - pl - 4 >= sizeof f[0].tag) continue;
+                if (_strnicmp(ff.cFileName, MP_PRE, pl) || _stricmp(ff.cFileName + L - 4, ".set")) continue;   /* not "x.set.bak", "x.settings" */
+                if (*n >= MP_MAX) break;
+                MpFile *m = &f[*n];
+                size_t tl = L - pl - 4; int tok = 1;
+                for (size_t k = 0; k < tl; k++) { char ch = (char)tolower((unsigned char)ff.cFileName[pl + k]); m->tag[k] = ch; tok &= isalnum((unsigned char)ch) || ch == '_'; }
+                m->tag[tl] = 0;
+                if (!tok) continue;
+                snprintf(m->mod, sizeof m->mod, "%s%s", workshop ? "mod_" : "", fd.cFileName);
+                for (char *c = m->mod; *c; c++) *c = (char)tolower((unsigned char)*c);
+                snprintf(m->key, sizeof m->key, "%d%s|%d|%s", workshop ? 0 : 1, m->mod, s, m->tag);
+                if (snprintf(m->path, sizeof m->path, "%s\\%s\\%s\\%s", base, fd.cFileName, SUB[s], ff.cFileName) >= (int)sizeof m->path) continue;
+                (*n)++;
+            } while (FindNextFileA(g, &ff));
+            FindClose(g);
+        }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+}
+/* 0.41-g1: one file per faction. A regiment's pool is a group inside its faction's file:
+       {stc_pool
+           {"unit" chance}                          the faction's own pool (no regiment researched)
+           {doctrine "cad"  {"unit" chance} ...}    the pool of the regiment `cad` (rows under prog_*_cad_doctrine), in place of Pool_cad
+       }
+   mp_file cuts the doctrine groups out of `text` (comments blanked first). apply = 0: only their tags are noted in g_mp_doc.
+   apply = 1: each group becomes the pool of its tag, the rest of the text the pool of `ftag`; what was read is added to `note`. */
+#define MP_DOCS 32
+static char g_mp_doc[MP_DOCS][12];
+static int  g_mp_ndoc;
+static int mp_is_doc(const char *tag) { for (int i = 0; i < g_mp_ndoc; i++) if (!strcmp(g_mp_doc[i], tag)) return 1; return 0; }
+static void mp_file(const char *ftag, char *text, int apply, char *note, size_t ncap)
+{
+    static char sub[32768];
+    int q = 0, sk = 0, skb = 0;
+    size_t nn = 0;
+    if (note && ncap) note[0] = 0;
+    for (char *c = text; *c; c++) {
+        if (*c == '"') q = !q;
+        else if (*c == '\n' || *c == '\r') q = 0;
+        else if (*c == ';' && !q) { while (*c && *c != '\n') *c++ = ' '; if (!*c) break; }
+    }
+    for (char *c = text; (c = strchr(c, '{')) != NULL; ) {
+        char *s0 = c++, *w = c;
+        while (*w == ' ' || *w == '\t') w++;
+        if (_strnicmp(w, "doctrine", 8) || isalnum((unsigned char)w[8]) || w[8] == '_') continue;
+        /* the group's end: the brace that closes it (braces inside quotes do not count) */
+        char *e = w + 8; int depth = 1; q = 0;
+        for (; *e && depth; e++) {
+            if (*e == '"') q = !q;
+            else if (*e == '\n' || *e == '\r') q = 0;
+            else if (!q && *e == '{') depth++;
+            else if (!q && *e == '}') depth--;
+        }
+        char *end = depth ? e : e - 1;                          /* the closing brace, or the text's end */
+        char tag[12] = ""; char *t = w + 8;
+        while (t < end && (*t == ' ' || *t == '\t' || *t == '\r' || *t == '\n')) t++;
+        char *body = t;
+        if (t < end && *t == '"') {
+            char *t2 = t + 1; size_t k = 0; int good = 1;
+            while (t2 < end && *t2 != '"') { if (k < sizeof tag - 1) tag[k++] = (char)tolower((unsigned char)*t2); else good = 0; good &= isalnum((unsigned char)*t2) || *t2 == '_'; t2++; }
+            tag[good ? k : 0] = 0;
+            body = t2 < end ? t2 + 1 : end;
+        }
+        if (!tag[0]) sk++;
+        else if (!apply) { if (!mp_is_doc(tag) && g_mp_ndoc < MP_DOCS) strcpy(g_mp_doc[g_mp_ndoc++], tag); }
+        else {
+            size_t bl = (size_t)(end - body);
+            if (bl >= sizeof sub) bl = sizeof sub - 1;
+            memcpy(sub, body, bl); sub[bl] = 0;
+            int s1 = 0, kept = parse_mpool(tag, sub, &s1);
+            sk += s1;
+            if (note && nn + 40 < ncap) nn += (size_t)snprintf(note + nn, ncap - nn, kept < 0 ? " %s NOT taken" : kept ? " %s %d" : " %s none", tag, kept);
+        }
+        for (char *z = s0; z < e; z++) if (*z != '\n' && *z != '\r') *z = ' ';
+        c = e;
+    }
+    if (!apply) return;
+    int kept = parse_mpool(ftag, text, &skb);
+    sk += skb;
+    char head[80];
+    if (kept < 0) snprintf(head, sizeof head, "%s NOT taken (%d pools already)", ftag, MAX_RPOOL);
+    else if (!kept) snprintf(head, sizeof head, "%s no valid entry: no STC for it", ftag);
+    else snprintf(head, sizeof head, "%s %d", ftag, kept);
+    if (note && ncap) {
+        char tail[400]; snprintf(tail, sizeof tail, "%s", note);
+        nn = (size_t)snprintf(note, ncap, "%s%s%s", head, tail[0] ? " + doctrines" : "", tail);
+        if (sk && nn < ncap) snprintf(note + nn, ncap - nn, " (%d line(s) skipped)", sk);
+    }
+}
+static size_t mp_read(const char *path, char *buf, size_t cap)
+{
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return 0;
+    size_t got = fread(buf, 1, cap - 1, fp);
+    fclose(fp);
+    buf[got] = 0;
+    for (size_t k = 0; k < got; k++) if (!buf[k]) buf[k] = ' ';
+    return got;
+}
+static void mod_pools_scan(const char *root)
+{
+    static MpFile f[MP_MAX];
+    static char buf[32768];
+    char base[MAX_PATH], note[420];
+    int n = 0; size_t ln = 0;
+    g_mp_log[0] = 0; g_mp_files = 0; g_mp_ndoc = 0;
+    snprintf(g_mp_root, sizeof g_mp_root, "%s", root);
+    if (snprintf(base, sizeof base, "%s\\..\\..\\workshop\\content\\" CL_APPID, root) < (int)sizeof base) mp_collect(base, 1, f, &n);
+    if (snprintf(base, sizeof base, "%s\\mods", root) < (int)sizeof base) mp_collect(base, 0, f, &n);
+    qsort(f, (size_t)n, sizeof f[0], mp_cmp);
+    for (int i = 0; i < n; i++) if (mp_read(f[i].path, buf, sizeof buf)) mp_file(f[i].tag, buf, 0, NULL, 0);   /* which tags are doctrines */
+    for (int i = 0; i < n; i++) {
+        if (!mp_read(f[i].path, buf, sizeof buf)) continue;
+        g_mp_files++;
+        if (mp_is_doc(f[i].tag)) snprintf(note, sizeof note, "%s NOT read (a doctrine: its pool is the {doctrine \"%s\"} group of its faction's file)", f[i].tag, f[i].tag);
+        else mp_file(f[i].tag, buf, 1, note, sizeof note);
+        if (ln + strlen(note) + 80 < sizeof g_mp_log) ln += (size_t)snprintf(g_mp_log + ln, sizeof g_mp_log - ln, "%s%s <- %s", ln ? ", " : "", note, f[i].mod);
+    }
+}
+/* the game's root = the first folder above the exe that holds "mods" or "resource" (<root>\binaries\x64\<exe>) */
+static void mod_pools_load(void)
+{
+    char d[MAX_PATH], t[MAX_PATH + 16];
+    DWORD n = GetModuleFileNameA(NULL, d, MAX_PATH);
+    g_mp_log[0] = 0; g_mp_files = 0; g_mp_root[0] = 0;
+    if (!n || n >= MAX_PATH) return;
+    for (int up = 0; up < 4; up++) {
+        char *p = strrchr(d, '\\');
+        if (!p) return;
+        *p = 0;
+        snprintf(t, sizeof t, "%s\\mods", d);
+        int there = file_there(t);
+        if (!there) { snprintf(t, sizeof t, "%s\\resource", d); there = file_there(t); }
+        if (there) { mod_pools_scan(d); return; }
+    }
 }
 static int ini_int(const char *sect, const char *key, int def, int lo, int hi, const char *ini)
 {
@@ -827,6 +1061,9 @@ static void load_ini(const char *ini)
             parse_rpool(tag, eq + 1);
         }
     }
+    cfg_rl_modpools = GetPrivateProfileIntA(CL_RELIC, "ModPools", 1, ini);
+    if (cfg_rl_modpools) mod_pools_load();                      /* 0.41-g1: a mod's stc_pool_<tag>.set replaces Pool_<tag> */
+    else { g_mp_log[0] = 0; g_mp_files = 0; g_mp_root[0] = 0; }
     cfg_snd       = GetPrivateProfileIntA("MapSounds", "MapSounds", 1, ini);
     for (int i = 0; i < SE_N; i++) {
         char v[32]; int a = 0, b = 0;
@@ -1967,6 +2204,17 @@ static const char *rl_at(const char *nm, size_t n, int games)
     int ok[MAX_RENT], m = 0;                                    /* 0.24b: only entries open by the played games (entry@N) */
     for (int j = 0; j < cfg_rpool[pi].n; j++) if (games >= cfg_rpool[pi].g[j]) ok[m++] = j;
     if (!m) return NULL;
+    if (cfg_rpool[pi].mod) {                                    /* 0.41-g1: a mod file's pool: every entry by its own chance */
+        uint64_t tot = 0, pick;
+        for (int j = 0; j < m; j++) tot += (uint64_t)cfg_rpool[pi].w[ok[j]];
+        if (!tot) return NULL;
+        pick = (r >> 16) % tot;
+        for (int j = 0; j < m; j++) {
+            if (pick < (uint64_t)cfg_rpool[pi].w[ok[j]]) return cfg_rpool[pi].e[ok[j]];
+            pick -= (uint64_t)cfg_rpool[pi].w[ok[j]];
+        }
+        return cfg_rpool[pi].e[ok[m - 1]];
+    }
     /* Only the six Guard regiments use the new, chronological reward tables. */
     if (strcmp(tag, "cad") && strcmp(tag, "dk") && strcmp(tag, "ely") &&
         strcmp(tag, "sl") && strcmp(tag, "bp") && strcmp(tag, "dg"))
@@ -6091,13 +6339,17 @@ static void install(void)
               O_DLG_LOC, O_DLG_LOC ? O_DLG_LOC + 8 : 0, O_DLG_PARENT, SL_MOVED, O_DLG_HINT, SL_HINTED, cfg_popup, cfg_hints);
     }
     {   /* 0.24 */
-        int np = 0; char pools[300]; size_t pn = 0; pools[0] = 0;
-        for (int i = 0; i < cfg_nrpool && pn < sizeof pools - 20; i++) { np += cfg_rpool[i].n; pn += (size_t)snprintf(pools + pn, sizeof pools - pn, "%s%s %d", i ? ", " : "", cfg_rpool[i].army, cfg_rpool[i].n); }
+        int np = 0; char pools[400]; size_t pn = 0; pools[0] = 0;
+        for (int i = 0; i < cfg_nrpool && pn < sizeof pools - 28; i++) { np += cfg_rpool[i].n; pn += (size_t)snprintf(pools + pn, sizeof pools - pn, "%s%s %d%s", i ? ", " : "", cfg_rpool[i].army, cfg_rpool[i].n, cfg_rpool[i].mod ? " (mod)" : ""); }
         const char *re = !cfg_relic ? "Relics=0" : !cfg_rl_grant ? "Grant=0" : find_relic();
         if (!re && g_buy_ses != O_VIEW_SES) { re = "the buy's session offset differs from the map's"; f_buy = NULL; }
         logf_("relics: Relics=%d Chance=%d Unlock=%d | pools: %s | free squad: %s%s | buy exe+0x%llX (resources +0x%X, session +0x%X) cost exe+0x%llX squads exe+0x%llX lookup exe+0x%llX",
               cfg_relic, cfg_rl_chance, cfg_rl_unlock, np ? pools : "none (no relic worlds)", re ? "NOT installed: " : "installed", re ? re : "",
               OFF(f_buy), g_buy_res, g_buy_ses, OFF(f_cost), OFF(f_squads), OFF(f_lookup));
+        /* 0.41-g1 */
+        if (!cfg_rl_modpools) logf_("relics: mod pools: ModPools=0, the ini's Pool_ lines only");
+        else logf_("relics: mod pools (set\\dynamic_campaign\\" MP_PRE "<tag>.set, each replaces Pool_<tag>): %d file(s)%s%s | mod folders under %s",
+                   g_mp_files, g_mp_files ? ": " : "", g_mp_log, g_mp_root[0] ? g_mp_root : "(the game's folder was not found)");
     }
     {   /* 0.21 */
         const char *se = cfg_snd ? find_snd() : "MapSounds=0";
@@ -6590,6 +6842,11 @@ static int t_ini(const char *file)
     }
     printf("%s\n", bad ? "" : "  OK");
     bad += t_ini_worlds();
+    {   /* 0.41-g1: the STC pools as the dll reads them (ini lines, then the mod files found from this exe's folder) */
+        printf("  Relics: Relics=%d Chance=%d Unlock=%d Grant=%d ModPools=%d | pools:", cfg_relic, cfg_rl_chance, cfg_rl_unlock, cfg_rl_grant, cfg_rl_modpools);
+        for (int i = 0; i < cfg_nrpool; i++) printf(" %s %d%s", cfg_rpool[i].army, cfg_rpool[i].n, cfg_rpool[i].mod ? " (mod)" : "");
+        printf(" | mod pool files: %d%s%s\n", g_mp_files, g_mp_files ? ": " : "", g_mp_log);
+    }
     return bad != 0;
 }
 
@@ -8335,6 +8592,105 @@ int main(int argc, char **argv)
                     ok(pool_ok && stable && same && !hq && nr * 1000 > nall * 55 && nr * 1000 < nall * 85 && pick[0] * 5 > nr && pick[1] * 5 > nr && pick[2] * 5 > nr,
                        "relics: Chance=7: about one world in 14 holds a relic of the user's army pool, every pool unit drawn; never HQ or column one; "
                        "the same at every call; every other world keeps its condition");
+                    {   /* 0.41-g1: pools from a mod's stc_pool_<tag>.set */
+                        int g0 = g_gs_games, sk = 0;
+                        cfg_nrpool = 0; parse_rpool(ua, "ini_a, ini_b"); parse_rpool("zz", "zz_a");
+                        char t1[] = ";SDL\r\n; STC pool {\"ghost\" 50}\r\n{stc_pool\r\n\t{\"mod_a\" 75}\t; {\"ghost\" 5}\r\n\t{ \" mod_b \"  25 from 6 }\r\n\t{\"none\"}\r\n\t{\"zero\" 0}\r\n\t{\"\" 3}\r\n}\r\n";
+                        int k1 = parse_mpool(ua, t1, &sk), pi = 0;
+                        while (pi < cfg_nrpool && strcmp(cfg_rpool[pi].army, ua)) pi++;
+                        ok(k1 == 2 && sk == 3 && cfg_nrpool == 2 && pi == 0 && cfg_rpool[pi].mod == 1 && cfg_rpool[pi].n == 2 && !strcmp(cfg_rpool[pi].e[0], "mod_a")
+                           && cfg_rpool[pi].w[0] == 7500 && cfg_rpool[pi].g[0] == 0 && !strcmp(cfg_rpool[pi].e[1], "mod_b") && cfg_rpool[pi].w[1] == 2500 && cfg_rpool[pi].g[1] == 6
+                           && !cfg_rpool[1].mod && !strcmp(cfg_rpool[1].e[0], "zz_a"),
+                           "0.41-g1 mod pool: {\"unit\" chance [from N]} lines replace the ini's Pool_<tag>; comments, no chance, chance 0, no name: skipped");
+                        int na = 0, nb = 0, nx = 0, early = 1;
+                        cfg_rl_chance = 100;
+                        for (uint64_t k = 1; k <= 4000; k++) {
+                            g_gs.key = k * 0x9E3779B97F4A7C15ull;
+                            g_gs_games = 10; const char *e = rl_raw("point_3_1", 9);
+                            if (e && !strcmp(e, "mod_a")) na++; else if (e && !strcmp(e, "mod_b")) nb++; else nx++;
+                            g_gs_games = 5; e = rl_raw("point_3_1", 9);
+                            early &= e && !strcmp(e, "mod_a");
+                        }
+                        ok(!nx && na > 2850 && na < 3150 && nb > 850 && nb < 1150 && early,
+                           "0.41-g1 mod pool: chance 75 / 25 = three draws in four / one in four; an entry \"from 6\" is not drawn before 6 played games");
+                        char t2[] = "; no entries\n{stc_pool\n}\n", t3[] = "{stc_pool {\"mod_c\" 0.5} {\"mod_d\" 2,5}}";
+                        int k2 = parse_mpool(ua, t2, &sk), gone = cfg_nrpool == 1 && !strcmp(cfg_rpool[0].army, "zz") && !rl_raw("point_3_1", 9);
+                        int k3 = parse_mpool("zz", t3, &sk);
+                        ok(k2 == 0 && gone && k3 == 2 && cfg_nrpool == 1 && cfg_rpool[0].mod && cfg_rpool[0].w[0] == 50 && cfg_rpool[0].w[1] == 200,
+                           "0.41-g1 mod pool: a file without a valid line takes the tag's pool away (no STC for that army); chance 0.5 is taken");
+                        {   /* the files on the disk: Workshop first, then mods by name, set before 40k_set; the last one wins */
+                            char root[MAX_PATH], tp[MAX_PATH], fn[MAX_PATH + 160], own[40];
+                            static const char *const D[] = {
+                                "game", "game\\mods", "game\\mods\\indomitus_001", "game\\mods\\indomitus_001\\resource", "game\\mods\\indomitus_001\\resource\\set",
+                                "game\\mods\\indomitus_001\\resource\\set\\dynamic_campaign", "game\\mods\\Indomitus_002", "game\\mods\\Indomitus_002\\resource",
+                                "game\\mods\\Indomitus_002\\resource\\set", "game\\mods\\Indomitus_002\\resource\\set\\dynamic_campaign", "game\\mods\\Indomitus_002\\resource\\40k_set",
+                                "game\\mods\\Indomitus_002\\resource\\40k_set\\dynamic_campaign", "game\\mods\\- bckp", "game\\mods\\- bckp\\resource", "game\\mods\\- bckp\\resource\\set",
+                                "game\\mods\\- bckp\\resource\\set\\dynamic_campaign", "workshop", "workshop\\content", "workshop\\content\\" CL_APPID, "workshop\\content\\" CL_APPID "\\777",
+                                "workshop\\content\\" CL_APPID "\\777\\resource", "workshop\\content\\" CL_APPID "\\777\\resource\\set", "workshop\\content\\" CL_APPID "\\777\\resource\\set\\dynamic_campaign",
+                                "common" };
+                            struct { const char *f, *t; } F[] = {
+                                { "game\\mods\\indomitus_001\\resource\\set\\dynamic_campaign\\stc_pool_%s.set", "{stc_pool {\"one_a\" 1} {\"one_b\" 1} {\"one_c\" 1}}" },
+                                { "game\\mods\\indomitus_001\\resource\\set\\dynamic_campaign\\stc_pool_cad.set", "{stc_pool {\"cad_local\" 10}}" },
+                                { "game\\mods\\indomitus_001\\resource\\set\\dynamic_campaign\\stc_pool_dk.set.bak", "{stc_pool {\"bak\" 10}}" },
+                                { "game\\mods\\indomitus_001\\resource\\set\\dynamic_campaign\\stc_pool_.set", "{stc_pool {\"notag\" 10}}" },
+                                { "game\\mods\\Indomitus_002\\resource\\set\\dynamic_campaign\\STC_Pool_%s.set",
+                                  "{stc_pool {\"two_a\" 1}\r\n {doctrine \"zzd\" ; {\"ghost\" 9}\r\n  {\"zzd_doc\" 4} {\"zzd_b\" 1 from 3}\r\n }\r\n {\"two_b\" 3} { Doctrine \"ZZE\" } {doctrine {\"lost\" 1}} }" },
+                                { "game\\mods\\Indomitus_002\\resource\\set\\dynamic_campaign\\stc_pool_zzd.set", "{stc_pool {\"zzd_alone\" 1}}" },
+                                { "game\\mods\\Indomitus_002\\resource\\40k_set\\dynamic_campaign\\stc_pool_ork.set", "{stc_pool {\"ork_a\" 100}}" },
+                                { "game\\mods\\- bckp\\resource\\set\\dynamic_campaign\\stc_pool_%s.set", "{stc_pool {\"backup\" 1}}" },
+                                { "workshop\\content\\" CL_APPID "\\777\\resource\\set\\dynamic_campaign\\stc_pool_cad.set", "{stc_pool {\"cad_ws\" 10} {\"cad_ws2\" 10}}" },
+                                { "workshop\\content\\" CL_APPID "\\777\\resource\\set\\dynamic_campaign\\stc_pool_sl.set", "{stc_pool {\"sl_ws\" 10}}" } };
+                            GetTempPathA(sizeof tp, tp);
+                            snprintf(root, sizeof root, "%scl_mp_%u", tp, (unsigned)GetCurrentProcessId());
+                            CreateDirectoryA(root, NULL);
+                            /* <root>\common\game = the game, <root>\workshop\content\<appid> beside "common" as in a Steam library */
+                            snprintf(fn, sizeof fn, "%s\\common", root); CreateDirectoryA(fn, NULL);
+                            for (int i = 0; i < (int)ARRAYSIZE(D) - 1; i++) {
+                                snprintf(fn, sizeof fn, "%s\\%s%s", root, strncmp(D[i], "workshop", 8) ? "common\\" : "", D[i]); CreateDirectoryA(fn, NULL);
+                            }
+                            snprintf(own, sizeof own, "%s", ua);
+                            for (int i = 0; i < (int)ARRAYSIZE(F); i++) {
+                                char rel[300]; snprintf(rel, sizeof rel, F[i].f, own);
+                                snprintf(fn, sizeof fn, "%s\\%s%s", root, strncmp(rel, "workshop", 8) ? "common\\" : "", rel);
+                                FILE *fp = fopen(fn, "wb"); if (fp) { fputs(F[i].t, fp); fclose(fp); }
+                            }
+                            cfg_nrpool = 0; parse_rpool(ua, "ini_a"); parse_rpool("cad", "ini_cad"); parse_rpool("dk", "ini_dk");
+                            snprintf(fn, sizeof fn, "%s\\common\\game", root);
+                            mod_pools_scan(fn);
+                            int iu = -1, ic = -1, id = -1, is = -1, io = -1, iz = -1;
+                            for (int i = 0; i < cfg_nrpool; i++) {
+                                if (!strcmp(cfg_rpool[i].army, ua)) iu = i;
+                                if (!strcmp(cfg_rpool[i].army, "cad")) ic = i;
+                                if (!strcmp(cfg_rpool[i].army, "dk")) id = i;
+                                if (!strcmp(cfg_rpool[i].army, "sl")) is = i;
+                                if (!strcmp(cfg_rpool[i].army, "ork")) io = i;
+                                if (!strcmp(cfg_rpool[i].army, "zzd")) iz = i;
+                            }
+                            int scan = g_mp_files == 7 && cfg_nrpool == 6
+                                && iu >= 0 && cfg_rpool[iu].mod && cfg_rpool[iu].n == 2 && !strcmp(cfg_rpool[iu].e[0], "two_a") && cfg_rpool[iu].w[1] == 300
+                                && ic >= 0 && cfg_rpool[ic].mod && cfg_rpool[ic].n == 1 && !strcmp(cfg_rpool[ic].e[0], "cad_local")
+                                && id >= 0 && !cfg_rpool[id].mod && !strcmp(cfg_rpool[id].e[0], "ini_dk")
+                                && is >= 0 && cfg_rpool[is].mod && !strcmp(cfg_rpool[is].e[0], "sl_ws")
+                                && io >= 0 && cfg_rpool[io].mod && !strcmp(cfg_rpool[io].e[0], "ork_a");
+                            int doc = iz >= 0 && cfg_rpool[iz].mod && cfg_rpool[iz].n == 2 && !strcmp(cfg_rpool[iz].e[0], "zzd_doc") && cfg_rpool[iz].w[0] == 400
+                                && !strcmp(cfg_rpool[iz].e[1], "zzd_b") && cfg_rpool[iz].g[1] == 3 && g_mp_ndoc == 2 && strstr(g_mp_log, "zzd NOT read") != NULL;
+                            if (!scan || !doc) printf("    files %d pools %d docs %d | %s\n", g_mp_files, cfg_nrpool, g_mp_ndoc, g_mp_log);
+                            ok(doc, "0.41-g1 one file per faction: {doctrine \"<tag>\" ...} inside it = the regiment's pool, the faction's own lines keep theirs; "
+                                    "a file of its own for a doctrine's tag is not read; a doctrine group without a tag is skipped");
+                            ok(scan, "0.41-g1 mod pool files: <game>\\mods\\<mod>\\resource\\[40k_]set\\dynamic_campaign\\stc_pool_<tag>.set and the Workshop folder; "
+                                     "a later mod wins a tag, a local mod wins over a Workshop one, a tag without a file keeps the ini's pool; \"- bckp\", .set.bak, no tag: not read");
+                            for (int i = 0; i < (int)ARRAYSIZE(F); i++) {
+                                char rel[300]; snprintf(rel, sizeof rel, F[i].f, own);
+                                snprintf(fn, sizeof fn, "%s\\%s%s", root, strncmp(rel, "workshop", 8) ? "common\\" : "", rel); DeleteFileA(fn);
+                            }
+                            for (int i = (int)ARRAYSIZE(D) - 2; i >= 0; i--) {
+                                snprintf(fn, sizeof fn, "%s\\%s%s", root, strncmp(D[i], "workshop", 8) ? "common\\" : "", D[i]); RemoveDirectoryA(fn);
+                            }
+                            snprintf(fn, sizeof fn, "%s\\common", root); RemoveDirectoryA(fn); RemoveDirectoryA(root);
+                        }
+                        g_gs.key = key0; g_gs_games = g0; cfg_rl_chance = 7; g_rl_tagok = 0;
+                        cfg_nrpool = 0; parse_rpool("xx", "other_unit"); parse_rpool(ua, " relic_a , relic_b,relic_c ");
+                    }
                     cfg_rl_chance = 0; ok(!rl_raw("point_3_1", 9), "relics: Chance=0: none");
                     cfg_rl_chance = 100; cfg_relic = 0; ok(!rl_raw("point_3_1", 9), "relics: Relics=0: none"); cfg_relic = 1;
                     snprintf(g_gs.uarmy, sizeof g_gs.uarmy, "csm"); g_rl_tagok = 0; ok(!rl_raw("point_3_1", 9), "relics: an army without a pool: none"); gar_ensure(t_ses);

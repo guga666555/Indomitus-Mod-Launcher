@@ -1,0 +1,18 @@
+;SDL
+
+; STC pool - Space Marines. Read by GEM CampaignLink 0.41-g1, NOT by the engine. One file per faction.
+; Moved here on Dec 30 2026 from gem_campaignlink.ini (Alex's Pool_ lists: same units, same order, same "from" battles).
+;
+;   {"<name>" <chance>}              name   = a unit of set\multiplayer\units\conquest\units_sm.set, without "(sm)"
+;                                    chance = its weight among the entries that are open at that point of the campaign
+;   {"<name>" <chance> from <N>}     only from N played battles on
+;
+; No valid line in the whole file = no STCs for this faction. Restart the game after a change.
+
+{stc_pool
+	{"sm_predator"                20}
+	{"sm_predator_annihilator"    20 from 8}
+	{"sm_landraider_crusader"     20 from 11}
+	{"sm_landraider_phobos"       20 from 11}
+	{"sm_landraider_redeemer"     20 from 12}
+}

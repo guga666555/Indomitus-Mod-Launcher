@@ -1,0 +1,16 @@
+;SDL
+
+; STC pool - Tyranids (Hive Fleet Leviathan). Read by GEM CampaignLink 0.41-g1, NOT by the engine.
+; A world with an STC holds one of these units: the first battle won there (or a cutoff that hands the world over) unlocks
+; its research row for free and gives one free squad on the next campaign map screen.
+;
+;   {"<name>" <chance>}              name   = a unit of set\multiplayer\units\conquest\units_tyr.set, without "(tyr)"
+;                                    chance = its weight among the entries of this list
+;   {"<name>" <chance> from <N>}     optional third part: only from N played battles on
+;
+; No valid line (or chance 0 everywhere) = no STCs for the Tyranids.
+; How many worlds hold an STC at all is [Relics] Chance in the ini (15 %). Read when the game starts: restart the game after a change.
+
+{stc_pool
+	{"lev_carnifex_oldoneye"   100}
+}

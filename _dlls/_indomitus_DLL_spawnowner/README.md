@@ -1,4 +1,4 @@
-# GEM SpawnOwner 0.1.0
+# GEM SpawnOwner 0.1.1
 
 The extra word `owner` in a script's `{spawn}` call: what the spawned entity kills by contact counts as a kill of the unit that spawned it (kill credit, veterancy, stats, Kill Reward), not as "world crush". For Call to Arms: Gates of Hell 1.069 (game, editor, server).
 
@@ -33,7 +33,7 @@ No def changes are needed. Melee contactors already have an item slot (`contact_
 | Log | 40 | owned spawns written to `gem_spawnowner.log` per run |
 
 ## Engine (rva game / editor / server 1.069, all found at run time)
-- `Interaction::eAction_Spawn` vtable (RTTI): slot 5 Read 0x766AC0 / 0x5DBE10 / 0x579E00, slot 1 Execute 0x765FB0 / 0x5DB240 / 0x5792F0. Both slots are wrapped.
+- `Interaction::eAction_Spawn` vtable (RTTI): slot 5 Read 0x766AC0 / 0x5DBE10 / 0x579E00, slot 1 Execute 0x765FB0 / 0x5DB240 / 0x5792F0, slot 0 destructor 0x767070 / 0x5DC3A0 / 0x57A3B0. All three slots are wrapped.
 - In Read: the word reader call (0x766B89 / 0x5DBEBD / 0x579EC9) and the script error call (0x766FCB / 0x5DC30D / 0x57A30B).
 - In Execute: the entity create call (0x766738 / 0x5DBA2C / 0x579A78). Forcefield hooks the create function itself, further down; both work together.
 - Damage source lookup 0xA741F0 / 0x8F45E0 / 0x885260: entry hook. The contact event calls it for the toucher.
@@ -50,5 +50,9 @@ Launcher rows still to add:
 - `launcher\res\features.txt`: a `[gem_spawnowner]` card (group `Infantry and melee`).
 - `README.md`: a row in the dll table.
 
+## Versions
+- **0.1.1** (Dec 30 2026, bug found by Alex): the list of `owner` spawns stopped at 12,288. Macros write each melee hit out for every team and attack group, so his scripts have at least 23,868, and everything past the limit still counted as "world crush". The list now grows as needed, and a spawn leaves it when the engine unloads its script. The log's first `owned:` line is preceded by the number of `owner` spawns loaded.
+- 0.1.0: first version.
+
 ## Status
-Dec 30 2026: offline test ALL OK on the three 1.069 exes. **Not run in game.**
+Offline test ALL OK on the three 1.069 exes, with 23,868 and 200,000 `owner` spawns read through the engine's own word loop. 0.1.1 has not been run in game.
