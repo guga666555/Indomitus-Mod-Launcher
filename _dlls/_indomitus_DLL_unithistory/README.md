@@ -454,3 +454,16 @@ battle. Its kills still count. Recruited Krieg soldiers of the same breed count 
 
 Offline tests ALL OK (552 page checks, 600 simulated campaigns). The Encyclopedia pages were tried in game in English;
 the Krieg part has not run in game.
+
+## 0.56 (Dec 30 2026) Full Encyclopedia
+
+The guide window becomes a book of 123 pages in 13 categories (`src\uh_encyclopedia.inc`), in place of the 19 fixed
+topics of 0.55. The window needs `enc_root` as before, and can hold `enc_query` (search box), `enc_find`, `enc_status`
+(hits), `enc_back` (the last 32 pages), `enc_homebtn` and `enc_related`. The search reads the page texts of the player's
+language, titles first; each click on `enc_find` goes to the next hit.
+
+`src\uh_book.inc` is generated together with the mod's layout: categories, related pages and text keys. Layout and dll
+must hold the same page list. A page the layout does not have is skipped; an empty row (`{NULL}`) is a page the search
+never finds. Without `enc_root` the guide window works as in 0.54.
+
+Offline tests ALL OK. Not run in game. No settings change.

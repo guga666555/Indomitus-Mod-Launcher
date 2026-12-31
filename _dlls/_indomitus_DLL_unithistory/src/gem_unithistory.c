@@ -59,7 +59,9 @@
 #include <io.h>
 #include "uh_wide.h"
 
-#define UH_VERSION "0.55"
+#define UH_VERSION "0.56"
+static void **enc_box, **enc_line;
+static unsigned enc_offset;
 #define UH_NAME    "GEM UnitHistory"
 #define UH_SECT    "UnitHistory"
 
@@ -683,6 +685,11 @@ static const char *find_ui(void)
 /* 0.36: the new campaign page (eCampaignCreate): own Bind vt[69] / Notify vt[34], FindChild shared with the campaign view */
 static const char *find_guide(void)
 {
+    enc_box=find_vtable_rtti(".?AVeMenuInputBox@GUI2@@");
+    enc_line=find_vtable_rtti(".?AVeInputLine@@");
+    uint8_t *field=sig_unique("48 8B 02 45 8B 08 48 8B 88 ?? ?? ?? ?? 44 39 89 ?? ?? ?? ?? 74 ?? 48 8B 01 44 89 89 ?? ?? ?? ?? 48 FF A0 28 02 00 00","MaxTextLength");
+    enc_offset=enc_box && enc_line && field && rd32(field+9)<0x1000 ? rd32(field+9) : 0;
+    if (!enc_offset) return "encyclopedia input line not found";
     if (!(V_CREATE = find_vtable_rtti(".?AVeCampaignCreate@GUI2@@"))) return "page class not found";
     if (V_CREATE[SL_FINDCHILD] != V_VIEW[SL_FINDCHILD]) return "page FindChild differs from the campaign view's";
     if (!fn_is(V_CREATE[SL_BIND], "40 55 56 41 54 41 55 41 56 48 8D 6C 24 ?? 48 81 EC ?? ?? ?? ??", "CampaignCreate::Bind")) return "page Bind not recognised";
@@ -3934,27 +3941,7 @@ static void enc_show(void *root,const char *part,int n,int on)
     void *d=enc_part(root,part,n);
     if (d) dlg_set_visible(d,on);
 }
-static int enc_select(void *root,void *btn)
-{
-    static const int first[]={0,2,4,19};
-    int cat=-1, topic=-1;
-    for (int c=0;c<3 && cat<0;c++) {
-        if (enc_part(root,"category",c)==btn) { cat=c; topic=first[c]; break; }
-        for (int t=first[c];t<first[c+1];t++)
-            if (enc_part(root,"topic",t)==btn) { cat=c; topic=t; break; }
-    }
-    if (cat<0) return 0;
-    for (int c=0;c<3;c++) {
-        enc_show(root,"list",c,c==cat);
-        enc_show(root,"catmark",c,c==cat);
-    }
-    for (int t=0;t<19;t++) {
-        enc_show(root,"article",t,t==topic);
-        enc_show(root,"mark",t,t==topic);
-    }
-    LOG_CAPPED(50,"encyclopedia category %d topic %d",cat,topic);
-    return 1;
-}
+#include "uh_encyclopedia.inc"
 static int guide_click_one(void *btn, int g)
 {
     uint8_t *a = PTR(btn, O_DLG_UP);
@@ -3963,7 +3950,8 @@ static int guide_click_one(void *btn, int g)
         void *b = find_child(a, GUIDES[g].open), *c = find_child(a, GUIDES[g].close);
         if (c && !GUIDES[g].create && c != btn && b != btn) {
             void *root=find_child(a,"enc_root");
-            if (root && enc_select(root,btn)) return 1;
+            if (!root && !b) continue;
+            if (root && enc_select(a,root,btn)) return 1;
         }
         if (b != btn && c != btn) { if (b || c) return 0; continue; }
         void *win = NULL;                                                   /* 0.42: the window may sit further up */
@@ -3972,6 +3960,7 @@ static int guide_click_one(void *btn, int g)
             win = find_child(w, GUIDES[g].win);
         }
         int open = b == btn && win && !dlg_visible(win);
+        if (win && !GUIDES[g].create) enc_open(win,open);
         if (win) dlg_set_visible(win, open);
         LOG_CAPPED(40, "%s %s (button level %d, window %s)", GUIDES[g].name, open ? "opened" : "closed", d, win ? "found" : "MISSING");
         return 1;
