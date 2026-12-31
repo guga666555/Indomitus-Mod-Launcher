@@ -441,29 +441,10 @@ The theatre panel uses the battle results banners for both armies. The game load
 The matching Invictus layout sets those slots to 211 x 33 (wide) and 179 x 28 (compact).
 The army overview keeps its regular flags. No settings or campaign records change.
 
-## 0.55 (Dec 30 2026) Temporary Krieg infantry, Encyclopedia pages
+## 0.55.1 (Dec 30 2026) Temporary Krieg infantry
 
 **Krieg waves.** Infantry with an exact `support_ig_dk`, `dk_wave_new` or `dk_wave` tag (the called-in wave) no
 longer counts as fallen, neither in the list nor in the totals, and is not looked for as a missing man after the
 battle. Its kills still count. Recruited Krieg soldiers of the same breed count as before. Old records stay as they are.
 
-**Encyclopedia.** The main menu guide window can hold pages: with a widget `enc_root` inside it, a click on
-`enc_category_<0..2>` or `enc_topic_<0..18>` shows the matching `enc_list_<n>` / `enc_article_<n>` and marks
-`enc_catmark_<n>` / `enc_mark_<n>`. The categories hold 2, 2 and 15 topics. Without `enc_root` the guide works as in
-0.54. The layout comes with a later mod version. No settings change.
-
-Offline tests ALL OK (552 page checks, 600 simulated campaigns). The Encyclopedia pages were tried in game in English;
-the Krieg part has not run in game.
-
-## 0.56 (Dec 30 2026) Full Encyclopedia
-
-The guide window becomes a book of 123 pages in 13 categories (`src\uh_encyclopedia.inc`), in place of the 19 fixed
-topics of 0.55. The window needs `enc_root` as before, and can hold `enc_query` (search box), `enc_find`, `enc_status`
-(hits), `enc_back` (the last 32 pages), `enc_homebtn` and `enc_related`. The search reads the page texts of the player's
-language, titles first; each click on `enc_find` goes to the next hit.
-
-`src\uh_book.inc` is generated together with the mod's layout: categories, related pages and text keys. Layout and dll
-must hold the same page list. A page the layout does not have is skipped; an empty row (`{NULL}`) is a page the search
-never finds. Without `enc_root` the guide window works as in 0.54.
-
-Offline tests ALL OK. Not run in game. No settings change.
+No settings change. Offline tests ALL OK (552 page checks, 600 simulated campaigns). Not run in game.

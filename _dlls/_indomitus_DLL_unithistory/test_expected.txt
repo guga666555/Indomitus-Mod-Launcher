@@ -268,7 +268,7 @@ unit caps: units_test.set line 4: ig_knight_paladin(ig) is in the ini pool Knigh
   unit caps mod rows (0.25): pools from rows, ini wins OK | card text OK / OK / OK / OK
   unit caps mod rows (0.25): switched-on mods from game.log OK
 ALL OK
-page test (GEM UnitHistory 0.56): cases
+page test (GEM UnitHistory 0.55.1): cases
   ok   a campaign opens: its army is known at once
   ok   one shot, one burned: both are on the list the moment the page is back
   ok   the page opens again: nothing changes
