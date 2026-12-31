@@ -18,7 +18,30 @@ import hashlib, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mod"))
 import check_marks
 
+def expect(out):
+    exp = []
+    rels = ["unit_research_ig.set", "unit_research_tg.set", "unit_research_sm.set", "unit_research_csm.set"] + \
+           [os.path.join(sub, "unit_research_ig.set") for sub in ("marked", "stop", "broken", "inrow", "bom")]
+    for rel in rels:
+        p = os.path.join(out, rel)
+        if not os.path.isfile(p):
+            exp.append("%s missing" % rel)
+            continue
+        r = check_marks.read_marks(open(p, "rb").read())
+        kinds = [w[0] for w in r["warn"]]
+        exp.append("%s rows=%d marks=%s near=%d orphan=%d single=%d after=%d dropped=%d warnlines=%s lf=%d crlf=%d cr=%d first=%d buttons=%s stop=%s" % (
+            rel, r["rows"], ",".join(m[0].decode("ascii") for m in r["marks"]) or "-", kinds.count("near"),
+            kinds.count("orphan") + kinds.count("inside"), kinds.count("single"), kinds.count("after"), r["dropped"],
+            ",".join(str(w[1]) for w in r["warn"]) or "-", r["lf"], r["crlf"], r["cr"], r["first_row_end"], ",".join("%s@%g" % (b[0], b[1]) for b in r["buttons"]) or "-",
+            "%s:%d:%d:%s" % (r["stop"], r["stop_line"], r["lost"], r["stop_word"]) if r["stop"] else "-"))
+    open(os.path.join(out, "expect.txt"), "wb").write(("\r\n".join(exp) + "\r\n").encode("ascii"))
+    print("\n".join(exp))
+    return rels
+
 def main():
+    if sys.argv[1:] == ["expect"]:          # only expect.txt again, from the copies that are here
+        expect(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sets"))
+        return
     if len(sys.argv) != 2:
         sys.exit("usage: python make_sets.py <mod>\\resource\\set\\dynamic_campaign")
     src = os.path.abspath(sys.argv[1])
@@ -83,23 +106,7 @@ def main():
     for sub, data, what in variants:
         open(os.path.join(out, sub, "unit_research_ig.set"), "wb").write(data)
         lines.append("%s  %s\\unit_research_ig.set (%d bytes; %s)" % (hashlib.sha256(data).hexdigest(), sub, len(data), what))
-    exp = []
-    rels = ["unit_research_ig.set", "unit_research_tg.set", "unit_research_sm.set", "unit_research_csm.set"] + \
-           [os.path.join(sub, "unit_research_ig.set") for sub in ("marked", "stop", "broken", "inrow", "bom")]
-    for rel in rels:
-        p = os.path.join(out, rel)
-        if not os.path.isfile(p):
-            exp.append("%s missing" % rel)
-            continue
-        r = check_marks.read_marks(open(p, "rb").read())
-        kinds = [w[0] for w in r["warn"]]
-        exp.append("%s rows=%d marks=%s near=%d orphan=%d single=%d after=%d dropped=%d warnlines=%s lf=%d crlf=%d cr=%d first=%d stop=%s" % (
-            rel, r["rows"], ",".join(m[0].decode("ascii") for m in r["marks"]) or "-", kinds.count("near"),
-            kinds.count("orphan") + kinds.count("inside"), kinds.count("single"), kinds.count("after"), r["dropped"],
-            ",".join(str(w[1]) for w in r["warn"]) or "-", r["lf"], r["crlf"], r["cr"], r["first_row_end"],
-            "%s:%d:%d:%s" % (r["stop"], r["stop_line"], r["lost"], r["stop_word"]) if r["stop"] else "-"))
-    open(os.path.join(out, "expect.txt"), "wb").write(("\r\n".join(exp) + "\r\n").encode("ascii"))
-    print("\n".join(exp))
+    rels = expect(out)
     # check_marks.py's own verdict (its exit code is 1 when any file gives a non-zero count): the live copies pass,
     # every copy the game would not read to its end fails, and so does a copy with LF line ends
     import contextlib, io

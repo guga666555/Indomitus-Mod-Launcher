@@ -37,7 +37,22 @@
  * (no research file can be loading then). The two predicate hooks of rt_anyof.c go in at start when [anyof] names a
  * unit, else when the first mark is found.
  */
-enum { MK_NEAR = 1, MK_ORPHAN, MK_INSIDE, MK_SINGLE, MK_LONG, MK_MANY, MK_AFTER, MK_STOP, MK_BROKEN, MK_INROW };
+/*
+ * 0.9: the tab and regiment buttons of the tree, written in the same file. A comment after the entry a button goes to:
+ *     {"dk_mortar"  requires "..."  costs 2  position 4 83}   ;button Krieg Emplacements ;//5
+ *     {"kasrkin"    requires "..."  costs 2  position 4 47}   ;button Squads ;//5
+ * `;button <Category>` = the category's own button; `;button <Regiment> <Category>` = where that category goes while the
+ * regiment's button is on. The row is the entry's own, so a button follows its unit. An entry may carry several.
+ * One such mark in a file = ALL buttons of that army come from the file; none = the ini's [tabs] / [doctrines].
+ * The category is the longest ending that is a category already ([tabs] of any army, or another mark's whole text), else
+ * the last word ("Heavy_Weapons" = one word, shown with a space). Capitals, blanks, _ and - do not matter for a match.
+ * A category without its own mark starts at its topmost regiment row. Buttons stand in the order of their rows.
+ * The words shown: the game's text gem_rt_tab_<category> / gem_rt_doc_<regiment>, else the words as typed.
+ */
+enum { MK_NEAR = 1, MK_ORPHAN, MK_INSIDE, MK_SINGLE, MK_LONG, MK_MANY, MK_AFTER, MK_STOP, MK_BROKEN, MK_INROW,
+       MK_BNAME, MK_BPLACE, MK_BROW, MK_BMANY };       /* 0.9: a ";button" that is not taken */
+#define MK_MAX_BTN 64
+typedef struct { char text[64]; double row; int line; } MkBtn;
 #define MK_MAX_WARN 24
 #define MK_MAX_TEXT (4u << 20)                          /* a research file larger than 4 MB is not read */
 typedef struct { int kind, line, nreq; char name[64]; } MkWarn;
@@ -52,9 +67,10 @@ typedef struct {
     int stop, stopLine, lost, bom;                      /* MK_STOP / MK_BROKEN / MK_INROW (0 = the file reads to its end), its line, entries after it, file starts with a UTF-8 BOM */
     char stopWord[64];                                  /* MK_STOP: the text found outside a block; MK_BROKEN: the entry left open; MK_INROW: the entry with the bare mark word */
     MkWarn warn[MK_MAX_WARN]; int nWarn, warnLost;
+    MkBtn btn[MK_MAX_BTN]; int nBtn;                    /* 0.9: the ";button" marks in file order */
 } Marks;
 
-typedef struct { int valid; const char *name; size_t nlen; int nreq; } MkRow;
+typedef struct { int valid; const char *name; size_t nlen; int nreq, hasRow; double row; } MkRow;
 
 static int mk_blank(unsigned char c) { return c == ' ' || c == '\t'; }
 static int mk_wordc(unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
@@ -148,6 +164,35 @@ static void mk_take(Marks *m, const MkRow *row, int line)
     if (row->nreq < 2) mk_warn(m, MK_SINGLE, line, row);   /* still listed: harmless, and right again when a second prerequisite is added */
 }
 
+/* 0.9: a comment piece that starts with the word "button": 1, *s / *n = the name behind it */
+static int mk_is_button(const char **s, size_t *n)
+{
+    if (*n < 6 || !mk_ieq(*s, 6, "button") || (*n > 6 && !mk_blank((unsigned char)(*s)[6]) && (*s)[6] != ':')) return 0;
+    const char *p = *s + 6; size_t l = *n - 6;
+    while (l && (mk_blank((unsigned char)*p) || *p == ':')) { p++; l--; }
+    while (l && (mk_blank((unsigned char)p[l - 1]) || p[l - 1] == ':' || p[l - 1] == '.')) l--;
+    *s = p; *n = l;
+    return 1;
+}
+
+static void mk_button(Marks *m, const char *s, size_t n, int line, int depth, const MkRow *row)
+{
+    if (depth > 0 || !row->valid) { mk_warn(m, MK_BPLACE, line, NULL); return; }
+    char b[64]; size_t k = 0; int ok = n > 0, alnum = 0;
+    for (size_t i = 0; ok && i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (mk_blank(c)) { if (k && b[k - 1] == ' ') continue; c = ' '; }
+        else if (c != '_' && c != '-' && c != '\'' && c != '.' && c != '&') { if (mk_wordc(c)) alnum = 1; else ok = 0; }
+        if (k >= sizeof b - 1) ok = 0; else b[k++] = (char)c;
+    }
+    b[k] = 0;
+    if (!ok || !alnum) { mk_warn(m, MK_BNAME, line, row); return; }
+    if (!row->hasRow) { mk_warn(m, MK_BROW, line, row); return; }
+    if (m->nBtn >= MK_MAX_BTN) { mk_warn(m, MK_BMANY, line, row); return; }
+    MkBtn *B = &m->btn[m->nBtn++];
+    memset(B, 0, sizeof *B); memcpy(B->text, b, k); B->row = row->row; B->line = line;
+}
+
 /* one comment (the text after its first ';' up to the line end). row = the entry closed before it on this line. */
 static void mk_comment(Marks *m, const char *s, size_t n, int line, int depth, const MkRow *row, int inRowBlock)
 {
@@ -159,6 +204,7 @@ static void mk_comment(Marks *m, const char *s, size_t n, int line, int depth, c
         while (l && (*p == '/' || mk_blank((unsigned char)*p))) { p++; l--; }
         while (l && mk_blank((unsigned char)p[l - 1])) l--;
         if (l) lastTotal = 0;
+        if (mk_is_button(&p, &l)) { mk_button(m, p, l, line, depth, row); a = b + 1; continue; }
         if (mk_is_mark(p, l)) { if (!marked && total) totalBefore = 1; marked = 1; }
         else if (b - a >= 2 && s[a] == '/' && s[a + 1] == '/' && mk_is_total(p, l)) { total = 1; lastTotal = 1; }
         else if (mk_mentions(p, l)) miss = 1;
@@ -200,6 +246,7 @@ static void marks_read(const char *t, size_t n, Marks *m)
     int depth = 0, line = 1;
     MkRow lineRow; memset(&lineRow, 0, sizeof lineRow);          /* the last entry closed on this line */
     int tok = 0, isRow = 0, tech = 0, wantReq = 0, nreq = 0; const char *name = NULL; size_t nlen = 0;   /* the depth-1 block */
+    int posN = 0, hasRow = 0; double row = 0;                    /* 0.9: .. words read after `position`; its second one = the row */
     int rowLine = 0, cmtLine = 0;                                /* .. the line it opened on; the line of the first ';' comment after its last token (0 = none) */
     int failRow = 0;                                             /* .. it is the entry the game's reader fails in (parsed, so counted) */
     size_t i = 0;
@@ -271,7 +318,7 @@ static void marks_read(const char *t, size_t n, Marks *m)
             }
             if (depth == 1) tok++;                                 /* a nested block is a token of the depth-1 block */
             depth++;
-            if (depth == 1) { tok = 0; isRow = 0; tech = 0; wantReq = 0; nreq = 0; name = NULL; nlen = 0; rowLine = line; cmtLine = 0; failRow = 0; }
+            if (depth == 1) { tok = 0; isRow = 0; tech = 0; wantReq = 0; nreq = 0; name = NULL; nlen = 0; posN = 0; hasRow = 0; row = 0; rowLine = line; cmtLine = 0; failRow = 0; }
             i++;
             continue;
         }
@@ -282,6 +329,7 @@ static void marks_read(const char *t, size_t n, Marks *m)
                 else if (isRow) {
                     m->rows++;
                     lineRow.valid = 1; lineRow.name = name; lineRow.nlen = nlen; lineRow.nreq = nreq;
+                    lineRow.hasRow = hasRow; lineRow.row = row;
                     if (!m->firstRowEnd) m->firstRowEnd = i + 1;
                 }
                 isRow = 0;
@@ -296,6 +344,9 @@ static void marks_read(const char *t, size_t n, Marks *m)
             tok++; cmtLine = 0;
             if (tok == 1 && mk_ieq(t + i, j - i, "tech")) tech = 1;
             else if (isRow && mk_ieq(t + i, j - i, "requires")) wantReq = 1;
+            else if (isRow && mk_ieq(t + i, j - i, "position")) posN = 1;
+            else if (posN == 1) posN = 2;
+            else if (posN == 2) { int neg = t[i] == '-'; hasRow = parse_row(t + i + neg, j - i - (size_t)neg, &row); if (neg) row = 0; posN = 0; }   /* above row 0 = the top */
             else if (isRow && !m->stop && mk_markword(t + i, j - i)) {   /* the mark as a bare word inside the entry: no word of the row grammar */
                 mk_stop(m, MK_INROW, line, name, nlen); failRow = 1;
             }
@@ -422,6 +473,10 @@ static const char *mk_warn_text(const MkWarn *w, char *b, size_t n)
     case MK_SINGLE: snprintf(b, n, "\"%s\" is marked \";any\" but has %d prerequisite%s - no effect", w->name, w->nreq, w->nreq == 1 ? "" : "s"); break;
     case MK_LONG:   snprintf(b, n, "the marked entry \"%s...\" has a name longer than 63 characters - not taken", w->name); break;
     case MK_AFTER:  snprintf(b, n, "note: \"%s\" has its \";any\" after the total - works, but the planner no longer updates that total: put the mark before it", w->name); break;
+    case MK_BNAME:  snprintf(b, n, "\"%s\": \";button\" needs a name behind it, letters and digits, at most 63 (;button Krieg Squads) - ignored", w->name); break;
+    case MK_BPLACE: snprintf(b, n, "\";button\" with no research entry before it on that line - ignored"); break;
+    case MK_BROW:   snprintf(b, n, "\"%s\": \";button\" on an entry whose row is not a number - ignored", w->name); break;
+    case MK_BMANY:  snprintf(b, n, "more than %d \";button\" marks - \"%s\" not taken", MK_MAX_BTN, w->name); break;
     default:        snprintf(b, n, "more than %d marked entries - \"%s\" not taken", MAX_ANYOF, w->name); break;
     }
     return b;
@@ -479,6 +534,131 @@ static void mk_publish(const char *army, const char *file)
     if (dropped && total >= 0) logf_("any-of: %s: %d marked entr%s did not fit the list of %d", file, dropped, dropped == 1 ? "y" : "ies", MAX_ANYOF);
 }
 
+/* ---- 0.9: the ";button" marks become the army's tabs and regiment buttons ---- */
+/* letters and digits only, lower case: "Steel Legion" = "SteelLegion" = "steel_legion"; a text key counts by its end */
+static void bn_key(const char *s, char *out)
+{
+    static const char *const pre[2] = { "gem_rt_tab_", "gem_rt_doc_" };
+    for (int i = 0; i < 2; i++) { const char *h = strstr(s, pre[i]); if (h) s = h + strlen(pre[i]); }
+    size_t k = 0;
+    for (; *s && k < 63; s++) { char c = *s; if (c >= 'A' && c <= 'Z') c = (char)(c + 32); if (mk_wordc((unsigned char)c) && c != '_') out[k++] = c; }
+    out[k] = 0;
+}
+static int bn_same(const char *a, const char *b) { char x[64], y[64]; bn_key(a, x); bn_key(b, y); return x[0] && !strcmp(x, y); }
+
+/* the ini's label with this name (any army), NULL = none */
+static const char *bn_ini(const char *name, int doc)
+{
+    if (doc) { for (int i = 0; i < g_nDocLists; i++) for (int d = 0; d < g_docLists[i].n; d++) if (bn_same(g_docLists[i].d[d].label, name)) return g_docLists[i].d[d].label; }
+    else for (int i = 0; i < g_nTabLists; i++) for (int t = 0; t < g_tabLists[i].n; t++) if (bn_same(g_tabLists[i].t[t].label, name)) return g_tabLists[i].t[t].label;
+    return NULL;
+}
+
+/* label = the ini's one, else the text key of that name; text = the words as typed (_ = blank) */
+static void bn_label(const char *name, int doc, char label[64], char text[64])
+{
+    snprintf(text, 64, "%s", name);
+    for (char *c = text; *c; c++) if (*c == '_') *c = ' ';
+    const char *ini = bn_ini(name, doc);
+    if (ini) { snprintf(label, 64, "%s", ini); return; }
+    char slug[64]; size_t k = 0;
+    for (const char *s = name; *s; s++) {
+        char c = *s; if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (mk_wordc((unsigned char)c) && c != '_') slug[k++] = c; else if (k && slug[k - 1] != '_') slug[k++] = '_';
+    }
+    while (k && slug[k - 1] == '_') k--;
+    slug[k] = 0;
+    if (snprintf(label, 64, "main_menu2/dynamic_campaign/gem_rt_%s_%s", doc ? "doc" : "tab", slug) > 63) snprintf(label, 64, "%s", text);
+}
+
+/* "Steel Legion Squads" -> where the category starts in it (0 = the whole text is one) */
+static size_t bn_split(const Marks *m, const char *s)
+{
+    size_t last = 0;
+    for (size_t i = 0; s[i]; i++) {
+        if (i && s[i - 1] != ' ') continue;
+        last = i;
+        if (bn_ini(s + i, 0)) return i;
+        for (int k = 0; i && k < m->nBtn; k++) if (bn_same(m->btn[k].text, s + i)) return i;
+    }
+    return last;
+}
+
+/* the marks as lists; say = log what is left out */
+static void btn_build(const Marks *m, const char *army, const char *file, TabList *T, DocList *L, int say)
+{
+    struct { char name[64]; double row; int own; } tab[MK_MAX_BTN];
+    struct { char name[64]; double top; } doc[MK_MAX_BTN];
+    struct { int t, d; double row; } use[MK_MAX_BTN]; int nTab = 0, nDoc = 0, nUse = 0;
+    memset(T, 0, sizeof *T); memset(L, 0, sizeof *L); snprintf(T->army, sizeof T->army, "%s", army); snprintf(L->army, sizeof L->army, "%s", army);
+    for (int i = 0; i < m->nBtn; i++) {
+        const MkBtn *B = &m->btn[i]; size_t at = bn_split(m, B->text), dl = at;
+        int t = 0, d = -1, dup = 0;
+        while (t < nTab && !bn_same(tab[t].name, B->text + at)) t++;
+        if (t == nTab) { snprintf(tab[t].name, 64, "%s", B->text + at); tab[t].row = B->row; tab[t].own = 0; nTab++; }
+        if (at) {
+            char nm[64]; while (dl && B->text[dl - 1] == ' ') dl--;
+            snprintf(nm, sizeof nm, "%.*s", (int)dl, B->text);
+            for (d = 0; d < nDoc && !bn_same(doc[d].name, nm); d++) ;
+            if (d == nDoc) { snprintf(doc[d].name, 64, "%s", nm); doc[d].top = B->row; nDoc++; }
+        }
+        for (int k = 0; k < nUse && !dup; k++) dup = use[k].t == t && use[k].d == d;
+        if (dup) { if (say) logf_("buttons: %s line %d: a second unit for \"%s\" - the first one in the file counts", file, B->line, B->text); continue; }
+        use[nUse].t = t; use[nUse].d = d; use[nUse++].row = B->row;
+        if (d < 0) { tab[t].row = B->row; tab[t].own = 1; }
+        else { if (!tab[t].own && B->row < tab[t].row) tab[t].row = B->row; if (B->row < doc[d].top) doc[d].top = B->row; }
+    }
+    int to[MK_MAX_BTN], ord[MK_MAX_BTN];                          /* by row, two on one row in file order */
+    for (int i = 0; i < nTab; i++) { int k = i; while (k > 0 && tab[ord[k - 1]].row > tab[i].row) { ord[k] = ord[k - 1]; k--; } ord[k] = i; }
+    for (int q = 0; q < nTab; q++) {
+        int i = ord[q]; to[i] = q < MAX_TABS ? q : -1;
+        if (q >= MAX_TABS) { T->dropped++; if (say) logf_("buttons: %s: more than %d categories - \"%s\" left out", file, MAX_TABS, tab[i].name); continue; }
+        bn_label(tab[i].name, 0, T->t[q].label, T->t[q].text); T->t[q].row = tab[i].row; T->n++;
+    }
+    for (int i = 0; i < nDoc; i++) { int k = i; while (k > 0 && doc[ord[k - 1]].top > doc[i].top) { ord[k] = ord[k - 1]; k--; } ord[k] = i; }
+    for (int q = 0; q < nDoc; q++) {
+        int i = ord[q];
+        if (L->n >= MAX_DOCS) { L->dropped++; if (say) logf_("buttons: %s: more than %d regiments - \"%s\" left out", file, MAX_DOCS, doc[i].name); continue; }
+        Doc *D = &L->d[L->n];
+        for (int k = 0; k < nUse; k++) if (use[k].d == i && to[use[k].t] >= 0) { D->has |= 1u << to[use[k].t]; D->row[to[use[k].t]] = use[k].row; D->n++; }
+        if (D->n) { bn_label(doc[i].name, 1, D->label, D->text); L->n++; }
+    }
+}
+
+/* The lists of `army` from the file just read. The same marks again change nothing (an open tree points into the bank
+   in use); other marks go into the other bank, then the bank is switched. */
+static void btn_publish(const char *army, const char *file)
+{
+    static TabList T; static DocList L;
+    const Marks *m = &g_mkMarks; int s = 0;
+    if (!g_btnMarks) return;
+    while (s < g_nBtnArmy && strcmp(g_btnArmy[s], army)) s++;
+    if (s == g_nBtnArmy) {
+        if (!m->nBtn) return;
+        if (s >= MAX_ARMIES) { LOG_CAPPED(2, "buttons: more than %d armies with \";button\" marks - %s not used", MAX_ARMIES, file); return; }
+        snprintf(g_btnArmy[s], sizeof g_btnArmy[s], "%s", army); g_btnBank[s] = -1; g_nBtnArmy = s + 1;
+    }
+    LONG was = g_btnBank[s];
+    if (!m->nBtn) {
+        if (was >= 0) { InterlockedExchange(&g_btnBank[s], -1); logf_("buttons: %s: no \";button\" mark any more - the ini's rows are used", file); }
+        return;
+    }
+    btn_build(m, army, file, &T, &L, 0);
+    int k = MAX_ARMIES + 2 * s + (int)was;
+    if (was >= 0 && !memcmp(&g_tabLists[k], &T, sizeof T) && !memcmp(&g_docLists[k], &L, sizeof L)) return;
+    btn_build(m, army, file, &T, &L, 1);
+    LONG nx = was == 0; k = MAX_ARMIES + 2 * s + (int)nx;
+    g_tabLists[k] = T; g_docLists[k] = L; g_docSel[k] = -1;
+    InterlockedExchange(&g_btnBank[s], nx);
+    char b[600]; size_t n = 0; b[0] = 0;
+    for (int i = 0; i < T.n && n < sizeof b; i++) n += (size_t)snprintf(b + n, sizeof b - n, "%s%s %g", i ? ", " : "", T.t[i].text, T.t[i].row);
+    logf_("buttons: %s: %d categories from the file (%s)", file, T.n, b);
+    for (int d = 0; d < L.n; d++) {
+        for (int i = (int)(n = 0); i < T.n && n < sizeof b; i++) if (L.d[d].has >> i & 1) n += (size_t)snprintf(b + n, sizeof b - n, "%s%s %g", n ? ", " : "", T.t[i].text, L.d[d].row[i]);
+        logf_("buttons: %s:   %s: %s", file, L.d[d].text, b);
+    }
+}
+
 static const char *ao_install(void);
 
 /* first mark and the ini named no unit: the two predicate hooks go in now (one aligned 8-byte store each) */
@@ -531,6 +711,7 @@ static void mk_on_row(void *ctx)
     snprintf(g_mk.file, sizeof g_mk.file, "unit_research_%s.set", army);
     if (depth != 1) LOG_CAPPED(2, "any-of marks: %s: entries come from an (include)d file - only the marks of the outer file are read", g_mk.file);
     mk_publish(army, g_mk.file);
+    btn_publish(army, g_mk.file);
     if (g_mkMarks.n) mk_lazy_install();
 out:
     InterlockedExchange(&g_mk.busy, 0);

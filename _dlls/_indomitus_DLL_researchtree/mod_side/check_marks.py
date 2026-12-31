@@ -1,4 +1,4 @@
-# GEM ResearchTree 0.3 - lists the ";any" marks of a research file the way the dll reads them, and says when the
+# GEM ResearchTree 0.9 - lists the ";any" and ";button" marks of a research file the way the dll reads them, and says when the
 # GAME will not read the file to its end.
 #   python check_marks.py "<mod>\resource\set\dynamic_campaign\unit_research_ig.set" [more files ...]
 # Read only. Pass full paths; never run it with the mod folder as the working directory.
@@ -19,6 +19,9 @@
 # also with `:` or `.` at its end; before or after another comment piece.
 # NOT a mark: `;//14 any` (logged by the dll as a near miss).
 #
+# The buttons (0.9): `;button Krieg Squads` / `;button Squads` behind the entry the button goes to, any order with the
+# other comments, several per entry allowed. A name that is no text key yet is only noted: check its spelling.
+#
 # read_marks() is a line-for-line port of marks_read() in src\rt_marks.c; rt_test.exe compares the two on the copies
 # in tests\sets (tests\make_sets.py writes what this file finds into tests\sets\expect.txt).
 import re
@@ -26,6 +29,10 @@ import sys
 
 MAX_ANYOF = 128
 NEAR, ORPHAN, INSIDE, SINGLE, LONG, MANY, AFTER = "near", "orphan", "inside", "single", "long", "many", "after"
+BNAME, BPLACE, BROW, BMANY = "bname", "bplace", "brow", "bmany"
+MAX_BTN = 64
+TABS = "command support specialists squads emplacements vehicles marines terminators dreadnoughts tanks droppods".split()
+DOCS = "cadian krieg elysian steellegion bloodpact deathguard".split()
 STOPPED, BROKEN, INROW = "stop", "broken", "inrow"
 WORDC = set(b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
 MARKS = (b"any", b"any_of", b"anyof")
@@ -47,6 +54,27 @@ def is_mark(s):
     if len(w) == 2:
         return w[1].lower() in (b"of", b"one")
     return w[1].lower() == b"one" and w[2].lower() == b"of"
+
+
+def button_name(s):
+    """a comment piece that starts with the word "button": the name behind it (may be empty); else None"""
+    if s[:6].lower() != b"button" or (len(s) > 6 and s[6] not in b" \t:"):
+        return None
+    return s[6:].lstrip(b" \t:").rstrip(b" \t:.")
+
+
+def key(s):
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
+def row_number(w):
+    """0 .. 100000; a row above 0 = the top"""
+    if w[:1] == b"-":
+        return None if row_number(w[1:]) is None or w[1:2] == b"-" else 0.0
+    if not re.fullmatch(rb"[0-9.]{1,23}", w) or w.count(b".") > 1 or w == b".":
+        return None
+    v = float(w)
+    return v if v <= 100000 else None
 
 
 def mentions(s):
@@ -77,10 +105,11 @@ def read_marks(t):
     """-> dict(rows, marks [(name, line, nreq)], dropped, warn [(kind, line, name, nreq)], first_row_end, lf, crlf, cr,
                stop (None / "stop" / "broken" / "inrow"), stop_line, stop_word, lost, bom)"""
     n = len(t)
-    out = dict(rows=0, marks=[], dropped=0, warn=[], first_row_end=0, lf=0, crlf=0, cr=0,
+    out = dict(rows=0, marks=[], buttons=[], dropped=0, warn=[], first_row_end=0, lf=0, crlf=0, cr=0,
                stop=None, stop_line=0, stop_word="", lost=0, bom=t[:3] == b"\xef\xbb\xbf")
     depth, line = 0, 1
-    line_row = None                     # (name, nreq): the last entry closed on this line
+    pos_n, row_y = 0, None              # words read after `position`; its second one
+    line_row = None                     # (name, nreq, row): the last entry closed on this line
     tok, is_row, tech, want_req, nreq, name = 0, False, False, False, 0, None
     row_line, cmt_line = 0, 0           # the depth-1 block: the line it opened on; the line of the first ; comment after its last token
     fail_row = False                    # .. it is the entry the game's reader fails in (parsed, so counted)
@@ -90,7 +119,7 @@ def read_marks(t):
         out["stop_word"] = "".join(chr(c) if 0x20 <= c < 0x7F else "?" for c in w[:63])
 
     def take(row, ln):
-        nm, nr = row
+        nm, nr = row[:2]
         if not nm or len(nm) > 63:
             out["dropped"] += 1
             out["warn"].append((LONG, ln, nm[:63], nr))
@@ -105,12 +134,30 @@ def read_marks(t):
         if nr < 2:
             out["warn"].append((SINGLE, ln, nm, nr))
 
+    def button(nm, ln):
+        if depth > 0 or line_row is None:
+            out["warn"].append((BPLACE, ln, b"", 0))
+            return
+        nm = re.sub(rb"[ \t]+", b" ", nm)
+        if not re.fullmatch(rb"[A-Za-z0-9_ \-'.&]{1,63}", nm) or not re.search(rb"[A-Za-z0-9_]", nm):
+            out["warn"].append((BNAME, ln, line_row[0][:63], line_row[1]))
+        elif line_row[2] is None:
+            out["warn"].append((BROW, ln, line_row[0][:63], line_row[1]))
+        elif len(out["buttons"]) >= MAX_BTN:
+            out["warn"].append((BMANY, ln, line_row[0][:63], line_row[1]))
+        else:
+            out["buttons"].append((nm.decode("ascii"), line_row[2], ln, line_row[0]))
+
     def comment(s, ln, in_row_block):
         marked = miss = total = total_before = last_total = False
         for piece in s.split(b";"):
             p = piece.lstrip(b"/ \t").rstrip(b" \t")
             if p:
                 last_total = False
+            b = button_name(p)
+            if b is not None:
+                button(b, ln)
+                continue
             if is_mark(p):
                 if not marked and total:
                     total_before = True
@@ -238,6 +285,7 @@ def read_marks(t):
             depth += 1
             if depth == 1:
                 tok, is_row, tech, want_req, nreq, name = 0, False, False, False, 0, None
+                pos_n, row_y = 0, None
                 row_line, cmt_line, fail_row = line, 0, False
             i += 1
             continue
@@ -249,7 +297,7 @@ def read_marks(t):
                     out["lost"] += 1
                 elif is_row:
                     out["rows"] += 1
-                    line_row = (name, nreq)
+                    line_row = (name, nreq, row_y)
                     if not out["first_row_end"]:
                         out["first_row_end"] = i + 1
                 is_row = False
@@ -268,6 +316,12 @@ def read_marks(t):
                 tech = True
             elif is_row and w == b"requires":
                 want_req = True
+            elif is_row and w == b"position":
+                pos_n = 1
+            elif pos_n == 1:
+                pos_n = 2
+            elif pos_n == 2:
+                row_y, pos_n = row_number(t[i:j]), 0
             elif is_row and not out["stop"] and is_markword(w):   # the mark as a bare word inside the entry
                 stop(INROW, line, name)
                 fail_row = True
@@ -284,6 +338,10 @@ def read_marks(t):
 
 
 TEXT = {
+    BNAME: '";button" needs a name behind it, letters and digits, at most 63 (;button Krieg Squads) - ignored',
+    BPLACE: '";button" with no research entry before it on that line - ignored',
+    BROW: '";button" on an entry whose row is not a number - ignored',
+    BMANY: "more than %d \";button\" marks - not taken" % MAX_BTN,
     NEAR: 'comment mentions "any" but is not the mark ";any" - ignored',
     ORPHAN: '";any" with no research entry before it on that line - ignored',
     INSIDE: '";any" inside a block (it goes after the entry\'s closing brace) - ignored',
@@ -321,7 +379,16 @@ def report(path):
     print("%s: %d bytes, %d entries, %d marked \";any\"" % (path, len(t), r["rows"], len(r["marks"])))
     for nm, ln, nr in r["marks"]:
         print("   line %-5d %-40s any ONE of its %d prerequisites" % (ln, nm.decode("cp1252"), nr))
-    bad = 0
+    bad, seen = 0, {}
+    for nm, y, ln, unit in r["buttons"]:
+        k, note = key(nm), ""
+        tab = next((c for c in sorted(TABS, key=len, reverse=True) if k.endswith(c)), None)
+        if k in seen:
+            note, bad = "   ERROR: line %d has this button already, that one counts" % seen[k], bad + 1
+        elif not tab or (k != tab and k[:-len(tab)] not in DOCS):
+            note = "   note: a new name - spelled right?"
+        seen.setdefault(k, ln)
+        print("   line %-5d %-40s button %s -> row %g%s" % (ln, unit.decode("cp1252"), nm, y, note))
     if r["stop"]:
         print("   line %-5d ERROR: %s" % (r["stop_line"], stop_text(r)))
         bad += 1

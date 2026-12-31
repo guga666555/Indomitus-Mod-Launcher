@@ -1646,6 +1646,7 @@ static int raw_mode(int nf, char **files)
                m.rows, m.n, m.nearMiss, m.orphan, m.single, m.after, m.dropped, m.nWarn + m.warnLost, m.lf, m.crlf, m.crOnly, (unsigned)m.firstRowEnd,
                m.stop == MK_BROKEN ? 2 : m.stop == MK_INROW ? 3 : m.stop ? 1 : 0, m.stopLine, m.lost, m.bom);
         for (int i = 0; i < m.n; i++) { printf("M "); for (const char *c = m.name[i]; *c; c++) printf("%02x", (unsigned char)*c); printf("\n"); }
+        for (int i = 0; i < m.nBtn; i++) printf("B %d %g %s\n", m.btn[i].line, m.btn[i].row, m.btn[i].text);
         for (int i = 0; i < m.nWarn; i++) printf("W %d %d\n", m.warn[i].kind, m.warn[i].line);
         if (m.stop) { printf("S "); for (const char *c = m.stopWord; *c; c++) printf("%02x", (unsigned char)*c); printf("\n"); }
         VirtualFree(pg, 0, MEM_RELEASE);
@@ -1660,9 +1661,11 @@ static void expect_line(const Marks *m, const char *rel, char *out, size_t n)
     char lines[400]; size_t ln = 0; lines[0] = 0;
     for (int i = 0; i < m->nWarn && ln + 16 < sizeof lines; i++) ln += (size_t)snprintf(lines + ln, sizeof lines - ln, "%s%d", i ? "," : "", m->warn[i].line);
     char stop[128]; snprintf(stop, sizeof stop, "-");
+    char btn[MK_MAX_BTN * 80 + 8]; size_t bn = 0; strcpy(btn, "-");
+    for (int i = 0; i < m->nBtn; i++) bn += (size_t)snprintf(btn + bn, sizeof btn - bn, "%s%s@%g", i ? "," : "", m->btn[i].text, m->btn[i].row);
     if (m->stop) snprintf(stop, sizeof stop, "%s:%d:%d:%s", m->stop == MK_BROKEN ? "broken" : m->stop == MK_INROW ? "inrow" : "stop", m->stopLine, m->lost, m->stopWord);
-    snprintf(out, n, "%s rows=%d marks=%s near=%d orphan=%d single=%d after=%d dropped=%d warnlines=%s lf=%d crlf=%d cr=%d first=%u stop=%s", rel, m->rows, m->n ? names : "-",
-             m->nearMiss, m->orphan, m->single, m->after, m->dropped, m->nWarn ? lines : "-", m->lf, m->crlf, m->crOnly, (unsigned)m->firstRowEnd, stop);
+    snprintf(out, n, "%s rows=%d marks=%s near=%d orphan=%d single=%d after=%d dropped=%d warnlines=%s lf=%d crlf=%d cr=%d first=%u buttons=%s stop=%s", rel, m->rows, m->n ? names : "-",
+             m->nearMiss, m->orphan, m->single, m->after, m->dropped, m->nWarn ? lines : "-", m->lf, m->crlf, m->crOnly, (unsigned)m->firstRowEnd, btn, stop);
 }
 /* a whole line of expect.txt equals `line` */
 static int expect_has(const char *expect, const char *line)
@@ -1670,6 +1673,23 @@ static int expect_has(const char *expect, const char *line)
     for (const char *p = expect; p && *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL) {
         size_t l = strcspn(p, "\r\n");
         if (l == strlen(line) && !memcmp(p, line, l)) return 1;
+    }
+    return 0;
+}
+/* rt_test.exe buttons <ini> <file..>: the tabs and regiment buttons each research file gives, with that ini read first */
+static int buttons_mode(int nf, char **a)
+{
+    wchar_t w[MAX_PATH]; MultiByteToWideChar(CP_ACP, 0, a[0], -1, w, MAX_PATH); GetFullPathNameW(w, MAX_PATH, g_ini, NULL);
+    set_fake_layout(); g_quiet = 1; read_ini(); g_quiet = 0; g_verbose = 0;
+    g_on[FE_ANYOF] = g_on[FE_MARKS] = 1; g_aoPage = (uint8_t *)16; o_rowParse = rd_stub; rd_entry = hk_row_parse; memset(&g_mk, 0, sizeof g_mk);
+    for (int k = 1; k < nf; k++) {
+        size_t n; char *t = read_file(a[k], &n); if (!t) { printf("F cannot read %s\n", a[k]); return 1; }
+        static int research; FakeRd r; rd_make(&r, t, n, a[k], &research); rd_load(&r);
+        const char *army = mk_last_army(); const TabList *T = tablist_of(army); const DocList *L = doclist_of(army);
+        printf("F %s %s\n", army, btn_place(army) >= 0 ? "file" : "ini");
+        for (int i = 0; T && i < T->n; i++) printf("T %s:%g\n", T->t[i].label, T->t[i].row);
+        for (int d = 0; L && d < L->n; d++) { printf("D %s", L->d[d].label); for (int i = 0; i < T->n; i++) if (L->d[d].has >> i & 1) printf(";%s:%g", T->t[i].label, L->d[d].row[i]); printf("\n"); }
+        free(t);
     }
     return 0;
 }
@@ -3184,6 +3204,79 @@ static void cost_test(void)
     g_on[FE_PREVIEW] = g_on[FE_COST] = 0;
 }
 
+/* ==================================================================================== */
+/* 0.9: ";button" marks                                                                 */
+/* ==================================================================================== */
+#define BR(n, y) "{\"" n "\" requires \"a b\" costs 2 position 4 " y "}"
+/* a row above 0 = the top */
+static int bt_warns(const Marks *m, int kind) { int c = 0; for (int i = 0; i < m->nWarn; i++) c += m->warn[i].kind == kind; return c; }
+static void bt_load(const char *txt, const char *army)
+{
+    static int research; char nm[64]; snprintf(nm, sizeof nm, "set/dynamic_campaign/unit_research_%s.set", army);
+    FakeRd r; rd_make(&r, txt, strlen(txt), nm, &research); rd_load(&r);
+}
+static void buttons_test(void)
+{
+    printf("== 0.9: \";button\" marks ==\n");
+    const Marks *m = mr(BR("u1", "83") "  ;button Krieg Emplacements ;//5\r\n" BR("u2", "47.5") " ;Button:  Squads.  ;any ;button cadian_squads;//5\r\n{tech \"t\" requires \"a\" costs 0 position -3 0} ;//button Command\r\n");
+    CHECK(m->rows == 3 && m->nBtn == 4 && !m->nWarn && m->n == 1 && !strcmp(m->name[0], "u2"));
+    CHECK(!strcmp(m->btn[0].text, "Krieg Emplacements") && m->btn[0].row == 83 && m->btn[0].line == 1 && !strcmp(m->btn[1].text, "Squads") && m->btn[1].row == 47.5);
+    CHECK(!strcmp(m->btn[2].text, "cadian_squads") && !strcmp(m->btn[3].text, "Command") && m->btn[3].row == 0);
+    CHECK(!mr(BR("u", "5") " ;buttons Squads ;a button Squads ;buttonSquads")->nBtn && !t_m.nWarn);   /* other words are plain comments */
+    m = mr(";button Squads\n" BR("u", "5") " ;button\n" BR("v", "5") " ;button ( )\n" BR("w", "-x") " ;button Squads\n{\"x\" requires \"\" ;button Squads\n costs 1 position 1 2}\n" BR("y", "5") " ;button any one ;any\n");
+    CHECK(m->nBtn == 1 && bt_warns(m, MK_BPLACE) == 2 && bt_warns(m, MK_BNAME) == 2 && bt_warns(m, MK_BROW) == 1 && m->nWarn == 5 && m->n == 1 && !m->stop && m->rows == 5);
+    CHECK(mr("{\"u\" requires \"\" costs 1 position 1} ;button Squads\n")->nBtn == 0 && bt_warns(&t_m, MK_BROW) == 1);
+    CHECK(mr(BR("u", "-0.5") " ;button Command\n")->nBtn == 1 && t_m.btn[0].row == 0 && !t_m.nWarn);
+    {   char big[8192]; size_t n = 0; for (int i = 0; i < 70; i++) n += (size_t)sprintf(big + n, BR("u%d", "5") " ;button Squads\n", i);
+        CHECK(mr(big)->nBtn == MK_MAX_BTN && bt_warns(&t_m, MK_BMANY) == 6);
+        char l63[200], l64[200]; sprintf(l63, BR("u", "5") " ;button %063d", 1); sprintf(l64, BR("u", "5") " ;button %064d", 1);
+        CHECK(mr(l63)->nBtn == 1 && strlen(t_m.btn[0].text) == 63 && !mr(l64)->nBtn && t_m.nWarn == 1); }
+    printf("  ok: reader: name, row, several per entry, beside ;any and the total; no name / wrong place / no row / too many are reported, other words are not marks\n");
+
+    d4_lists(); g_quiet = 1; tabs_add_line("sm=Drop Pods:3"); g_verbose = 0; g_nBtnArmy = 0; g_btnMarks = 1; g_nAnyLists = 0; anyeff_reset();
+    g_on[FE_ANYOF] = g_on[FE_MARKS] = g_on[FE_TABS] = g_on[FE_DOCS] = 1; g_aoPage = (uint8_t *)16; o_rowParse = rd_stub; rd_entry = hk_row_parse; memset(&g_mk, 0, sizeof g_mk);
+    const TabList *ini = tablist_of("ig"); const DocList *inid = doclist_of("ig"); CHECK(ini && inid && ini - g_tabLists < MAX_ARMIES);
+    static const char F1[] = BR("a", "0") " ;button Command\n" BR("b", "20") " ;button Heavy_Weapons\n" BR("c", "23") " ;button Steel Legion Squads\n" BR("d", "21") " ;button Squads\n"
+                             BR("e", "40") " ;button SteelLegion Vehicles\n" BR("f", "30") " ;button Valhallan Vehicles ;button Krieg Squads\n" BR("g", "99") " ;button KRIEG squads\n" BR("h", "25") " ;button Krieg Heavy_Weapons\n";
+    bt_load(F1, "ig");
+    const TabList *T = tablist_of("ig"); const DocList *L = doclist_of("ig");
+    CHECK(T != ini && T->n == 4 && L && L->n == 3 && tablist_of("tg") - g_tabLists < MAX_ARMIES);
+    CHECK(bn_same(T->t[0].label, "command") && !strcmp(T->t[0].label, ini->t[0].label) && T->t[1].row == 20 && !strcmp(T->t[1].text, "Heavy Weapons") && !strcmp(T->t[1].label, "main_menu2/dynamic_campaign/gem_rt_tab_heavy_weapons"));
+    CHECK(bn_same(T->t[2].text, "Squads") && T->t[2].row == 21 && bn_same(T->t[3].text, "Vehicles") && T->t[3].row == 30);   /* no mark of its own: the topmost regiment row */
+    CHECK(bn_same(L->d[0].label, "Steel Legion") && L->d[0].has == 0xC && L->d[0].row[2] == 23 && L->d[0].row[3] == 40);
+    CHECK(bn_same(L->d[1].label, "Krieg") && L->d[1].has == 0x6 && L->d[1].row[1] == 25 && L->d[1].row[2] == 30);            /* the second "Krieg Squads" is left out */
+    CHECK(!strcmp(L->d[2].text, "Valhallan") && L->d[2].has == 0x8);
+    {   char out[128]; void *(*was)(const char *) = (void *(*)(const char *))g_locEntry; g_locEntry = uf_loc_entry; g_locEntryText = fk_loctext;
+        ui_label(T->t[1].label, T->t[1].text, out, sizeof out); CHECK(!strcmp(out, "Heavy Weapons")); (void)was; }               /* the game has no text for it: the words as typed */
+    int l0 = g_logLines; bt_load(F1, "ig"); CHECK(tablist_of("ig") == T && g_logLines == l0);                                    /* the same file again: nothing moves under an open tree */
+    static const char F2[] = BR("a", "0") " ;button Command\n" BR("c", "24") " ;button Krieg Squads\n";
+    bt_load(F2, "ig"); CHECK(tablist_of("ig") != T && tablist_of("ig")->n == 2 && T->n == 4 && doclist_of("ig")->d[0].row[1] == 24 && g_docSel[doclist_of("ig") - g_docLists] == -1);
+    static const char F3[] = BR("a", "0") " ;button Command\n"; bt_load(F3, "ig"); CHECK(tablist_of("ig")->n == 1 && !doclist_of("ig"));   /* no regiment: no second row of buttons */
+    static const char F4[] = BR("a", "0") " ;//3\n"; bt_load(F4, "ig"); CHECK(tablist_of("ig") == ini && doclist_of("ig") == inid);          /* no mark: the ini's lines */
+    bt_load(BR("a", "0") " ;button Drop Pods\n" BR("b", "3") " ;button Heavy Weapons\n", "zz");
+    CHECK(tablist_of("zz") && tablist_of("zz")->n == 2 && bn_same(tablist_of("zz")->t[1].text, "Weapons") && doclist_of("zz")->n == 1);      /* an army without ini lines; an unknown last word = the category */
+    g_btnMarks = 0; bt_load(F1, "ig"); CHECK(tablist_of("ig") == ini); g_btnMarks = 1;                                                        /* button_marks=0 */
+    {   char big[2048]; size_t n = 0; for (int i = 0; i < 10; i++) n += (size_t)sprintf(big + n, BR("u", "%d") " ;button C%d\n", i, i);
+        for (int i = 0; i < 8; i++) n += (size_t)sprintf(big + n, BR("v", "%d") " ;button R%d C%d\n", 20 + i, i, i == 7 ? 9 : 0);
+        bt_load(big, "ig"); CHECK(tablist_of("ig")->n == MAX_TABS && tablist_of("ig")->dropped == 2 && doclist_of("ig")->n == MAX_DOCS && doclist_of("ig")->dropped == 2); }
+    printf("  ok: lists: regiment / category split, ini labels kept, new names as typed, topmost row, two on one name, limits, same file again, no marks = ini, button_marks=0\n");
+
+    /* through the tree: open, select a regiment, click a category */
+    bt_load(F1, "ig"); L = doclist_of("ig"); T = tablist_of("ig");
+    g_research = calloc(1, 0x400); U32(g_research, O_RESEARCH_GAP) = 28; g_tabPitchIni = 168; g_zoom = 1.0;
+    d4_new(1); sw_open();
+    CHECK(g_ui.nTabs == 4 && g_ui.nDocs == 3 && g_ui.tl == T && g_ui.dl == L);
+    CHECK(strstr(btn_txt(D4.doc[2]), "Valhallan") != NULL && !dlg_visible(D4.doc[3]));
+    d4_click(RT_CODE_TAB + 2, g_ui.tab[2]); CHECK(z_scroll.y == 21 * 168);
+    d4_click(RT_CODE_DOC + 1, D4.doc[1]); CHECK(z_scroll.y == 30 * 168 && g_docSel[L - g_docLists] == 1);   /* Krieg: its Squads */
+    d4_click(RT_CODE_TAB + 1, g_ui.tab[1]); CHECK(z_scroll.y == 25 * 168);
+    d4_click(RT_CODE_TAB + 3, g_ui.tab[3]); CHECK(z_scroll.y == 30 * 168);                                     /* Krieg has no Vehicles: the category's own row */
+    sw_close(); hk_tree_dtor(W.tree, 0, 0, 0);
+    printf("  ok: the tree shows the file's buttons; a category click goes to the selected regiment's unit, else to the category's top row\n");
+    g_quiet = 0; g_on[FE_ANYOF] = g_on[FE_MARKS] = g_on[FE_TABS] = g_on[FE_DOCS] = 0; g_aoPage = NULL; g_nTabLists = g_nDocLists = g_nBtnArmy = 0; g_research = NULL; g_tabPitchIni = 0;
+    anyeff_reset(); memset(&g_mk, 0, sizeof g_mk); for (int i = 0; i < MAX_LISTS; i++) g_docSel[i] = -1;
+}
+
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -3191,6 +3284,7 @@ int main(int argc, char **argv)
     if (argc >= 3 && !strcmp(argv[1], "set")) return set_mode(argv[2]);
     if (argc >= 3 && !strcmp(argv[1], "sets")) return sets_test(argv[2]);
     if (argc >= 3 && !strcmp(argv[1], "raw")) return raw_mode(argc - 2, argv + 2);
+    if (argc >= 4 && !strcmp(argv[1], "buttons")) return buttons_mode(argc - 2, argv + 2);
     if (argc >= 2) return finder_test(argv[1], argc >= 3 && !strcmp(argv[2], "none"));
     printf(RT_NAME " " RT_VERSION " offline logic test (fake objects, no engine code)\n");
     o_treeDtor = fk_any;
@@ -3205,6 +3299,7 @@ int main(int argc, char **argv)
     marks_hook_test();
     sec_test();
     doc_test();
+    buttons_test();
     misc_test();
     ini03_test();
     cost_test();
