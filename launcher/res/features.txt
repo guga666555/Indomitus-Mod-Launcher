@@ -473,6 +473,7 @@ summary=Conquest: a combat log for your army. Every battle, every unit's kills a
 - The Fallen: every man and vehicle you lost, with his name, his kills, the battles he fought and what killed him. Sort by newest, kills or battles.
 - Squads: pick any squad on the page to see its battles fought, infantry and vehicle kills and its most expensive kill, with unit portraits.
 - Vehicles lost without an enemy kill (own fire, fire, water, blown up by the crew) are on the list too.
+- The men of a called-in Krieg wave are not counted among your fallen (0.55).
 - A vehicle whose hull you get back after the battle is not counted as lost. Ammo crates, trailers, off-map strike units and possessed vehicles are not counted as units or losses.
 - Two page sizes, so it fits a 1080p window.
 - Works in the game only; it does nothing in the editor or on a hosted server.

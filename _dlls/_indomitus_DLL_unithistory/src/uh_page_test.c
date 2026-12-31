@@ -24,7 +24,7 @@ static int h_commit(int fd) { (void)fd; return h_full ? -1 : 0; }
 enum { MAN, TERM, VEH, GUN };
 /* breed "" = empty place ; out = the body is deleted ; tag = marked by the possession handler, in this battle or an earlier one ; noown = without the player's tag ; foe = the enemy's: his number ; in = sits in the vehicle of this squad (+ 1) ;
    told = the game has counted the loss of this vehicle, it does that once ; sunk = never brought home ; used = it has used itself up: 1 = it has the tag, 2 = and it is player 0's ; dead = the engine's flag (a vehicle: destroyed) ; t = who he is, -1 and -2 an enemy */
-typedef struct { uint32_t id; int kind, battles, marked, kills, there, out, tag, noown, foe, in, told, sunk, used, dead, t; char breed[48], who[24]; } HU;
+typedef struct { uint32_t id; int kind, battles, marked, kills, there, out, tag, noown, foe, in, told, sunk, used, dead, t; char breed[48], who[24], extra_tag[24]; } HU;
 typedef struct { char unit[40]; int np; HU u[14]; } HS;
 typedef struct { int n; HS s[120]; } HA;
 static HA hP;                                                             /* the squads as the engine has them now */
@@ -64,6 +64,7 @@ static uint8_t *h_put(HU *u, int in)                                      /* in 
     if (u->t >= 0 && !u->noown) H_TAG(cfg_usertag);
     if (u->battles) { snprintf(h_tagtxt[i], 24, "uh_b_%d", u->battles); H_TAG(h_tagtxt[i]); }
     if (u->marked) H_TAG(cfg_marker);
+    if (u->extra_tag[0]) H_TAG(u->extra_tag);
     if (u->kind == GUN) H_TAG(cfg_emptag);
     if (u->tag) H_TAG(u->kind == VEH || u->kind == GUN ? cfg_posstag : cfg_posscrew);
     if (!human && u->dead) H_TAG("destroyed");
@@ -341,6 +342,47 @@ static void cases(void)
         h_open("C", 3, 2, &a, 1);
         T(!g_recOld && h_ok(3, 0, 0), k ? "the next time: the living man is off the list" : "an old record is put right as the page opens");
         g_recOld = 0; store_load("C"); T(!g_recOld && !g_nfall, "and written");
+    }
+    {   /* Player 2 keeps the wave and its kills. Only recruited Krieg soldiers are fallen. */
+        const char *tags[] = { "support_ig_dk", "dk_wave_new", "dk_wave" };
+        const char *dk = "mp/ig/warhammer/dk_at_light";
+        h_restart(); h_del("DK"); h_army(&a, 5);
+        for (int i = 0; i < 4; i++) strcpy(a.s[0].u[i].breed, dk);
+        strcpy(a.s[0].u[1].extra_tag, "dk_wave");
+        strcpy(a.s[0].u[2].extra_tag, "dk_wave_target");
+        h_open("DK", 2, 1, &a, 1);
+        T(g_pre.men == 6, "Krieg: only the wave is excluded from the missing-man check");
+        h_fight(&a); hP = a; h_build(1);
+        int ok = 1;
+        for (int i = 0; i < 3; i++) {
+            HU wave = a.s[0].u[0]; wave.id = 0x9700u + (uint32_t)i;
+            strcpy(wave.who, "Wave"); strcpy(wave.extra_tag, tags[i]);
+            if (i == 2) {
+                HU enemy = wave; enemy.id = 0xFFF2; enemy.t = -2; enemy.extra_tag[0] = 0;
+                strcpy(enemy.breed, "mp/tg/warhammer/e1");
+                ok &= h_kill(&wave, &enemy) == -1 && g_acc.kinf == 1;
+            }
+            ok &= h_kill(NULL, &wave) > 0 && !g_acc.nf;
+        }
+        T(ok, "Krieg: three temporary wave tags, zero fallen, kill credit preserved");
+        h_kill(NULL, &hP.s[0].u[0]); h_kill(NULL, &hP.s[0].u[2]);
+        b = a; for (int i = 0; i < 4; i++) h_none(&b.s[0].u[i]);
+        h_open("DK", 3, 2, &b, 1);
+        T(h_ok(3, 3, 0) && h_has(3, "Man 0", 1) && h_has(3, "Man 2", 1) && h_has(3, "Man 3", 0) && h_bat(3)->kinf == 1,
+          "Krieg: recruited men of the same breed and dk_wave_target still count, wave deaths stay out of the totals");
+        h_restart(); h_del("DK2"); h_army(&a, 4); h_open("DK2", 2, 1, &a, 1);
+        h_fight(&a); hP = a; h_build(1);
+        int kills = 0;
+        for (int i = 0; i < 20; i++) {
+            HU wave = a.s[0].u[0]; wave.id = 0x9800u + (uint32_t)i;
+            strcpy(wave.breed, dk); strcpy(wave.extra_tag, tags[i < 2 ? i : 2]);
+            if (i == 19) h_lose(&wave, EV_LOST);
+            else kills += h_kill(NULL, &wave) > 0;
+        }
+        h_open("DK2", 3, 2, &a, 1);
+        T(kills == 19 && h_ok(3, 0, 0), "Krieg: 20 wave deaths including one without a killer, zero fallen");
+        h_restart(); h_open("DK2", 3, 2, &a, 1);
+        T(h_ok(3, 0, 0), "Krieg: still zero fallen when the combat log is reopened");
     }
     {   /* an older save */
         h_restart(); h_del("E"); h_army(&a, 8); h_open("E", 2, 1, &a, 1);

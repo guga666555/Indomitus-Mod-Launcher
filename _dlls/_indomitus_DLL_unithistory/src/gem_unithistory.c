@@ -59,7 +59,7 @@
 #include <io.h>
 #include "uh_wide.h"
 
-#define UH_VERSION "0.54"
+#define UH_VERSION "0.55"
 #define UH_NAME    "GEM UnitHistory"
 #define UH_SECT    "UnitHistory"
 
@@ -1118,7 +1118,7 @@ static int find_all(uint8_t *base)
 /* ------------------------------------------------------------------------------------ */
 #define NAME_MAX_ 96
 typedef struct {
-    int  battles, marked;
+    int  battles, marked, krieg_wave;
     int  kcost; char ktype; char kname[NAME_MAX_];   /* best kill: cost, 'h' / 'v', breed path / def name */
     char rm[512];                                    /* every history tag found on the unit, space separated */
 } Hist;
@@ -1159,6 +1159,13 @@ static void hist_add_rm(Hist *h, const char *t, size_t n)
 /* one tag text into the history */
 static void hist_tag(Hist *h, const char *t, size_t n)
 {
+    /* Temporary Krieg call-ins, from clone to deployed wave. Ownership and kill credit stay intact. */
+    if ((n == sizeof("dk_wave") - 1 && !memcmp(t, "dk_wave", n)) ||
+        (n == sizeof("dk_wave_new") - 1 && !memcmp(t, "dk_wave_new", n)) ||
+        (n == sizeof("support_ig_dk") - 1 && !memcmp(t, "support_ig_dk", n))) {
+        h->krieg_wave = 1;
+        return;
+    }
     size_t ml = strlen(cfg_marker);
     if (n == ml && !memcmp(t, cfg_marker, ml)) { h->marked = 1; hist_add_rm(h, t, n); return; }
     if (n > 5 && !memcmp(t, "uh_b_", 5) && all_digits(t + 5, n - 5)) {
@@ -2298,7 +2305,10 @@ static void on_kill(uint8_t *killer, uint8_t *victim)
     if (me >= 0 && is_foe(killer, me)) mine = 0;
     VLOG(16, "kill credit: killer %s, victim %s %s", mine ? "player's" : "other", own ? "player's" : "other", (vf & ENT_HUMAN) ? "man" : "vehicle");
     if (over) { acc_over(&seat, low); VLOG(60, "possessed: %s %s is not counted as a loss", (vf & ENT_HUMAN) ? "man" : "vehicle", low); }
-    else if (cfg_record && (own || seat.nsq)) loss_card(victim, killer, type, low, sq, mid, &seat, vh.battles, !own);
+    else if (cfg_record && (own || seat.nsq)) {
+        if ((vf & ENT_HUMAN) && vh.krieg_wave) acc_seen();
+        else loss_card(victim, killer, type, low, sq, mid, &seat, vh.battles, !own);
+    }
     if (own) return;
     if (!mine) { if (cfg_record) acc_seen(); return; }                    /* not one of the player's units on the map */
     if (!strcmp(low, "-")) { if (cfg_record) acc_kill(type, 0, ""); return; }
@@ -3121,7 +3131,12 @@ static int army_read(Army *out)
             int asman = is_asman(low);                                    /* men only (Terminators and Ogryns are men) */
             p->kind = (vf & ENT_HUMAN) || asman ? 'h' : 'v';
             p->off = (side_tags(a) & TG_MARKS) != 0;                      /* 0.52: the men's too */
-            if (g_okTags) { Hist h; int x = 0; container_hist(a + o_tags, &h, cfg_usertag, &x); p->battles = h.battles + h.marked; }   /* 0.50: + the last battle, not counted yet */
+            if (g_okTags) {
+                Hist h;
+                container_hist(a + o_tags, &h, NULL, NULL);
+                p->battles = h.battles + h.marked;                        /* + the last battle, not counted yet */
+                if ((vf & ENT_HUMAN) && h.krieg_wave) continue;           /* no missing-man loss for a temporary wave */
+            }
             if (p->kind != 'h' || !strcmp(low, "-") || not_lost(low) || is_spawner(low)) continue;
             if (t.men == PRE_MAX) return 0;
             PreMan *q = &t.m[t.men]; const uint8_t *st = PTR(a, O_STATS);
@@ -3906,12 +3921,50 @@ static const struct { const char *open, *close, *win, *name; int create; } GUIDE
     { "btn_feature_guide", "btn_fg_close", "feature_guide", "feature guide", 1 },   /* new conquest page */
     { "btn_gp_guide", "btn_gp_close", "gp_guide", "abilities guide", 0 },           /* main menu */
 };
+
+/* Main menu encyclopedia. Resolve only within the current guide, never cache GUI pointers. */
+static void *enc_part(void *root, const char *part, int n)
+{
+    char key[40];
+    snprintf(key,sizeof key,"enc_%s_%d",part,n);
+    return find_child(root,key);
+}
+static void enc_show(void *root,const char *part,int n,int on)
+{
+    void *d=enc_part(root,part,n);
+    if (d) dlg_set_visible(d,on);
+}
+static int enc_select(void *root,void *btn)
+{
+    static const int first[]={0,2,4,19};
+    int cat=-1, topic=-1;
+    for (int c=0;c<3 && cat<0;c++) {
+        if (enc_part(root,"category",c)==btn) { cat=c; topic=first[c]; break; }
+        for (int t=first[c];t<first[c+1];t++)
+            if (enc_part(root,"topic",t)==btn) { cat=c; topic=t; break; }
+    }
+    if (cat<0) return 0;
+    for (int c=0;c<3;c++) {
+        enc_show(root,"list",c,c==cat);
+        enc_show(root,"catmark",c,c==cat);
+    }
+    for (int t=0;t<19;t++) {
+        enc_show(root,"article",t,t==topic);
+        enc_show(root,"mark",t,t==topic);
+    }
+    LOG_CAPPED(50,"encyclopedia category %d topic %d",cat,topic);
+    return 1;
+}
 static int guide_click_one(void *btn, int g)
 {
     uint8_t *a = PTR(btn, O_DLG_UP);
     for (int d = 1; a && d < 12; d++, a = PTR(a, O_DLG_UP)) {
         if (!in_rdata(VT(a)) || VT(a)[SL_FINDCHILD] != (void *)g_findChild) return 0;
         void *b = find_child(a, GUIDES[g].open), *c = find_child(a, GUIDES[g].close);
+        if (c && !GUIDES[g].create && c != btn && b != btn) {
+            void *root=find_child(a,"enc_root");
+            if (root && enc_select(root,btn)) return 1;
+        }
         if (b != btn && c != btn) { if (b || c) return 0; continue; }
         void *win = NULL;                                                   /* 0.42: the window may sit further up */
         for (uint8_t *w = a; w && d < 16 && !win; d++, w = PTR(w, O_DLG_UP)) {

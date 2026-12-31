@@ -440,3 +440,17 @@ The theatre panel uses the battle results banners for both armies. The game load
 `/interface/pages/main/dynamic_campaign/flag_result_<army>` in the existing picture slots.
 The matching Invictus layout sets those slots to 211 x 33 (wide) and 179 x 28 (compact).
 The army overview keeps its regular flags. No settings or campaign records change.
+
+## 0.55 (Dec 30 2026) Temporary Krieg infantry, Encyclopedia pages
+
+**Krieg waves.** Infantry with an exact `support_ig_dk`, `dk_wave_new` or `dk_wave` tag (the called-in wave) no
+longer counts as fallen, neither in the list nor in the totals, and is not looked for as a missing man after the
+battle. Its kills still count. Recruited Krieg soldiers of the same breed count as before. Old records stay as they are.
+
+**Encyclopedia.** The main menu guide window can hold pages: with a widget `enc_root` inside it, a click on
+`enc_category_<0..2>` or `enc_topic_<0..18>` shows the matching `enc_list_<n>` / `enc_article_<n>` and marks
+`enc_catmark_<n>` / `enc_mark_<n>`. The categories hold 2, 2 and 15 topics. Without `enc_root` the guide works as in
+0.54. The layout comes with a later mod version. No settings change.
+
+Offline tests ALL OK (552 page checks, 600 simulated campaigns). The Encyclopedia pages were tried in game in English;
+the Krieg part has not run in game.
