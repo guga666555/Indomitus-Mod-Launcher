@@ -40,10 +40,6 @@
  *            ground with the engine's own explode routine (the ammo's blasts + terrain fx), so it erupts under the
  *            target. Ground height = the engine's terrain-only segment query (the bullet trace's own query, flag 1).
  *            BurrowTrack=1 makes it follow a target unit instead of the point where the unit stood at the shot.
- *   1.1.21, on the TARGET, not on the weapon:
- *   script tag ini DazzleTag ("hkm_dazzler") on a unit: a round locked on it (or on a man aboard it) is thrown off
- *            course ini DazzleRange units away: it curves to one side, passes the unit and goes down behind it.
- *            1.1.22: in a hosted game the shot's own id picks the side, so every player sees it go the same way.
  *
  * Hooks (chainable, see common\gem_common.h): SpawnBullet (shared with GEM Converge / GEM Overcharge) computes the
  * lock for the bullet about to be created, Bullet::Launch binds it to that bullet, Bullet::Quant (per bullet tick)
@@ -51,7 +47,6 @@
  */
 #ifndef GEM_NAME
 #define GEM_NAME    "GEM Guidance"
-#define GEM_VERSION "1.1.25"
 #define GEM_SECT    L"guidance"
 #endif
 #include "../common/gem_common.h"
@@ -78,8 +73,6 @@ static uint8_t *g_quantMs;                  /* ms per quant (int) */
 #define BUL_ORIGIN   0xC8    /* float3 launch origin */
 #define BUL_VEL      0xD4    /* float3 velocity, units per tick */
 #define BUL_POS      0xE0    /* float3 current position */
-#define BUL_SPEED    0xEC    /* |velocity| */
-#define BUL_SYNC     0x118   /* int: the shot's id in a hosted game, set before Launch and the same on every machine; 0 in solo */
 #define BUL_WEAPON   0x128   /* weapon stuff */
 
 /* ---- finders ------------------------------------------------------------------------- */
@@ -183,20 +176,6 @@ static double g_burrowDive = 60;       /* 1.1.11: the round arcs from the muzzle
 static int g_burrowCover = 1;         /* 1.1.15: 1 = walls in the way stop neither aiming nor the shot */
 static int g_burrowLog = 20;
 
-/* 1.1.21: dazzler (positions in engine units, 20 per metre) */
-static char g_dazzleTag[48] = "hkm_dazzler";      /* script tag on the unit; empty = off */
-static char g_dazzleEvent[64] = "hkm_dazzled";    /* script event raised on it when it throws a round off; empty = none */
-static int g_dazzleOn;                /* tag given and entity tags found */
-static double g_dazzleRange = 1000;   /* this far from the unit's centre the round is thrown off */
-static double g_dazzleMiss = 170;     /* aimed to pass this far beside the centre; closer when fired from under about 50 m */
-static double g_dazzleTurn = 45;      /* deg/s, sharper when it was fired from close by */
-static int g_dazzleLog = 20;
-#define DZ_TURN_MAX  360.0            /* deg/s: sharpest turn (a round fired from 15 m has to miss) */
-#define DZ_BEND_MAX   70.0            /* deg: most it bends away from its old course */
-#define DZ_ROOM      600.0            /* units still to fly: from here on it misses on either side */
-#define DZ_CLIMB      15.0            /* deg: the way out leans up this much */
-#define DZ_DROP       60.0            /* deg/s: nose down once it is past */
-#define DZ_DROP_MAX   40.0            /* deg below level */
 
 static int stuff_has_tag_n(const uint8_t *stuff, const char *tag, size_t tl);
 
@@ -248,16 +227,6 @@ typedef struct {
     const void *unit;    /* 1.1.13: the targeted unit (surface event); only used after burrow_unit_over() */
     int rising;          /* 1.1.9: rising: the engine flies it (normal hit test), the dll only watches the height */
     float riseZ0;        /* 1.1.9: rise start height */
-    /* 1.1.21 */
-    int dzHave;          /* dzPrev holds last tick's target point */
-    float dzPrev[3];
-    int dz;              /* thrown off by a dazzler: 1 = curving away, 2 = past the unit, nose down */
-    double dzV0[3];      /* its course at that moment (unit vector) */
-    double dzAway[3];    /* where it goes: unit vector at right angles to dzV0 */
-    double dzTurn;       /* deg/s */
-    double dzBend;       /* deg turned so far */
-    double dzNear;       /* nearest it came to the unit's centre (log) */
-    int dzMs;            /* ms since then (log) */
     int ways;            /* 1.1.24: lock from the crosshair: points to steer at, the first one that is not covered is taken */
     float way[3][3];
 } Lock;
@@ -631,7 +600,7 @@ static int find_event(void)
     return 0;
 }
 typedef struct { __attribute__((aligned(16))) uint8_t tag[0x80]; int ready; } EvTag;   /* engine Tag is 0x60 bytes */
-static EvTag g_evAir, g_evBurrow, g_evEnter, g_evDazzle;
+static EvTag g_evAir, g_evBurrow, g_evEnter;
 static const void *g_pendingOwner;      /* the firing unit of the pending lock (event target) */
 /* called inside SpawnBullet / Bullet::Quant (simulation thread) */
 #ifdef GEM_TEST
@@ -1583,17 +1552,6 @@ static char quant_agile(Lock *l, uint8_t *b, float *tp)
     return alive;
 }
 
-/* ---- 1.1.21: dazzler ------------------------------------------------------------------- */
-/* A unit that carries the script tag DazzleTag throws locked rounds off. The mod's script owns the tag (part fitted,
-   crew aboard, not knocked out); the dll only looks at it while a locked round is within DazzleRange of the unit.
-   The round then flies a bend the dll steers (same engine step as turn_<N>): sideways and a little up, away from the
-   side the unit is on or moves to, sharp enough to aim DazzleMiss units beside its centre (closer when fired from under
-   about 50 m); once it is past and going away it noses down and hits the ground behind the unit. It never takes the lock up again. Fired from so close that
-   DZ_TURN_MAX is not enough, it still hits.
-   dz_plan() / dz_step() are plain math on their arguments and the lock (no clock), so the offline test flies these very
-   functions. A hosted game is not lockstep: the server's round counts, and each player's copy has its own lock point and
-   muzzle. 1.1.22: there the side comes from the shot's id, so with more than 30 m to go all copies bend the same way. */
-
 /* the vehicle a man is aboard: {if linked} condition eval (eCondition_Linked vtable slot 1), same finder as GEM Overcharge:
    bit 28 of [entity+0x1C0] = linked, [entity+0x560] -> link, [link+8] = the entity he is linked to */
 static int find_linked(void)
@@ -1621,135 +1579,6 @@ static int find_linked(void)
     }
     logf_("linked: code not recognised");
     return 0;
-}
-
-/* the unit whose dazzler meets this lock: the locked unit or the vehicle the locked man is aboard; NULL = none.
-   Called in the bullet tick, after lock_target_pos() has checked the locked entity; guarded reads only */
-static void *dazzler_of(const Lock *l)
-{
-    const char (*tag)[48] = (const char (*)[48])g_dazzleTag;
-    if (ent_has_tag(l->ent, tag, 1)) return l->ent;
-    const uint8_t *e = l->ent; uint8_t *link = NULL, *veh = NULL; uint32_t fl = 0; char cls[96];
-    if (!g_linkOff || !rd_mem(e + g_linkFlagOff, &fl, 4) || !((fl >> 28) & 1) || !rd_mem(e + g_linkOff, &link, 8) || !link ||
-        !rd_mem(link + g_linkEntOff, &veh, 8) || !veh || veh == e || !rtti_name(veh, cls, sizeof cls)) return NULL;
-    return ent_has_tag(veh, tag, 1) ? veh : NULL;
-}
-
-/* p, v = the round (units, units per ms), c, cv = the unit's centre and velocity, seed = picks the side when nothing
-   else does; shared = the seed is the same on every machine and picks it whenever there is room. Out: v0 = its course, away = where to (at right angles to it), turn = deg/s. 0 = it is not coming at the unit */
-static int dz_plan(const double p[3], const double v[3], const double c[3], const double cv[3], uint64_t seed, int shared, double miss, double minTurn,
-                   double v0[3], double away[3], double *turn)
-{
-    double s = sqrt(gd_dot(v, v)), r[3];
-    if (s < 1e-9) return 0;
-    for (int i = 0; i < 3; i++) { v0[i] = v[i] / s; r[i] = c[i] - p[i]; }
-    double along = gd_dot(r, v0);
-    if (along <= 0) return 0;
-    double side[3] = { -v0[1], v0[0], 0 }, h = sqrt(side[0]*side[0] + side[1]*side[1]);
-    if (h < 0.05) {                                         /* straight up or down: any side will do */
-        side[0] = 1 - v0[0]*v0[0]; side[1] = -v0[0]*v0[1]; side[2] = -v0[0]*v0[2];
-        h = sqrt(gd_dot(side, side));
-    }
-    for (int i = 0; i < 3; i++) side[i] /= h;
-    double up[3] = { v0[1]*side[2] - v0[2]*side[1], v0[2]*side[0] - v0[0]*side[2], v0[0]*side[1] - v0[1]*side[0] };
-    double tgo = along / s;
-    double q = gd_dot(r, side) + gd_dot(cv, side) * tgo;    /* where the unit will be, seen from the old course */
-    if (shared && along > DZ_ROOM) q = 0;
-    double sg = q > 5.0 ? -1.0 : q < -5.0 ? 1.0 : (seed & 1) ? 1.0 : -1.0;
-    double ca = cos(DZ_CLIMB * GD_DEG), sa = sin(DZ_CLIMB * GD_DEG);
-    for (int i = 0; i < 3; i++) away[i] = sg * side[i] * ca + up[i] * sa;
-    double need = miss + gd_dot(r, away) + gd_dot(cv, away) * tgo;
-    if (need < miss * 0.5) need = miss * 0.5;
-    double w = 1.25 * 2.0 * s * need / (along * along + need * need) * 1000.0 / GD_DEG;     /* the arc through that point */
-    *turn = w < minTurn ? minTurn : w > DZ_TURN_MAX ? DZ_TURN_MAX : w;
-    return 1;
-}
-
-/* one tick: turns v (its length stays). dist = distance to the unit's centre, for the log */
-static void dz_step(Lock *l, const double p[3], double v[3], const double c[3], int ms, double miss, double *dist)
-{
-    double r[3] = { c[0] - p[0], c[1] - p[1], c[2] - p[2] }, d = sqrt(gd_dot(r, r)), s = sqrt(gd_dot(v, v));
-    *dist = d;
-    if (s < 1e-9) return;
-    if (l->dz == 1 && d > miss && gd_dot(r, v) <= 0) l->dz = 2;
-    if (l->dz == 1) {
-        l->dzBend += l->dzTurn * ms / 1000.0;
-        if (l->dzBend > DZ_BEND_MAX) l->dzBend = DZ_BEND_MAX;
-        double cb = cos(l->dzBend * GD_DEG), sb = sin(l->dzBend * GD_DEG);
-        for (int i = 0; i < 3; i++) v[i] = s * (l->dzV0[i] * cb + l->dzAway[i] * sb);
-        return;
-    }
-    double hx = v[0], hy = v[1], h = sqrt(hx*hx + hy*hy), pitch = atan2(v[2], h);
-    if (h < 1e-6 * s) { hx = l->dzAway[0]; hy = l->dzAway[1]; h = sqrt(hx*hx + hy*hy); if (h < 1e-9) return; }
-    double low = -DZ_DROP_MAX * GD_DEG, np = pitch - DZ_DROP * GD_DEG * ms / 1000.0;
-    if (np < low) np = pitch < low ? pitch : low;
-    v[0] = s * cos(np) * hx / h; v[1] = s * cos(np) * hy / h; v[2] = s * sin(np);
-}
-
-/* a locked round, once per tick before it flies: is it to be thrown off now? tp = its target point this tick, changed
-   when the lock moves from a man to his vehicle. The unit's velocity needs two ticks, so never on a round's first one. */
-static void dazzle_check(Lock *l, uint8_t *b, float *tp)
-{
-    float prev[3]; int have = l->dzHave;
-    memcpy(prev, l->dzPrev, 12);
-    memcpy(l->dzPrev, tp, 12); l->dzHave = 1;
-    if (!have || !l->ent) return;
-    const float *pos = (const float *)(b + BUL_POS), *v = (const float *)(b + BUL_VEL);
-    double p[3], c[3], cv[3], vd[3], d2 = 0;
-    for (int i = 0; i < 3; i++) { p[i] = pos[i]; vd[i] = v[i]; c[i] = (double)tp[i] - l->off[i]; d2 += (c[i] - p[i]) * (c[i] - p[i]); }
-    if (d2 > g_dazzleRange * g_dazzleRange) return;
-    void *u = dazzler_of(l);
-    if (!u) return;
-    int ms = 0; if (g_quantMs) rd_mem(g_quantMs, &ms, 4);
-    if (ms <= 0 || ms > 1000) ms = 50;
-    for (int i = 0; i < 3; i++) cv[i] = ((double)tp[i] - prev[i]) / ms;
-    if (u != l->ent) {                                      /* locked on a man aboard: from now on his vehicle counts */
-        float vc[3]; const void *vt = NULL;
-        if (!rd_mem(u, &vt, 8) || !rd_mem((uint8_t *)u + ENT_POS, vc, 12)) return;
-        l->ent = u; l->entVt = vt; l->useVol = ent_vol_centre(u, vc);
-        memset(l->off, 0, sizeof l->off);
-        memcpy(l->point, vc, 12); memcpy(tp, vc, 12);
-        for (int i = 0; i < 3; i++) c[i] = vc[i];
-    }
-    uint64_t seed = mix64(bits_d(l->origin[0]) ^ mix64(bits_d(l->origin[1]) + bits_d(l->origin[2])) ^ bits_d(v[0]) ^ mix64(bits_d(v[1])));
-    int id = 0; rd_mem(b + BUL_SYNC, &id, 4);               /* 1.1.22 */
-    if (id) seed = mix64((uint32_t)id);
-    if (!dz_plan(p, vd, c, cv, seed >> 17, id != 0, g_dazzleMiss, g_dazzleTurn, l->dzV0, l->dzAway, &l->dzTurn)) return;
-    const uint8_t *ammo = NULL;
-    if (rd_mem(b + BUL_AMMO, &ammo, 8)) l->atgm = stuff_has_tag(ammo, "atgm");
-    l->dz = 1; l->dzBend = 0; l->dzMs = 0; l->dzNear = sqrt(d2);
-    if (g_dazzleLog > 0) {
-        char name[96] = ""; rtti_name(u, name, sizeof name);
-        logf_("dazzler: round thrown off %.0f units from %s after %d ticks, %.0f deg/s to the %s, event \"%s\"", sqrt(d2), name, l->ticks, l->dzTurn,
-              l->dzV0[0] * l->dzAway[1] - l->dzV0[1] * l->dzAway[0] > 0 ? "right" : "left", g_dazzleEvent);   /* the world is mirrored: x is left of y */
-    }
-    fire_event(&g_evDazzle, g_dazzleEvent, u);
-}
-
-static char quant_dazzled(Lock *l, uint8_t *b, const float *tp)
-{
-    int ms = 0; if (g_quantMs) rd_mem(g_quantMs, &ms, 4);
-    if (ms <= 0 || ms > 1000) ms = 50;
-    float *v = (float *)(b + BUL_VEL); const float *pos = (const float *)(b + BUL_POS);
-    double p[3], vd[3], c[3], d = 0; int neutral = 0;
-    for (int i = 0; i < 3; i++) { p[i] = pos[i]; vd[i] = v[i]; c[i] = (double)tp[i] - l->off[i]; }
-    dz_step(l, p, vd, c, ms, g_dazzleMiss, &d);
-    if (d < l->dzNear) l->dzNear = d;
-    for (int i = 0; i < 3; i++) v[i] = (float)vd[i];
-    char alive = steered_step(l, b, &neutral);
-    l->ticks++; l->dzMs += ms;
-    if (!alive || (*(uint16_t *)(b + BUL_FLAGS) & (BF_ENDED | BF_HOLD))) {
-        if (g_dazzleLog > 0) {
-            g_dazzleLog--;
-            double x = pos[0] - c[0], y = pos[1] - c[1], z = pos[2] - c[2];
-            logf_("dazzler: that round ended %d ms later, %.0f units from the unit, nearest was %.0f%s", l->dzMs, sqrt(x*x + y*y + z*z), l->dzNear,
-                  neutral ? "" : " (no aimer)");
-        }
-        lock_drop(l);
-        DriftReg *r;
-        if (!alive && g_dregCount && (r = dreg_find(b)) != NULL) dreg_release(r);
-    }
-    return alive;
 }
 
 /* 1.1.10: the round's {view} entity (its mesh + {tail} fx) sits at bullet+g_viewOff and only moves when Bullet::Quant
@@ -2017,8 +1846,6 @@ static char hook_bullet_quant(void *bullet)
             memcpy(l->start, l->origin, 12);
         }
     }
-    if (g_dazzleOn && !l->dz && !l->lost && !l->fuse) dazzle_check(l, b, tp);      /* 1.1.21 */
-    if (l->dz) return quant_dazzled(l, b, tp);
     if (l->turnN > 0 || l->lead) return quant_agile(l, b, tp);      /* 1.1.3: dll steering */
     if (l->driftN > 0) {
         /* distance flown from our own launch record (the bullet's +0xFC field gave offsets far above tan(N)*d) */
@@ -2182,16 +2009,11 @@ static int setup(int install)
         logf_("air-only lock-on               ON (weapon tag \"%s\": a lock without one of %d air tags blows the round up after %d ms; entity tags @ +0x%X)",
               g_airLockTag, g_airTagCount, g_airFuseMs, g_entTagsOff);
     else { g_bulletEnd = NULL; g_bulletExplode = NULL; logf_("air-only lock-on               OFF"); }
-    if ((g_airEvent[0] || g_burrowEvent[0] || g_burrowEnter[0] || g_dazzleEvent[0]) && !find_event()) f_evFire = NULL;
+    if ((g_airEvent[0] || g_burrowEvent[0] || g_burrowEnter[0]) && !find_event()) f_evFire = NULL;
     if (g_bulletExplode && g_airEvent[0] && f_evFire)
         logf_("air-only lock-on warning       ON (script event \"%s\" on the firing unit, fire exe+0x%llX)", g_airEvent, (unsigned long long)((uint8_t *)f_evFire - g_base));
     else logf_("air-only lock-on warning       OFF");
-    g_dazzleOn = g_dazzleTag[0] && haveTags;            /* 1.1.21 */
-    if (g_dazzleOn || g_lockWant) find_linked();        /* optional: without it a lock on a man aboard is not thrown off, and a shield is nobody's */
-    if (g_dazzleOn) {
-        logf_("dazzler                        ON (unit script tag \"%s\": a round locked on the unit%s is thrown off %.0f units away, %.0f deg/s, aims %.0f beside it; "
-              "script event \"%s\" %s)", g_dazzleTag, g_linkOff ? " or on a man aboard" : "", g_dazzleRange, g_dazzleTurn, g_dazzleMiss, g_dazzleEvent, f_evFire && g_dazzleEvent[0] ? "ON" : "OFF");
-    } else logf_("dazzler                        OFF%s", g_dazzleTag[0] ? "" : " (DazzleTag= is empty)");
+    if (g_lockWant) find_linked();        /* optional: without it a shield is nobody's */
     int haveQuery = find_terrain_query();
     /* 1.1.23, optional */
     int burrowRel = g_burrowTagLen && g_burrowExplode && haveQuery && g_burrowHelper > 0, wantRel = g_lockWant && haveQuery && g_tgtOff && find_sight_flags();
@@ -2280,16 +2102,6 @@ static void read_config(void)
     if (g_burrowMaxMs < 100 || g_burrowMaxMs > 60000) g_burrowMaxMs = 9000;
     g_burrowCover = ini_int("BurrowOverCover", 1) != 0;                                    /* 1.1.15 */
     g_burrowLog = g_verbose ? ini_int("BurrowLog", 20) : 0;
-    /* 1.1.21 */
-    ini_str("DazzleTag", "hkm_dazzler", g_dazzleTag, sizeof g_dazzleTag);
-    ini_str("DazzleEvent", "hkm_dazzled", g_dazzleEvent, sizeof g_dazzleEvent);
-    g_dazzleRange = ini_int("DazzleRange", 1000);
-    if (g_dazzleRange < 100 || g_dazzleRange > 10000) g_dazzleRange = 1000;
-    g_dazzleMiss = ini_int("DazzleMiss", 170);
-    if (g_dazzleMiss < 20 || g_dazzleMiss > 2000) g_dazzleMiss = 170;
-    g_dazzleTurn = ini_int("DazzleTurn", 45);
-    if (g_dazzleTurn < 1 || g_dazzleTurn > DZ_TURN_MAX) g_dazzleTurn = 45;
-    g_dazzleLog = g_verbose ? ini_int("DazzleLog", 20) : 0;
     char list[256]; ini_str("AirTags", "air_vehicle,valkyrie", list, sizeof list);
     g_airTagCount = 0;
     for (char *p = list; *p && g_airTagCount < AIR_MAXTAGS; ) {
