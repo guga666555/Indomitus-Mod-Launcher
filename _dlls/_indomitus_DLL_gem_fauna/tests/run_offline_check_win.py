@@ -27,6 +27,8 @@
      leg solve on the Hierophant skeleton (flat ground, slopes, lifted feet, limits), its walk and turn clips played
      whole on slopes (tests\\footik_clips.bin: no jumps, feet on the ground), the unit list / hooks / off-ground rule
      (the real footik.c), and the entry stub's bytes executed with integer, float and stack arguments
+ 14. tests\\resupply_test.c (0.18.0, 0.18.1): the conquest Resupply heal and its price on a fake army
+     (the real resupply.c and fauna.c)
 usage: python -B tests\\run_offline_check_win.py <zig.exe> <old source dir or -> <exe> [<exe> ...]
 Output goes to stdout; the caller keeps it (out\\test_output.txt).
 """
@@ -190,6 +192,15 @@ def main():
         rc, t = run([exe])
         print(t.rstrip())
         ok &= rc == 0
+    print("=== 14. conquest resupply test")
+    rst = os.path.join(HERE, "out", "resupply_test.exe")
+    rc, t = run([zig, "cc", "-target", "x86_64-windows-gnu", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter",
+                 "-Wno-unused-function", "-Wno-unused-variable", "-I", "src", "-o", rst, r"tests\resupply_test.c"])
+    print("resupply_test build: exit", rc, t.strip() or "")
+    ok &= rc == 0
+    rc, t = run([rst])
+    print(t.rstrip())
+    ok &= rc == 0
     for f in os.listdir(os.path.join(HERE, "out")):
         if f.endswith((".pdb", ".lib")) or f == "werror_check.dll":
             os.remove(os.path.join(HERE, "out", f))

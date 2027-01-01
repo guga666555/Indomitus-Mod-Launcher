@@ -26,6 +26,11 @@
  *            tick, intercept time from the closing geometry, capped at ini LeadMaxMs). Without turn_<N> such a round
  *            is steered by the dll at LockTurn deg/s.
  *   Rounds of weapons with neither tag run exactly the 1.1.2 code.
+ *   1.1.26: "lock_on", "turn_<N>", "lock_lead" and "drift_<N>" are also read from the AMMO. The loaded ammo's tag wins,
+ *            the weapon's fills in what the ammo does not say, so one gun can have a guided and an unguided ammo type.
+ *            "aimtype_direct|curved|adaptive|nocurve" on the ammo: the gun aims that ammo as if its {aimtype} said so
+ *            (the engine keeps one {aimtype} per gun, also when it is written inside {parameters "x"}).
+ *            Ammo with none of these tags: exactly the 1.1.25 behaviour. ini AmmoTags=0 turns it off.
  *   1.1.6, on a lock_on weapon:
  *   "lock_air" (ini AirLockTag): the weapon is for aircraft only. A round whose lock is a ground point or an entity
  *            carrying none of the ini AirTags script tags blows up in flight ini AirFuseMs after launch (the engine's
@@ -139,6 +144,7 @@ static int g_allowNet = 0;
 static int g_driftMax = 45;
 static int g_turnMax = 720;           /* 1.1.3: largest N accepted in turn_<N> (deg/s) */
 static int g_leadMaxMs = 3000;        /* 1.1.3: lock_lead looks at most this far ahead (ms) */
+static int g_ammoTags = 1;            /* 1.1.26: the ammo may carry the guidance tags and an aimtype_* tag */
 static int g_seekerCone = 90;         /* 1.1.3: a turn_<N> / lock_lead round whose target is more than this many deg
                                          off its nose loses the lock for good and flies straight on (0 = never) */
 
@@ -1170,7 +1176,26 @@ static void aim_point_raycast(const uint8_t *weapon, void *aimer, double *aim)
     if (fp && !(flags & 2)) *fp = flags;
 }
 
-/* SpawnBullet: for a lock_on weapon compute the lock, keep it pending while the engine creates the bullet(s)
+/* ---- 1.1.26: the ammo in the gun -------------------------------------------------------- */
+/* The engine's own getter: loader (weapon + g_loaderOff) -> stuff of the loaded ammo, NULL when there is none. SpawnBullet
+   takes the ammo of the new bullet from the same call, so a lock computed here is for the round that leaves. */
+typedef const uint8_t *(*LoadedStuffFn)(void *loader);
+static LoadedStuffFn g_loadedStuff;
+static uint32_t g_loaderOff;
+
+static const uint8_t *loaded_ammo(const uint8_t *weapon)
+{
+    if (!g_ammoTags || !g_loadedStuff || !weapon) return NULL;
+    void *loader = *(void *const *)(weapon + g_loaderOff);
+    return loader ? g_loadedStuff(loader) : NULL;
+}
+static int ammo_locks(const uint8_t *weapon)
+{
+    const uint8_t *ammo = loaded_ammo(weapon);
+    return ammo && has_lock_tag(ammo);
+}
+
+/* SpawnBullet: for a lock_on weapon (1.1.26: or lock_on ammo) compute the lock, keep it pending while the engine creates the bullet(s)
    (GEM Converge multi-shot may spawn several inside an outer hook: each gets the lock) */
 static SpawnBulletFn g_spawnBulletOrig;
 static int g_on;                     /* all three hooks installed; until then every hook is a pass-through */
@@ -1179,7 +1204,7 @@ static char hook_spawn_bullet(void *shooter, int syncIdx, float *zero, float *di
     const uint8_t *weapon = *(const uint8_t *const *)((const uint8_t *)shooter + g_weaponOff);
     const uint8_t *stuff = weapon ? *(const uint8_t *const *)(weapon + g_stuffOff) : NULL;
     void *aimer = weapon ? *(void **)(weapon + g_aimerOff) : NULL;
-    if (!g_on || !stuff || !aimer || !(has_lock_tag(stuff) || is_burrow_stuff(stuff)) ||
+    if (!g_on || !stuff || !aimer || !(has_lock_tag(stuff) || is_burrow_stuff(stuff) || ammo_locks(weapon)) ||
         (!g_allowNet && g_isNetGame && g_isNetGame()))
         return g_spawnBulletOrig(shooter, syncIdx, zero, dir);
     double aim[3];
@@ -1257,13 +1282,14 @@ static uint32_t g_driftTestTick;        /* the test's clock */
 #endif
 /* 1.1.3: the same read also answers turn_<N> and lock_lead (one tag pass per weapon stuff and window) */
 typedef struct { const void *stuff; int n; uint32_t at; int turn; int lead; } DriftTagCache;
-static DriftTagCache g_driftCache[32];
+#define DRIFT_CACHE 128                 /* 1.1.26: was 32; ammo types are asked now too, a battle has 70 and more */
+static DriftTagCache g_driftCache[DRIFT_CACHE];
 
 static const DriftTagCache *stuff_tag_info(const uint8_t *stuff)
 {
     uint32_t now = drift_now();
     int at = -1;
-    for (int i = 0; i < 32; i++) if (g_driftCache[i].stuff == stuff) {
+    for (int i = 0; i < DRIFT_CACHE; i++) if (g_driftCache[i].stuff == stuff) {
         if ((uint32_t)(now - g_driftCache[i].at) < DRIFT_CACHE_MS) return &g_driftCache[i];
         at = i; break;                                  /* expired: read the tags again, into the same slot */
     }
@@ -1277,12 +1303,24 @@ static const DriftTagCache *stuff_tag_info(const uint8_t *stuff)
             else if (len == 9 && !_strnicmp(s, "lock_lead", 9)) lead = 1;
         }
     static int slot;
-    if (at < 0) { at = slot; slot = (slot + 1) % 32; }
+    if (at < 0) { at = slot; slot = (slot + 1) % DRIFT_CACHE; }
     g_driftCache[at] = (DriftTagCache){ stuff, n, now, turn, lead };
     return &g_driftCache[at];
 }
 
-static int stuff_drift(const uint8_t *stuff) { return stuff_tag_info(stuff)->n; }
+/* 1.1.26: a round's tags = its ammo's, and its weapon's for what the ammo does not say (either pointer may be NULL) */
+static DriftTagCache round_tag_info(const uint8_t *wstuff, const uint8_t *ammo)
+{
+    DriftTagCache r = { 0 };
+    if (wstuff) r = *stuff_tag_info(wstuff);
+    if (g_ammoTags && ammo) {
+        DriftTagCache a = *stuff_tag_info(ammo);
+        if (a.n > 0) r.n = a.n;
+        if (a.turn > 0) r.turn = a.turn;
+        if (a.lead) r.lead = 1;
+    }
+    return r;
+}
 
 static int stuff_has_tag(const uint8_t *stuff, const char *tag);
 static int stuff_has_tag_n(const uint8_t *stuff, const char *tag, size_t tl) { (void)tl; return stuff_has_tag(stuff, tag); }
@@ -1297,6 +1335,80 @@ static int stuff_has_tag(const uint8_t *stuff, const char *tag)
         if (len == tl && !_strnicmp(s, tag, len)) return 1;
     }
     return 0;
+}
+
+/* ---- 1.1.26: aim type of the loaded ammo ------------------------------------------------- */
+/* {aimtype} is one field of the weapon stuff, and all aimers read it through one virtual call (slot 21 of eBulletAimer,
+   eTimedAimer, eFlareAimer and eSnipingAimer, the same function): the launch angle, the "adaptive" bookkeeping and the
+   sight all go by its answer. So the hook below is the one place where an ammo type can have its own. */
+#define AIMER_WEAPON 0x10               /* aimer -> weapon (also read by the aim-over-cover hooks) */
+typedef int (*AimTypeFn)(uint8_t *aimer);
+static AimTypeFn g_aimType, g_aimTypeOrig;
+static const char *const k_aimTypes[] = { "aimtype_direct", "aimtype_curved", "aimtype_adaptive", "aimtype_nocurve" };   /* = the engine's 0..3 */
+
+/* answers kept per stuff for one DRIFT_CACHE_MS window (same reason as there). The AI asks from anywhere, so an entry is
+   one 64-bit word, read and written whole: address / 16 in the low 44 bits, answer + 1 in 3 bits, window number in 16 */
+static uint64_t g_aimCache[256];
+static int ammo_aim_type(const uint8_t *ammo)
+{
+    if (!ammo) return -1;
+    uint64_t a = (uint64_t)ammo >> 4, tag = a | (uint64_t)((drift_now() / DRIFT_CACHE_MS) & 0xFFFF) << 47;
+    int slot = (int)((a ^ a >> 8 ^ a >> 16) & 255), keep = !((uint64_t)ammo & 15) && !(a >> 44);
+    uint64_t e = __atomic_load_n(&g_aimCache[slot], __ATOMIC_RELAXED);
+    if (keep && (e & ~(7ull << 44)) == tag) return (int)(e >> 44 & 7) - 1;
+    int r = -1;
+    for (int i = 0; i < 4 && r < 0; i++) if (stuff_has_tag(ammo, k_aimTypes[i])) r = i;
+    if (keep) __atomic_store_n(&g_aimCache[slot], tag | (uint64_t)(r + 1) << 44, __ATOMIC_RELAXED);
+    return r;
+}
+
+static int g_aimTypeSaid;
+static int hook_aim_type(uint8_t *aimer)
+{
+    int t = g_aimTypeOrig(aimer);
+    if (!g_on) return t;
+    int a = ammo_aim_type(loaded_ammo(*(const uint8_t *const *)(aimer + AIMER_WEAPON)));
+    if (a < 0) return t;
+    if (g_lockLog > 0 && !__atomic_exchange_n(&g_aimTypeSaid, 1, __ATOMIC_RELAXED)) logf_("ammo aim type: the loaded ammo is aimed as \"%s\", the gun's own is %d (said once)", k_aimTypes[a] + 8, t);
+    return a;
+}
+
+/* GetStuff(loader):  push rbx ; sub rsp,20 ; mov rbx,rcx ; call Empty ; test al,al ; jne no ; mov rax,[rbx] ; mov rcx,rbx ;
+   call [rax+8] ; test rax,rax ; je no ; (the same call again) ; mov rax,[rax+50] ; ret ; no: xor eax,eax ; ret
+   matched from the jne on: the entry may carry another dll's jump */
+static int find_loaded_stuff(void)
+{
+    static const uint8_t body[] = { 0x48,0x8B,0x03,0x48,0x8B,0xCB,0xFF,0x50,0x08,0x48,0x85,0xC0,0x74,0x13,0x48,0x8B,0x03,0x48,0x8B,0xCB,0xFF,0x50,0x08,
+                                    0x48,0x8B,0x40,0x50,0x48,0x83,0xC4,0x20,0x5B,0xC3,0x33,0xC0,0x48,0x83,0xC4,0x20,0x5B,0xC3 };
+    g_loadedStuff = NULL; g_loaderOff = 0;
+    /* another getter of the loader has the same code after its first call, so it is identified by its caller:
+       SpawnBullet:  mov rcx,[weapon+loader] ; call GetStuff */
+    uint8_t *f = NULL; uint32_t off = 0;
+    for (uint8_t *q = hk_body((uint8_t *)g_spawnBullet); q < (uint8_t *)g_spawnBullet + 0x800; q++) {
+        if ((q[0] != 0x48 && q[0] != 0x49) || q[1] != 0x8B || (q[2] & 0xF8) != 0x88 || (q[2] & 7) == 4 || q[7] != 0xE8) continue;
+        uint8_t *g = q + 12 + *(int32_t *)(q + 8); uint32_t d = *(uint32_t *)(q + 3);
+        if (!in_text(g) || !in_text(g + 0x12 + sizeof body) || memcmp(g + 0x12, body, sizeof body)) continue;
+        if (f && (f != g || off != d)) { logf_("ammo tags: two different getters in SpawnBullet"); return 0; }
+        f = g; off = d;
+    }
+    if (!f || off < 0x20 || off > 0x400) { logf_("ammo tags: loaded-ammo getter not found in SpawnBullet"); return 0; }
+    g_loadedStuff = (LoadedStuffFn)f; g_loaderOff = off;
+    return 1;
+}
+
+/* the aim type getter:  mov rax,[rcx+10] ; mov rax,[rax+stuff] ; mov eax,[rax+aimtype] ; ret */
+static int find_aim_type(void)
+{
+    g_aimType = NULL;
+    uint8_t *vt = find_vtable(".?AVeBulletAimer@Weapon@Actor@@");
+    if (!vt) { logf_("ammo aim type: eBulletAimer vftable not found"); return 0; }
+    uint8_t *f = vt_slot_orig(vt, 21, "eBulletAimer aim type"), b[18];
+    if (!f || !in_text(f) || !orig_bytes(f, b, sizeof b) || memcmp(b, "\x48\x8B\x41\x10\x48\x8B\x80", 7) || *(uint32_t *)(b + 7) != g_stuffOff ||
+        b[11] != 0x8B || b[12] != 0x80 || b[17] != 0xC3) { logf_("ammo aim type: getter not recognised"); return 0; }
+    g_aimType = (AimTypeFn)f;
+    logf_("ammo aim type: getter exe+0x%llX (stuff+0x%X), loaded ammo exe+0x%llX (weapon+0x%X)", (unsigned long long)(f - g_base), *(uint32_t *)(b + 13),
+          (unsigned long long)((uint8_t *)g_loadedStuff - g_base), g_loaderOff);
+    return 1;
 }
 
 /* per-round drift draw from the launch geometry: unit direction perpendicular to v, strength tan(0..N deg) */
@@ -1370,8 +1482,8 @@ static void dreg_release(DriftReg *r) { drift_forget(r->bullet); r->bullet = NUL
 
 static void dreg_launch(void *bullet)
 {
-    const uint8_t *wstuff = *(const uint8_t *const *)((const uint8_t *)bullet + BUL_WEAPON);
-    int n = wstuff ? stuff_drift(wstuff) : 0;
+    /* 1.1.26: the ammo is a parameter of the bullet's constructor, so it is there at every launch */
+    int n = round_tag_info(*(const uint8_t *const *)((const uint8_t *)bullet + BUL_WEAPON), *(const uint8_t *const *)((const uint8_t *)bullet + BUL_AMMO)).n;
     if (n <= 0 && !g_dregCount) return;                 /* the usual case: not a drift weapon, and none in flight */
     DriftReg *mine = NULL, *spare = NULL;
     for (int i = 0; i < MAX_DRIFT; i++) {
@@ -1806,11 +1918,11 @@ static char hook_bullet_quant(void *bullet)
     /* drift on a guided round: the engine flies it from its current position (no closed form to bend),
        so the lock point itself walks sideways with the distance flown -> the miss grows with range */
     if (l->ticks == 0) {
-        const uint8_t *wstuff = NULL; int n = 0;
-        if (rd_mem(b + BUL_WEAPON, &wstuff, 8) && wstuff) {
-            const DriftTagCache *ti = stuff_tag_info(wstuff);
-            n = ti->n; l->turnN = ti->turn; l->lead = ti->lead;     /* 1.1.3 */
-        }
+        const uint8_t *wstuff = NULL, *astuff = NULL;
+        if (!rd_mem(b + BUL_WEAPON, &wstuff, 8)) wstuff = NULL;
+        if (!rd_mem(b + BUL_AMMO, &astuff, 8)) astuff = NULL;
+        DriftTagCache ti = round_tag_info(wstuff, astuff);          /* 1.1.26: the ammo's tags first */
+        int n = ti.n; l->turnN = ti.turn; l->lead = ti.lead;        /* 1.1.3 */
         if (n > 0 && drift_params(l->origin, (const float *)(b + BUL_VEL), n, l->dperp, &l->dtan)) l->driftN = n;
         if (l->turnN > 0 || l->lead) {
             const uint8_t *ammo = NULL;
@@ -2018,6 +2130,12 @@ static int setup(int install)
               g_burrowHelper <= 0 ? "ALWAYS" : g_rel ? "ON" : "OFF (actor list not found)", g_burrowHelper, g_burrowEvent, g_burrowEnter, f_evFire ? "ON" : "OFF");
     }
     else logf_("burrow                         OFF%s", g_burrowTagLen ? "" : " (BurrowTag= is empty)");
+    /* 1.1.26, optional: without the loaded ammo the lock is only for lock_on weapons, without the getter {aimtype} stays the gun's */
+    int haveAmmo = g_ammoTags && find_loaded_stuff(), haveAim = haveAmmo && find_aim_type();
+    if (haveAim && install) haveAim = install_hook_at("aim type", (void *)g_aimType, (void *)hook_aim_type, (void **)&g_aimTypeOrig);
+    if (haveAmmo) logf_("guidance tags on the ammo      ON (\"%s\", turn_N, lock_lead and drift_N of the loaded ammo win over the weapon's)", g_lockTag);
+    else logf_("guidance tags on the ammo      OFF%s", g_ammoTags ? " (loaded ammo not found: only turn_N, lock_lead and drift_N are read there)" : " (AmmoTags=0)");
+    logf_("aim type per ammo              %s", haveAim ? "ON (ammo tags aimtype_direct, aimtype_curved, aimtype_adaptive, aimtype_nocurve)" : "OFF (the gun's {aimtype} for every ammo)");
     g_on = 1;
     logf_("lock-on guidance / drift       ON (stuff tag \"%s\" on the weapon + \"atgm\" on the ammo; fallback turn %g deg/s; drift_N up to %d deg per 100 units; multiplayer %s)",
           g_lockTag, g_lockTurn, g_driftMax, g_allowNet ? "allowed" : "off");
@@ -2039,6 +2157,7 @@ static void read_config(void)
     if (g_turnMax < 1) g_turnMax = 1;
     g_leadMaxMs = ini_int("LeadMaxMs", 3000);
     if (g_leadMaxMs < 0) g_leadMaxMs = 0;
+    g_ammoTags = ini_int("AmmoTags", 1) != 0;                                              /* 1.1.26 */
     g_seekerCone = ini_int("SeekerCone", 90);
     if (g_seekerCone < 0 || g_seekerCone >= 180) g_seekerCone = 0;
     g_allowNet = ini_int("AllowMultiplayer", 0);

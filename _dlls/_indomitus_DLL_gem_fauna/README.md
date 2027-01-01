@@ -1,4 +1,11 @@
-# GEM Fauna 0.17.1
+# GEM Fauna 0.18.1
+
+0.18.1 (Dec 31 2026, conquest Resupply heals fauna, 1 ammo each; offline finder check on game / editor / server 1.069, host tests and the zig build of the dll OK, NOT run in game):
+- on the conquest army page, Resupply (a squad or the whole army) also gives the squad's fauna full health. Each wounded
+  fauna adds 1 ammo to the squad's price (`fauna_resupply_heal_cost`), whatever its size and however badly it is hurt.
+  The engine heals every living soldier for free each time that page opens and skips vehicle-class units, so fauna kept
+  their wounds from battle to battle. See "Conquest resupply (0.18.0, 0.18.1)" below.
+- 0.18.0 (same day) healed for free and needed three more hooks to un-grey the button.
 
 0.17.1 (Dec 30 2026, steadier foot IK; offline finder check on game / editor / server 1.069, host tests and the zig build of the dll OK, NOT run in game):
 - the foot IK's leg solve is replaced. 0.17.0 (run in the editor by the mod's author: loads, chains with GEM Cloth, feet
@@ -59,6 +66,7 @@ fails only turns its feature off (see `gem_fauna.log`).
 | members keep their formation slot (the engine lets vehicle-class followers idle until the leader is 15 m away) | `fauna_squad_formation`, `fauna_formation_radius_cm=150` | simulation |
 | double-clicking a bandage in a fauna unit's inventory uses one and heals 15% of max health (nothing is used at full health) | `fauna_bandage`, `fauna_bandage_heal_percent=15` | simulation; multiplayer: the host uses it and sends the result |
 | every fauna (a bot's, a human player's, in direct control too; 0.12.5: before, only a bot's in multiplayer and conquest) below 50% health uses a bandage from their inventory by themselves, at most every 10 s; who does is an ini choice since 0.13.1 | `fauna_auto_bandage`, `fauna_auto_bandage_below=50`, `fauna_auto_bandage_cooldown=10`, `fauna_auto_bandage_who=all` | simulation (host decides, same path as the double-click) |
+| conquest army page: **Resupply also heals the squad's fauna to full health**, 1 ammo per wounded fauna of any size, part of the squad's price (0.18.1) | `fauna_resupply_heal=1`, `fauna_resupply_heal_cost=1` | the campaign page (game only) |
 | interaction events on a bandage heal, like a soldier being healed: `start_healing`, then `stop_healing` 3 s later (for the healing marker in the fauna's interaction script) | `fauna_healing_event_seconds=3`, `fauna_healing_event_start`, `fauna_healing_event_stop` | every peer (visual) |
 | double-click run makes a fauna sprint (the "Fast" entry of its chassis), also out of a squad and in walk mode | `fauna_double_click_sprint` | simulation |
 | the sprint request sticks on the fauna's foot chassis: double-click run, and **Shift in direct control** (stamina still limits it) | `fauna_sprint`, `fauna_sprint_debug` | simulation |
@@ -110,6 +118,8 @@ src/fx/follow.c     find_follow / install_follow: the vehicle follow handler's a
                     a slot record for fauna (asm stub at the handler site also sets R in xmm6)
 src/fx/bandage.c    find_bandage / install_bandage: UseItem operation step (vtable slot 9) for fauna + bandage ->
                     RemoveMany one + HealPercent; inventory window click logged for fauna (diagnostics)
+src/fx/resupply.c   find_resupply / install_resupply: the only call of the squad resupply (heal after it) and the entry of
+                    the squad's price function (ammo per wounded fauna) (0.18.0, 0.18.1)
 src/fx/crashlog.c   vectored exception log, ExitProcess/TerminateProcess IAT trace
 src/fx/headicon.c   find_head_icon / install_head_icon: the over-head marker name builder (entry hook), icon_<name> prop
 src/fx/iconheight.c find_icon_height / install_icon_height: the marker's height add in the eButtonActor update
@@ -137,7 +147,7 @@ src/fx/footik_core.c the leg solve: clip pose from the bone locals, the foot mov
 src/fx/footik_stub.h the bytes of the entry stub that keeps a hooked function's arguments
 src/fx/fsmweapons.c find_fsm_weapons / install_fsm_weapons: eAimer::AimingState and eFsm::Request entry hooks - a fauna with an
                     active FSM gets the no-FSM weapon behaviour (0.15.2); FSM -> owner offset calibrated at run time
-src/fx/main.c       init order: tag ctor + prop cond -> squads (sim: elect, formation) -> pace + sprint -> kills -> vault -> fsm weapons -> foot IK -> vitality -> bandages -> UI
+src/fx/main.c       init order: tag ctor + prop cond -> squads (sim: elect, formation) -> pace + sprint -> kills -> vault -> fsm weapons -> foot IK -> vitality -> bandages -> resupply -> UI
                     (+ stamina fields, head icon) -> box select (+ box create) -> icon height
 src/fx/test_main.c  FX_TEST main
 ```
@@ -231,6 +241,33 @@ fauna's interaction script:
 A Ctrl+number group is not a squad: the engine has no leader for it (same for infantry).
 
 Details, addresses and patch sites: project doc `gem-fauna-dll-handoff.md`.
+
+## Conquest resupply (0.18.0, 0.18.1)
+
+Read in the 1.069 game exe (6AFC6D57); addresses are for orientation, the dll finds them itself:
+
+- **Soldiers heal for free, not at Resupply.** When the campaign scene behind the army page has loaded, `eCampaignSquads`
+  prepares every squad (exe+0x107690, called from the page at exe+0x110142 and exe+0x1139A4). For each living member:
+  `test [entity+0x30],4` (human) -> `RestoreFullHealth([[entity+0x578]+0x18])` (exe+0x93D9B0 = SetHealth(GetMaxHealth)).
+  It is the only caller of that function in the exe. Fauna are vehicle-class and fail the test.
+- **Resupply** = exe+0x105440(squad), called only from "resupply one" (exe+0x103A80: price, can it be paid, pay, resupply);
+  "resupply all" (exe+0x103C90) calls that for every squad. It fills empty places, items and ammo, the `resources`
+  extender of soldiers (what engineers build with), fuel, supply zones and broken vehicle components. No health.
+- **Price of a squad** = exe+0x104240(out, squad) (men, fuel, resources) + exe+0x104730(out, squad) (items, components), 4
+  floats: manpower, special, ammo, research. Each keeps its result in the squad record until the squad is resupplied or
+  the campaign is loaded again. Everything reads these two: button text, "can it be paid", payment, selling value. The
+  page (exe+0x113D40) enables a Resupply button only if the price can be paid **and** is above 0.
+
+What the dll does (2 patches): exe+0x104240 is hooked at its entry; when it works out a price, every living member with the
+fauna prop below 99.9% health adds `fauna_resupply_heal_cost` ammo, in the result and in the kept copy, so it is asked once.
+The call of the squad resupply is redirected; after the engine's part (so after the payment) those fauna get the engine's
+own RestoreFullHealth. A wounded squad always has a price above 0, so the engine lights its button by itself; without the
+ammo for it the button is grey and nothing is healed. A wounded fauna also lowers the squad's selling value by that ammo
+where the engine subtracts the price (it does so for every missing thing).
+
+Log (`gem_fauna.log`): `conquest resupply heals fauna  ON ...` at start, `resupply: squad N: 3 of 10 fauna healed to full
+health for 3 ammo (the lowest was at 34%)` per healed squad (first 60). Editor and server: `not in this exe` is expected.
+Not seen in game yet: the click itself, co-op (the page and its army belong to the PC that shows it).
 
 ## Stamina (mod side) - how it works
 
@@ -1033,6 +1070,12 @@ arm tips 0.3 m in the ground).
   tree and, per leg, up to 16 small linear solves per quant - 2 passes of 8 - or about 250 when a joint limit binds).
 
 ## History
+- 0.18.1 - Dec 31 2026: **healing costs 1 ammo per wounded fauna** (`fauna_resupply_heal_cost`), inside the engine's own
+  squad price. The three hooks of 0.18.0 that un-greyed a zero-price button are gone, `core.c` is 0.17.1's again.
+- 0.18.0 - Dec 31 2026: **conquest Resupply heals fauna.** New `src/fx/resupply.c`, `tests/resupply_test.c`, ini key
+  `fauna_resupply_heal`. Game only: 1 call redirect (squad resupply) and, since 0.18.1, 1 entry hook (squad price). Every
+  other finder answers as in 0.17.1 on the three exes. 0.17.1's versions of the changed files are in
+  `_backup\gem_fauna_0.17.1_before_resupply.zip`.
 - 0.17.1 - Dec 30 2026: **foot IK: steadier leg solve.** `footik_core.c`: the weighted search of 0.17.0 (which could jump
   between two leg shapes from one quant to the next - Hierophant hind legs, turn clip, on a slope) is replaced by a
   direct solve that moves the foot straight up or down with the smallest joint turns; the ground is read a second time

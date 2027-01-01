@@ -465,6 +465,7 @@ static size_t prolog_len(const uint8_t *f)
         else if (p[0] == 0x48 && p[1] == 0x83 && p[2] == 0xEC) n += 4;                           /* sub rsp,imm8 */
         else if (p[0] == 0x48 && p[1] == 0x8B && (p[2] & 0xC0) == 0xC0) n += 3;                  /* mov r64,r64 */
         else if (p[0] == 0x48 && p[1] == 0x8B && (p[2] & 0xC0) == 0x40 && (p[2] & 7) != 4) n += 4; /* mov r64,[r64+d8] */
+        else if (p[0] == 0x48 && p[1] == 0x8B && (p[2] & 0xC0) == 0x80 && (p[2] & 7) != 4) n += 7; /* mov r64,[r64+d32] (1.1.26) */
         else if (p[0] == 0x0F && p[1] == 0xB6 && (p[2] & 0xC0) == 0xC0) n += 3;                  /* movzx r32,r8 */
         else if (p[0] == 0xC6 && (p[1] & 0xF8) == 0x80 && (p[1] & 7) != 4) n += 7;               /* mov byte [r64+d32],imm8 */
         else if (p[0] == 0x8B && (p[1] & 0xC0) == 0x80 && (p[1] & 7) != 4) n += 6;               /* mov r32,[r64+d32] */

@@ -81,6 +81,12 @@ int main(int argc, char **argv)
     ok &= find_bandage();
     ok &= find_bandage_auto();
     ok &= find_healing_event();
+    printf("--- conquest resupply finders (game only)\n");
+    {
+        int r = find_resupply();
+        printf("conquest resupply: %s\n", r < 0 ? "no campaign page in this exe (expected for the editor and the server)" : r ? "found" : "NOT found");
+        ok &= r != 0;
+    }
     printf("--- ui finders (game + editor only)\n");
     int ui = find_ui();
     printf("ui finders: %s\n", ui ? "found" : "not found (expected for the dedicated server)");

@@ -1,4 +1,4 @@
-# GEM Guidance 1.1.25 — fire-and-forget lock-on + drift
+# GEM Guidance 1.1.26 — fire-and-forget lock-on + drift
 
 Module `gem_guidance.c` of **`gem_weaponscript.dll`**; settings in the `[guidance]` section of `gem_weaponscript.ini`. Shared code: `..\common\gem_common.h`. Launcher integration / install: `..\README.md`.
 
@@ -236,6 +236,36 @@ Finders: `Bullet::Launch` via the `Invalid bullet velocity - %g` assert; `Bullet
 | `Bullet::Launch(bullet, pos, vel, gravity)` | exe+0x8327B0 | exe+0x6B5DB0 | exe+0x647DC0 |
 | `Bullet::Quant(bullet)` | exe+0x833DE0 | exe+0x6B73C0 | exe+0x6493F0 |
 
+## 1.1.26: tags on the ammo (`AmmoTags`)
+
+`lock_on`, `turn_<N>`, `lock_lead` and `drift_<N>` may also stand on the **ammo** stuff. The loaded ammo's tag wins; the
+weapon's tag fills in what the ammo does not say. One gun can so have a guided and an unguided ammo type, switched with
+the engine's own next-ammo key.
+
+New, on the ammo only: `aimtype_direct`, `aimtype_curved`, `aimtype_adaptive`, `aimtype_nocurve`. The gun aims that ammo as
+if its `{aimtype}` said so. The engine keeps one `{aimtype}` per gun (stuff+0x1608), also when it is written inside
+`{parameters "x"}`: there it silently changes the gun for every ammo type. Range, minimum range, gravity, speed and
+spreading are per ammo in the engine already (`{parameters "<type word of the ammo>" ...}`); the reload time always comes
+from the gun's own (default) block. The engine picks that block twice: launch speed and gravity by the words of the ammo's
+file name, range / damage / spreading by all its tags, first match in the gun's list. So a new type must not carry the word
+of an older one in its `{tag}` line (a "he" there = the "he" block wins).
+
+Example (Biovore, `Indomitus_002`): `tyr_spore_mine_mortar` is a `curved` mortar; its second ammo type
+`spore_mine_mortar_ammo seeker` carries `lock_on turn_30 lock_lead aimtype_adaptive`.
+
+- Ammo with none of these tags behaves as in 1.1.25. `lock_air` and `burrow` are still read from the weapon only.
+- Without `atgm` on the ammo the round needs `turn_<N>` or `lock_lead`: the engine itself only turns `atgm` rounds.
+- `adaptive`: launch angle = the line to the target + 45 degrees x distance / the gun's own (default) `range`, not the ammo's.
+- Rounds: the ammo is read from the bullet (+0xA0, a parameter of its constructor). Lock: SpawnBullet hook, the ammo from the
+  engine's own getter. Aim type: hook on the getter all four aimer classes share (vftable slot 21).
+
+| | game | editor | server |
+|---|---|---|---|
+| loaded ammo getter (loader = weapon+0xB0) | exe+0x820B50 | exe+0x69B440 | exe+0x6333D0 |
+| aim type getter | exe+0x83CCF0 | exe+0x6B7FC0 | exe+0x64F900 |
+
+Log: `guidance tags on the ammo ON`, `aim type per ammo ON`, and once `ammo aim type: the loaded ammo is aimed as ...`.
+
 ## ini (`[guidance]` section of `gem_weaponscript.ini`)
 
 | key | shipped | default | meaning |
@@ -246,6 +276,7 @@ Finders: `Bullet::Launch` via the `Invalid bullet velocity - %g` assert; `Bullet
 | `LockLog` | 10 | 10 | first N locks logged |
 | `DriftMax` | 45 | 45 | largest N accepted in `drift_N` |
 | `TurnMax` | 720 | 720 | largest N accepted in `turn_N` (deg/s; a bigger N is cut to this) |
+| `AmmoTags` | 1 | 1 | 1.1.26: the loaded ammo may carry the guidance tags and an `aimtype_*` tag; 0 = only the weapon's tags count |
 | `LeadMaxMs` | 3000 | 3000 | `lock_lead` looks at most this far ahead (ms) |
 | `SeekerCone` | 90 | 90 | a turn_N / lock_lead round whose aim point is more than this many degrees off its nose stops steering (0 = never) |
 | `LockIntended` | 1 | 1 | 1.1.23: lock the unit under the crosshair / the ordered unit when the sight ray met something else; 0 = always the first thing on that ray |
@@ -272,3 +303,6 @@ flying Valkyries in the editor). Multiplayer with turn_N / lock_lead: not report
 1.1.6 (lock_air): chain_test ALL OK on the three 1.069 exes; in game the round only vanished (Alex, Dec 6 2026).
 1.1.7 (real explosion, 100 ms): chain_test ALL OK on the three 1.069 exes; works in game (Alex, Dec 6 2026, editor).
 1.1.8 (`AirEvent`): chain_test ALL OK on the three 1.069 exes; not tested in game yet (Dec 6 2026).
+1.1.26 (tags on the ammo, aim type per ammo): chain_test ALL OK on the three 1.069 exes; offline flights: 216 with untagged
+ammo bit-identical to 1.1.25, 84 with the tags moved from the gun to the ammo bit-identical to the tagged gun. Not run in
+game yet (Dec 31 2026).

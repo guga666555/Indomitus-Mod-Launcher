@@ -10,6 +10,7 @@
  *           the leader's walk/run pace and keep their formation slot      [simulation: every MP peer]
  *   bandage double-clicking a bandage in a fauna inventory uses it: +15% of max health  [simulation; in MP the host
  *           uses it and sends the result with the engine's inventory-remove and medic-heal commands]
+ *   resupply  conquest: Resupply on the army page also gives fauna full health, 1 ammo each  [the campaign page, game only]
  *   kills   small fauna are booked as infantry kills, not vehicle kills (veterancy and multiplayer tabs)
  *   vault   small fauna with props "fauna_can_vault" vault fences and low walls like soldiers  [simulation: every MP peer]
  *   footik  units whose model has foot markers ("footik_<leg>" bones) keep their feet on sloped ground: the legs
@@ -35,6 +36,7 @@
  *   fx/fsmweapons.c  foot fauna: the weapons no longer drive the unit's engine FSM (aim / fire / recoil / reload requests)
  *   fx/follow.c      fauna followers keep their formation slot (vehicle follow handler re-targeted)
  *   fx/bandage.c     double-clicking a bandage in a fauna inventory heals it (UseItem operation wrapped)
+ *   fx/resupply.c    conquest army page: Resupply also heals fauna, 1 ammo per wounded one (part of the squad's price)
  *   fx/ui.c          vehicle panel health row + squad strip, ui_debug selection trace
  *   fx/dcview.c      direct-control HUD rows (health; stamina only with a vitality {Stamina} block) for fauna
  *   fx/headicon.c    over-head marker icon from a def prop "icon_<name>"
@@ -61,7 +63,7 @@
 #include <string.h>
 #include <stdarg.h>
 
-#define FX_VERSION "0.17.1"
+#define FX_VERSION "0.18.1"
 #define FX_NAME    "GEM Fauna"
 #define FX_INI     L"\\gem_fauna.ini"
 #define FX_LOG     L"\\gem_fauna.log"
@@ -79,6 +81,7 @@
 #include "fx/fsmweapons.c"
 #include "fx/follow.c"
 #include "fx/bandage.c"
+#include "fx/resupply.c"
 #include "fx/ui.c"
 #include "fx/dcview.c"
 #include "fx/headicon.c"

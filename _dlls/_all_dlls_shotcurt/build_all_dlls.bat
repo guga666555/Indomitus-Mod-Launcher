@@ -70,6 +70,7 @@ call :build _indomitus_DLL_killreward            build.bat           dist       
 call :build _indomitus_DLL_libdelay              build.bat           out          gem_libdelay
 call :build _indomitus_DLL_gem_melee             build.bat           out\dll      gem_melee
 call :build _indomitus_DLL_melta                 build.bat           dist         gem_melta
+call :build _indomitus_DLL_minesense            build.bat           dist         gem_minesense
 call :build _indomitus_DLL_minimapside          build.bat           dist         gem_minimapside
 call :build _indomitus_DLL_gem_noprone           source\build.bat    source\out   gem_noprone
 call :build _indomitus_DLL_pathing               build.bat           dist         gem_pathing
