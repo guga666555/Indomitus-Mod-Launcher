@@ -266,6 +266,16 @@ summary=Script events for stealth units.
 - Eyes only: a unit that is only heard, or that the fog still shows for a moment, does not count as seen.
 - In multiplayer the host decides and every player's game runs the event.
 
+[gem_minesense]
+name=MineSense
+group=Scripting for mod makers
+summary=Units that reveal enemy mines around them.
+- A unit with the tag `mine_sense_30` (breed `{tags}`, def `{props}` or script `{tags add}`) finds every enemy mine within 30 m; the number is the range in metres.
+- Its player and his allies see the mine and the game's own enemy-mine flag. The player who laid it is not told.
+- It needs no button or order, and a mine that was found stays found.
+- Units with the tag `neuro_power_off` (psykers silenced by an enemy Neurolictor) find nothing (ini `OffTag`).
+- In multiplayer every player needs this launcher build to see the flags.
+
 [gem_minimapside]
 name=MinimapSide
 group=Scripting for mod makers

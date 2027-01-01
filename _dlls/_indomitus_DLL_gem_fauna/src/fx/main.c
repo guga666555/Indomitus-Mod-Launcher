@@ -109,6 +109,9 @@ static void init(HMODULE self)
     if (g_autoBelowPct < 1) g_autoBelowPct = 1; if (g_autoBelowPct > 99) g_autoBelowPct = 99;
     g_autoCooldownS = ini_int("fauna_auto_bandage_cooldown", 10);
     if (g_autoCooldownS < 1) g_autoCooldownS = 1; if (g_autoCooldownS > 600) g_autoCooldownS = 600;
+    g_wantResupply = ini_int("fauna_resupply_heal", 1);
+    g_rsCost = ini_int("fauna_resupply_heal_cost", 1);
+    if (g_rsCost < 1) g_rsCost = 1; if (g_rsCost > 1000) g_rsCost = 1000;      /* at 0 the button of a squad with nothing else to pay for would be grey */
     g_healEventSecs = ini_int("fauna_healing_event_seconds", 3);
     if (g_healEventSecs < 0) g_healEventSecs = 0; if (g_healEventSecs > 60) g_healEventSecs = 60;
     ini_str("fauna_healing_event_start", "start_healing", g_healEventStart, sizeof g_healEventStart);
@@ -304,6 +307,18 @@ static void init(HMODULE self)
             else if (ev) logf_("fauna healing events           ON (interaction \"%s\" on a bandage heal, \"%s\" %d s later)", g_healEventStart, g_healEventStop, g_healEventSecs);
             else logf_("fauna healing events           OFF (engine code not recognised)");
         }
+    }
+
+    /* conquest army page (game only): Resupply also heals the fauna of a squad - the engine heals soldiers for free when the
+       page opens and nobody at Resupply */
+    if (!g_wantResupply) logf_("conquest resupply heals fauna  off (ini)");
+    else if (!g_okVit) logf_("conquest resupply heals fauna  OFF (health getters not found)");
+    else {
+        int found = find_resupply();
+        g_okResupply = found > 0 && install_resupply();
+        if (g_okResupply && g_rsCost) logf_("conquest resupply heals fauna  ON (to full health, %d ammo per wounded fauna of any size, part of the squad's price)", g_rsCost);
+        else if (g_okResupply) logf_("conquest resupply heals fauna  ON (to full health, for free: the price hook did not install; a button with nothing else to pay for stays grey)");
+        else logf_("conquest resupply heals fauna  %s", found < 0 ? "not in this exe (no campaign page: editor, server)" : found ? "OFF (the hook did not install)" : "OFF (engine code not recognised)");
     }
 
     /* local: HUD (game and editor; the server has no GUI) */

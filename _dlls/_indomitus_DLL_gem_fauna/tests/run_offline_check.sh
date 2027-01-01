@@ -17,3 +17,5 @@ gcc -O2 -Wall -Wextra -o out/footik_core_test tests/footik_core_test.c -lm && ./
 gcc -O2 -Wall -Wextra -o out/footik_clip_test tests/footik_clip_test.c -lm && ./out/footik_clip_test tests/footik_clips.bin | tail -n 1
 gcc -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -I src -o out/footik_units_test tests/footik_units_test.c -lm && ./out/footik_units_test | tail -n 1
 gcc -O1 -Wall -Wextra -o out/footik_stub_test tests/footik_stub_test.c && ./out/footik_stub_test | tail -n 1
+# 4. conquest resupply (0.18.0, 0.18.1): who is healed and what it costs, on a fake army
+gcc -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable -I src -o out/resupply_test tests/resupply_test.c && ./out/resupply_test | tail -n 1
