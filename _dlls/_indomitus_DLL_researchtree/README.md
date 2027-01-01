@@ -1,5 +1,25 @@
 # GEM ResearchTree 0.4 (Dec 13 2026)
 
+## 0.9 (Dec 31 2026): the buttons are written in the research file
+Alex: button rows without a launcher release per tree edit. A comment behind the unit a button jumps to:
+
+    {"dk_ammo_crate"  requires "..."  costs 0  position 4 83}   ;button Krieg Emplacements ;//4
+    {"ig_ogryn_shotgun"  requires "..."  costs 1  position 4 47}   ;button Squads ;//1
+
+- `;button <Category>` = the category's own button. `;button <Regiment> <Category>` = where that category goes while the
+  regiment is selected. The row is the unit's own row, so the button follows the unit. Several per unit are allowed.
+- A file with at least one mark uses none of the ini's `[tabs]` / `[doctrines]` lines. A file without marks uses them as
+  before, so a mod version from before 0.9 keeps its buttons.
+- A category without its own mark starts at its topmost regiment row. Buttons stand in the order of their rows. At most
+  8 categories and 6 regiments. A row above 0 counts as the top.
+- Capitals, blanks and `_` do not matter ("SteelLegion" = "Steel Legion"). Known names show the game's text
+  (`gem_rt_tab_<name>`, `gem_rt_doc_<name>`), new ones the words as typed. The last word is the category; a new category
+  of two words is written with `_` ("Heavy_Weapons", shown with a blank).
+- Read by the `;any` hook at load (needs `any_of_marks=1`); no new hook, no new finder. `button_marks=0` switches it off.
+- Log: `buttons: unit_research_ig.set: 6 categories from the file (...)` and one line per regiment. Wrong marks are named with their line.
+- `check_marks.py` lists the buttons of a file and warns about wrong, double and unknown names.
+- Offline tests pass on the 1.069 exes; the C reader and check_marks.py agree on 603 files (600 damaged). **Not run in game.**
+
 ## 0.8 (Dec 21 2026): unit price in the preview
 Alex: "Can we add the unit cost to the preview window for locked units".
 - A click on a unit node writes `<MP> [mp icon] | <CP> [cp icon]` into the strip `unit_cost` (texts `unit_cost_mp`,

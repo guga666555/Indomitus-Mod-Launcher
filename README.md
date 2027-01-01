@@ -106,9 +106,11 @@ builds every payload DLL and gathers the files in its own folder (it copies noth
 | `gem_libdelay` | `_indomitus_DLL_libdelay` | the Units Library preview models run their entity `{delay}` blocks (random pauldrons / gear); game exe only |
 | `gem_lobbycheck` | `_indomitus_DLL_lobbycheck` | multiplayer: a message when host and players run different launcher builds (not in `launcher\payload\`, never shipped) |
 | `gem_melee` | `_indomitus_DLL_gem_melee` | melee stance, charge and auto-draw; fauna and vehicles chase melee targets; the AI holds armour-piercing fire it cannot get through; AI jump pack jumps |
+| `gem_melta` | `_indomitus_DLL_melta` | melta weapons fire a short cone blast instead of a flying round; damage, burning and kill credit by script events per distance band |
 | `gem_minesense` | `_indomitus_DLL_minesense` | units with a `mine_sense_<metres>` tag reveal enemy mines around them to their own side |
 | `gem_minimapside` | `_indomitus_DLL_minimapside` | `{able "minimap" 0 enemy}`: takes a unit off the minimap of one side only (`enemy`, `ally`, `neutral`) |
 | `gem_noprone` | `_indomitus_DLL_gem_noprone\source` | `cannot_lie` units never go prone by AI decision |
+| `gem_pathing` | `_indomitus_DLL_pathing` | ground vehicles drive round corners instead of stopping and turning; the route search does fewer checks |
 | `gem_repairfilter` | `_indomitus_DLL_repairfilter` | who may repair a vehicle, by `repair_by_` tags |
 | `gem_researchtree` | `_indomitus_DLL_researchtree` | conquest research tree: unit preview, zoom, path highlight and "Requires" tooltip, section tabs, doctrine buttons, preview toggle, `;any` prerequisites. Replaces `gem_researchpath` (`_indomitus_DLL_research_path`) and the tree features of `gem_conquestui`: never ship it with `gem_researchpath` |
 | `gem_revivefilter` | `_indomitus_DLL_revivefilter` | who may revive a downed soldier, by `revive_by_` tags |

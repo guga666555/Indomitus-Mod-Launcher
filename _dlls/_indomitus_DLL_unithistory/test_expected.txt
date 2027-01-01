@@ -268,7 +268,7 @@ unit caps: units_test.set line 4: ig_knight_paladin(ig) is in the ini pool Knigh
   unit caps mod rows (0.25): pools from rows, ini wins OK | card text OK / OK / OK / OK
   unit caps mod rows (0.25): switched-on mods from game.log OK
 ALL OK
-page test (GEM UnitHistory 0.54): cases
+page test (GEM UnitHistory 0.55.1): cases
   ok   a campaign opens: its army is known at once
   ok   one shot, one burned: both are on the list the moment the page is back
   ok   the page opens again: nothing changes
@@ -279,6 +279,11 @@ page test (GEM UnitHistory 0.54): cases
   ok   an old record is opened, the game is closed before it is put right
   ok   the next time: the living man is off the list
   ok   and written
+  ok   Krieg: only the wave is excluded from the missing-man check
+  ok   Krieg: three temporary wave tags, zero fallen, kill credit preserved
+  ok   Krieg: recruited men of the same breed and dk_wave_target still count, wave deaths stay out of the totals
+  ok   Krieg: 20 wave deaths including one without a killer, zero fallen
+  ok   Krieg: still zero fallen when the combat log is reopened
   ok   an older save is loaded: its last battle is off the record
   ok   fought again: other dead
   ok   a battle that is left and loaded again: its dead do not count
@@ -551,6 +556,11 @@ the record's file in use for long
   ok   an old record is opened, the game is closed before it is put right
   ok   the next time: the living man is off the list
   ok   and written
+  ok   Krieg: only the wave is excluded from the missing-man check
+  ok   Krieg: three temporary wave tags, zero fallen, kill credit preserved
+  ok   Krieg: recruited men of the same breed and dk_wave_target still count, wave deaths stay out of the totals
+  ok   Krieg: 20 wave deaths including one without a killer, zero fallen
+  ok   Krieg: still zero fallen when the combat log is reopened
   ok   an older save is loaded: its last battle is off the record
   ok   fought again: other dead
   ok   a battle that is left and loaded again: its dead do not count
@@ -819,7 +829,7 @@ the record's file in use for long
   ok   everybody came home under his id of the battle
   ok   the record of every battle against the truth (at most 1 in 5000: where nobody can tell)
        0 of 600 campaigns with a wrong battle
-page test OK (542 checks, 0 wrong)
+page test OK (552 checks, 0 wrong)
 D:\SteamLibrary\steamapps\common\Call to Arms - Gates of Hell\binaries\x64\call_to_arms.exe timestamp 6AFC6D57
   ui 1 squads 1 panels 1 tags 1 stats 1 kill 1 cost 1 loc 1
   vtables: view 102F6E0 fbtn 10396B8 stext 105E568 vetp 102D650 stagep 102D978 pup 102D328 panels 102CC10 102FC60 102C0B8 102C390 102C668 squads 102E9E8

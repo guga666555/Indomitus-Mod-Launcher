@@ -27,6 +27,7 @@ summary=Melee stance, charges and the automatic melee draw for infantry, melee c
 - Infantry attacks with its melee weapon instead of the game's own hand fight; soldiers without a melee weapon keep shooting (0.1.50, ini section `[CloseSwitch]`).
 - The melee weapon is only drawn for an enemy the soldier can see and who is not on another floor (0.1.57).
 - A soldier with a knife or sword shows the out-of-ammo icon when his guns are empty, and no longer the pistol icon (0.1.59).
+- Infantry draws the blade on creatures at 5 m, as on men, instead of 8 m (setting `[FaunaMelee] DrawExtra` 60 -> 0, Dec 29 2026).
 - Paired melee blows start from further away (45 world units instead of the vanilla 17 / 29 / 35).
 - Buttons with `{instant}` and `{apply_to_all}` (melee toggle, overcharge, jetpack) work on several selected units at once.
 - Downed units (tag `start_personage`) are ignored by the AI and are not charged.
@@ -214,6 +215,26 @@ summary=A `{teleport}` instruction for action buttons: the jump pack.
 - The jump's script events also reach the players of a dedicated-server match.
 - GEM Melee can order the jump for AI soldiers (`ai_jump=1`); it is the same order a player's click gives, so the flight, the scatter and the cooldown are the same (0.2.15).
 - 0.2.18 (with GEM Melee 0.1.34): range rings no longer wait for GEM Melee; {teleport} accepts vehicle-class units (the Terminator teleport button); bot-owned hammer / claw / sword Terminators teleport at enemies on their own.
+
+[gem_melta]
+name=Melta
+group=Vehicles and weapons
+summary=Melta weapons fire a short cone of heat instead of a flying round.
+- Everything in the cone is hit at once as the blast travels: men, creatures, vehicles, friend or foe. Damage falls off in four bands with distance.
+- Walls, buildings and wrecks stop the blast. Bushes, trees and crops do not, and catch fire.
+- Men close to the muzzle are set on fire; vehicles take hull damage and can lose crew or have the engine set alight.
+- Kills count for the firer (kills, veterancy, Kill Reward).
+- Force fields take the hit before their wearer.
+- Works in network games; damage is decided on the host.
+
+[gem_pathing]
+name=Pathing
+group=Vehicles and weapons
+summary=Vehicles drive round corners instead of stopping and turning on the spot.
+- A route with a full stop or a turn on the spot in it is built again with curves the vehicle can drive, and the best one is used.
+- The vehicle's real length and width are laid along the route, so it swings into walls less often.
+- The route search does the same work with fewer checks. The routes stay the same.
+- Wheeled vehicles are left to the game for now (`Wheels=0` in gem_pathing.ini).
 
 ; ---------------------------------------------------------------- scripting
 
@@ -462,6 +483,7 @@ summary=Conquest: a combat log for your army. Every battle, every unit's kills a
 - The Fallen: every man and vehicle you lost, with his name, his kills, the battles he fought and what killed him. Sort by newest, kills or battles.
 - Squads: pick any squad on the page to see its battles fought, infantry and vehicle kills and its most expensive kill, with unit portraits.
 - Vehicles lost without an enemy kill (own fire, fire, water, blown up by the crew) are on the list too.
+- The men of a called-in Krieg wave are not counted among your fallen (0.55).
 - A vehicle whose hull you get back after the battle is not counted as lost. Ammo crates, trailers, off-map strike units and possessed vehicles are not counted as units or losses.
 - Two page sizes, so it fits a 1080p window.
 - Works in the game only; it does nothing in the editor or on a hosted server.

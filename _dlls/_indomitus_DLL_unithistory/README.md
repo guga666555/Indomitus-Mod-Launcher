@@ -440,3 +440,11 @@ The theatre panel uses the battle results banners for both armies. The game load
 `/interface/pages/main/dynamic_campaign/flag_result_<army>` in the existing picture slots.
 The matching Invictus layout sets those slots to 211 x 33 (wide) and 179 x 28 (compact).
 The army overview keeps its regular flags. No settings or campaign records change.
+
+## 0.55.1 (Dec 30 2026) Temporary Krieg infantry
+
+**Krieg waves.** Infantry with an exact `support_ig_dk`, `dk_wave_new` or `dk_wave` tag (the called-in wave) no
+longer counts as fallen, neither in the list nor in the totals, and is not looked for as a missing man after the
+battle. Its kills still count. Recruited Krieg soldiers of the same breed count as before. Old records stay as they are.
+
+No settings change. Offline tests ALL OK (552 page checks, 600 simulated campaigns). Not run in game.

@@ -51,10 +51,15 @@ static int key_cmp(const char *a, size_t an, const char *b, size_t bn)
 /* ------------------------------------------------------------------------------------ */
 /* [tabs] and [anyof]: one line per army, "<army>=item,item,..."                        */
 /* ------------------------------------------------------------------------------------ */
-typedef struct { char label[64]; double row; } Tab;
+typedef struct { char label[64]; double row; char text[64]; } Tab;   /* text: 0.9, the words of a ";button" mark, shown when the game has no text for label */
 typedef struct { char army[24]; int n, dropped; Tab t[MAX_TABS]; } TabList;
 typedef struct { char army[24]; int n, dropped; char name[MAX_ANYOF][64]; } AnyList;   /* names sorted */
-static TabList g_tabLists[MAX_ARMIES];
+/* 0.9: places 0..7 = the ini lines; from 8 on two banks per army that has ";button" marks in its research file (rt_marks.c) */
+#define MAX_LISTS (MAX_ARMIES * 3)
+static TabList g_tabLists[MAX_LISTS];
+static char g_btnArmy[MAX_ARMIES][24]; static int g_nBtnArmy;
+static volatile LONG g_btnBank[MAX_ARMIES];             /* the bank in use, -1 = the file has no such mark (now): the ini lines count */
+static int g_btnMarks = 1;                              /* button_marks */
 static AnyList g_anyLists[MAX_ARMIES];
 static int g_nTabLists, g_nAnyLists;
 
@@ -81,8 +86,18 @@ static int line_army(const char *line, char *army, const char **val)
     return 1;
 }
 
+/* the place of the army's file buttons in g_tabLists / g_docLists, -1 = none */
+static int btn_place(const char *army)
+{
+    for (int i = 0; i < g_nBtnArmy; i++)
+        if (!strcmp(g_btnArmy[i], army)) { LONG k = g_btnBank[i]; return k < 0 ? -1 : MAX_ARMIES + 2 * i + (int)k; }
+    return -1;
+}
+
 static const TabList *tablist_of(const char *army)
 {
+    int k = btn_place(army);
+    if (k >= 0) return &g_tabLists[k];
     for (int i = 0; i < g_nTabLists; i++) if (!strcmp(g_tabLists[i].army, army)) return &g_tabLists[i];
     return NULL;
 }
@@ -194,14 +209,16 @@ static int anyof_total(void) { int t = 0; for (int i = 0; i < g_nAnyLists; i++) 
 /* 0.4 [doctrines]: several lines per army, one doctrine each, "<army>=Label;Tab:row;Tab:row;..." */
 /* ------------------------------------------------------------------------------------ */
 /* row[t] counts when bit t of `has` is set; t = the tab's index in the army's [tabs] line */
-typedef struct { char label[64]; int n; unsigned has; double row[MAX_TABS]; } Doc;
+typedef struct { char label[64]; int n; unsigned has; double row[MAX_TABS]; char text[64]; } Doc;
 typedef struct { char army[24]; int n, dropped; Doc d[MAX_DOCS]; } DocList;
-static DocList g_docLists[MAX_ARMIES];
+static DocList g_docLists[MAX_LISTS];
 static int g_nDocLists;
-static int g_docSel[MAX_ARMIES] = { -1, -1, -1, -1, -1, -1, -1, -1 };   /* the doctrine selected per army (index into its list), -1 = none: kept while the game runs */
+static int g_docSel[MAX_LISTS] = { [0 ... MAX_LISTS - 1] = -1 };   /* the doctrine selected per army (index into its list), -1 = none: kept while the game runs */
 
 static const DocList *doclist_of(const char *army)
 {
+    int k = btn_place(army);
+    if (k >= 0) return g_docLists[k].n ? &g_docLists[k] : NULL;
     for (int i = 0; i < g_nDocLists; i++) if (!strcmp(g_docLists[i].army, army)) return &g_docLists[i];
     return NULL;
 }
@@ -499,7 +516,7 @@ static void tabs_bind(uint8_t *tree, int haveArmy)
     if (n > nb) { LOG_CAPPED(3, "tabs: [tabs] %s has %d tabs, the layout only %d buttons (rt_tab_1..) - the rest is left out", g_ui.army, n, nb); n = nb; }
     for (int i = 0; i < nb; i++) {
         if (i < n) {
-            char *text = g_ui.tabText[i]; ui_label(tl->t[i].label, NULL, text, sizeof g_ui.tabText[i]);
+            char *text = g_ui.tabText[i]; ui_label(tl->t[i].label, tl->t[i].text, text, sizeof g_ui.tabText[i]);
             if (!btn_text(g_ui.tab[i], text)) g_ui.lateText |= 1u << i;
             btn_map(g_ui.tab[i], tree, RT_CODE_TAB + (uint32_t)i);
         }
@@ -603,7 +620,7 @@ static void docs_bind(uint8_t *tree, int haveArmy)
     if (dl && sel >= n) sel = g_docSel[dl - g_docLists] = -1;
     for (int i = 0; i < nb; i++) {
         if (i < n) {
-            ui_label(dl->d[i].label, NULL, g_ui.docText[i], sizeof g_ui.docText[i]);
+            ui_label(dl->d[i].label, dl->d[i].text, g_ui.docText[i], sizeof g_ui.docText[i]);
             if (!doc_text(i, i == sel)) g_ui.lateText |= LATE_DOC(i);
             btn_map(g_ui.doc[i], tree, RT_CODE_DOC + (uint32_t)i);
         }
@@ -886,7 +903,8 @@ static void ui_read_ini(void)
     if (!g_bgPrefix[0]) strcpy(g_bgPrefix, "rt_bg_");
     g_hintFit = ini_int("zoom_hint_fit", 1) != 0;
     g_nTabLists = g_nAnyLists = g_nDocLists = 0;
-    for (int i = 0; i < MAX_ARMIES; i++) g_docSel[i] = -1;
+    g_nBtnArmy = 0; g_btnMarks = ini_int("button_marks", 1) != 0;
+    for (int i = 0; i < MAX_LISTS; i++) g_docSel[i] = -1;
     ini_section(L"tabs", tabs_add_line);
     ini_section(L"doctrines", docs_add_line);          /* after [tabs]: a doctrine names tabs */
     ini_section(L"anyof", anyof_add_line);

@@ -277,6 +277,13 @@
  *   A faction group replaces Pool_<army>, a doctrine group inside it Pool_<tag>. When several mods hold the file, the last mod that
  *   names a faction wins it. The stc_pool_<tag>.set files of the first two versions of this evening are NOT read any more.
  *
+ * 0.42 (no new patch; Alex, Dec 30 2026: "that should be a frontend file i can tweak"): the played games from which a regiment has
+ *   tanks / artillery / anti-air / mechanised / air assault forces also come from a mod file, set\dynamic_campaign\map_forces.set:
+ *   {map_forces {regiment "cad" {tanks 11} {artillery 6} {anti_air 7} {mechanised 4} {air_assault never}} ...}. A number there
+ *   replaces the ini's <Key>FromGame_<id> of that regiment, what the file does not name keeps the ini's. [Garrison] ModForces=0 =
+ *   the ini only. The files of a mod that is switched on (options.set {mods ...}) are now read after those of the others, so they
+ *   win: "invictus" sorted behind "invictus_dev" and its files won although only the second was on (also for stc_pool.set).
+ *
  * Build: build.bat    Offline test: build.bat test <binaries\x64>
  */
 #define WIN32_LEAN_AND_MEAN
@@ -288,8 +295,8 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define CL_VERSION "0.41-g1"
-#define CL_VERNUM  410
+#define CL_VERSION "0.42"
+#define CL_VERNUM  420
 #define CL_SECT    "CampaignLink"
 #define CL_LINKS   "Links"
 #define CL_LANES   "Lanes"
@@ -386,7 +393,7 @@ static int  cfg_alerts = 1;                                     /* 0.13: the def
 static int  cfg_atk = 1;                                        /* 0.14: the enemy's attack has a force the map shows */
 /* 0.15: a force names only what the regiment's roster can buy by the played games */
 #define FROM_UNSET (-0x7FFFFFFF)
-static int  cfg_unlock = 1;
+static int  cfg_unlock = 1, cfg_modforces = 1;
 static int  cfg_from[5][MAX_DOCID];                             /* [tanks, artillery, anti-air, mechanised, air assault][doctrine id, 0 = the default]: games; -1 = never */
 static int  g_gs_games;                                         /* played games of the session gar_ensure saw last */
 static int  cfg_rww[5] = { 1, 1, 1, 1, 1 };                     /* airfield, ammodepot, bonus, factory, research */
@@ -773,10 +780,63 @@ static int parse_mpool(const char *tag, char *text, int *skipped)
 #define MP_MAX    48
 #define MP_FILE   "stc_pool.set"
 typedef struct { char key[96], mod[64], path[MAX_PATH]; } MpFile;
+/* 0.42: the mods that are switched on: "<name>:<n>" lines of {mods ...} in the newest profiles\<id>\options.set; none read = no
+   mod is treated differently. Workshop mods are called mod_<id> there, as MpFile.mod. */
+static char g_on[MP_MAX][64];
+static int  g_non;
+static void on_parse(const char *t)
+{
+    const char *m = strstr(t, "{mods");
+    g_non = 0;
+    if (!m || isalnum((unsigned char)m[5]) || m[5] == '_') return;
+    for (const char *c = m + 5; *c && *c != '}' && g_non < MP_MAX; ) {
+        if (*c++ != '"') continue;
+        size_t k = 0;
+        while (c[k] && c[k] != '"' && c[k] != ':' && c[k] != '\n') k++;
+        if (k && k < sizeof g_on[0]) {
+            for (size_t i = 0; i < k; i++) g_on[g_non][i] = (char)tolower((unsigned char)c[i]);
+            g_on[g_non++][k] = 0;
+        }
+        c += k;
+        while (*c && *c != '"' && *c != '\n') c++;
+        if (*c == '"') c++;
+    }
+}
+static int on_has(const char *mod) { for (int i = 0; i < g_non; i++) if (!strcmp(g_on[i], mod)) return 1; return 0; }
+static void on_load(void)
+{
+    static char buf[262144];
+    char base[MAX_PATH], pat[MAX_PATH + 64], best[MAX_PATH + 300] = "";
+    FILETIME bt = { 0, 0 };
+    WIN32_FIND_DATAA fd, fo;
+    g_non = 0;
+    DWORD n = GetEnvironmentVariableA("LOCALAPPDATA", base, sizeof base);
+    if (!n || n >= sizeof base) return;
+    if (snprintf(pat, sizeof pat, "%s\\digitalmindsoft\\gates of hell\\profiles\\*", base) >= (int)sizeof pat) return;
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        char f[sizeof best];
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.') continue;
+        if (snprintf(f, sizeof f, "%s\\digitalmindsoft\\gates of hell\\profiles\\%s\\options.set", base, fd.cFileName) >= (int)sizeof f) continue;
+        HANDLE o = FindFirstFileA(f, &fo);
+        if (o == INVALID_HANDLE_VALUE) continue;
+        FindClose(o);
+        if (!best[0] || CompareFileTime(&fo.ftLastWriteTime, &bt) > 0) { strcpy(best, f); bt = fo.ftLastWriteTime; }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    FILE *fp = best[0] ? fopen(best, "rb") : NULL;
+    if (!fp) return;
+    size_t got = fread(buf, 1, sizeof buf - 1, fp);
+    fclose(fp);
+    buf[got] = 0;
+    for (size_t k = 0; k < got; k++) if (!buf[k]) buf[k] = ' ';
+    on_parse(buf);
+}
 static char g_mp_log[1600], g_mp_root[MAX_PATH];
 static int  g_mp_files;
 static int mp_cmp(const void *a, const void *b) { return strcmp(((const MpFile *)a)->key, ((const MpFile *)b)->key); }
-static void mp_collect(const char *base, int workshop, MpFile *f, int *n)
+static void mp_collect(const char *base, int workshop, const char *file, MpFile *f, int *n)
 {
     static const char *const SUB[2] = { "resource\\set\\dynamic_campaign", "resource\\40k_set\\dynamic_campaign" };
     char pat[MAX_PATH];
@@ -791,12 +851,12 @@ static void mp_collect(const char *base, int workshop, MpFile *f, int *n)
         if (!good) continue;
         for (int s = 0; s < 2 && *n < MP_MAX; s++) {
             MpFile *m = &f[*n];
-            if (snprintf(m->path, sizeof m->path, "%s\\%s\\%s\\" MP_FILE, base, fd.cFileName, SUB[s]) >= (int)sizeof m->path) continue;
+            if (snprintf(m->path, sizeof m->path, "%s\\%s\\%s\\%s", base, fd.cFileName, SUB[s], file) >= (int)sizeof m->path) continue;
             DWORD at = GetFileAttributesA(m->path);
             if (at == INVALID_FILE_ATTRIBUTES || (at & FILE_ATTRIBUTE_DIRECTORY)) continue;
             snprintf(m->mod, sizeof m->mod, "%s%s", workshop ? "mod_" : "", fd.cFileName);
             for (char *c = m->mod; *c; c++) *c = (char)tolower((unsigned char)*c);
-            snprintf(m->key, sizeof m->key, "%d%s|%d", workshop ? 0 : 1, m->mod, s);
+            snprintf(m->key, sizeof m->key, "%d%d%s|%d", on_has(m->mod), workshop ? 0 : 1, m->mod, s);    /* 0.42: a mod that is on = last */
             (*n)++;
         }
     } while (FindNextFileA(h, &fd));
@@ -905,8 +965,8 @@ static void mod_pools_scan(const char *root)
     int n = 0; size_t ln = 0;
     g_mp_log[0] = 0; g_mp_files = 0;
     snprintf(g_mp_root, sizeof g_mp_root, "%s", root);
-    if (snprintf(base, sizeof base, "%s\\..\\..\\workshop\\content\\" CL_APPID, root) < (int)sizeof base) mp_collect(base, 1, f, &n);
-    if (snprintf(base, sizeof base, "%s\\mods", root) < (int)sizeof base) mp_collect(base, 0, f, &n);
+    if (snprintf(base, sizeof base, "%s\\..\\..\\workshop\\content\\" CL_APPID, root) < (int)sizeof base) mp_collect(base, 1, MP_FILE, f, &n);
+    if (snprintf(base, sizeof base, "%s\\mods", root) < (int)sizeof base) mp_collect(base, 0, MP_FILE, f, &n);
     qsort(f, (size_t)n, sizeof f[0], mp_cmp);
     for (int i = 0; i < n; i++) {
         FILE *fp = fopen(f[i].path, "rb");
@@ -921,20 +981,113 @@ static void mod_pools_scan(const char *root)
     }
 }
 /* the game's root = the first folder above the exe that holds "mods" or "resource" (<root>\binaries\x64\<exe>) */
-static void mod_pools_load(void)
+static int mod_root(char d[MAX_PATH])
 {
-    char d[MAX_PATH], t[MAX_PATH + 16];
+    char t[MAX_PATH + 16];
     DWORD n = GetModuleFileNameA(NULL, d, MAX_PATH);
-    g_mp_log[0] = 0; g_mp_files = 0; g_mp_root[0] = 0;
-    if (!n || n >= MAX_PATH) return;
+    if (!n || n >= MAX_PATH) return 0;
     for (int up = 0; up < 4; up++) {
         char *p = strrchr(d, '\\');
-        if (!p) return;
+        if (!p) return 0;
         *p = 0;
         snprintf(t, sizeof t, "%s\\mods", d);
         int there = file_there(t);
         if (!there) { snprintf(t, sizeof t, "%s\\resource", d); there = file_there(t); }
-        if (there) { mod_pools_scan(d); return; }
+        if (there) return 1;
+    }
+    return 0;
+}
+static void mod_pools_load(void)
+{
+    char d[MAX_PATH];
+    g_mp_log[0] = 0; g_mp_files = 0; g_mp_root[0] = 0;
+    if (mod_root(d)) mod_pools_scan(d);
+}
+/* 0.42: resource\set\dynamic_campaign\map_forces.set of a mod:
+       {map_forces
+           {regiment "cad" {tanks 11} {artillery 6} {anti_air 7} {mechanised 4} {air_assault never}}
+       }
+   = the played games from which the campaign map gives that regiment such a force ("never" or -1 = not at all), in place of the
+   ini's TanksFromGame_<id> ...; a regiment or kind the file does not name keeps the ini's. Same folders and order as stc_pool.set. */
+#define MF_FILE "map_forces.set"
+static const char *const MF_REG[6] = { "bp", "dg", "cad", "ely", "dk", "sl" };              /* doctrine id - 1 */
+static const char *const MF_KIND[5] = { "tanks", "artillery", "anti_air", "mechanised", "air_assault" };   /* = cfg_from[k] */
+static char g_mf_log[800];
+static int  g_mf_files;
+/* returns the numbers taken; *skipped = groups that are no known kind with a number, or stand in no known regiment. `text` is changed. */
+static int mf_parse(char *text, int *skipped)
+{
+    static char sub[8192];
+    char tag[12], t2[12], *s, *x, *b, *e, *s2, *x2, *b2, *e2;
+    int got = 0, bad = 0;
+    mp_strip(text);
+    for (char *c = text; mp_group(c, "regiment", &s, &x, &b, &e, tag); c = x) {
+        int id = 0;
+        for (int i = 0; i < 6; i++) if (!strcmp(tag, MF_REG[i])) id = i + 1;
+        size_t bl = (size_t)(e - b);
+        if (!id || bl >= sizeof sub) bad++;
+        else {
+            memcpy(sub, b, bl); sub[bl] = 0;
+            for (int k = 0; k < 5; k++)
+                for (char *q = sub; mp_group(q, MF_KIND[k], &s2, &x2, &b2, &e2, t2); q = x2) {
+                    char *end = NULL; long v = 0; int ok_ = 0;
+                    if (e2 - b2 >= 5 && !_strnicmp(b2, "never", 5)) { v = -1; end = b2 + 5; ok_ = 1; }
+                    else { v = strtol(b2, &end, 10); ok_ = end != b2 && end <= e2 && v >= -1; }
+                    while (ok_ && end < e2 && (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n')) end++;
+                    if (ok_ && end == e2) { cfg_from[k][id] = v > 100000 ? 100000 : (int)v; got++; mp_blank(s2, x2); }
+                }
+            for (char *q = sub; *q; q++) bad += *q == '{';
+        }
+        mp_blank(s, x);
+    }
+    int open = 0;
+    for (char *q = text; *q; q++) open += *q == '{';
+    bad += open > 1 ? open - 1 : 0;                             /* only {map_forces itself is left */
+    if (skipped) *skipped = bad;
+    return got;
+}
+static void mod_forces_scan(const char *root)
+{
+    static MpFile f[MP_MAX];
+    static char buf[65536];
+    char base[MAX_PATH];
+    int n = 0; size_t ln = 0;
+    g_mf_log[0] = 0; g_mf_files = 0;
+    if (snprintf(base, sizeof base, "%s\\..\\..\\workshop\\content\\" CL_APPID, root) < (int)sizeof base) mp_collect(base, 1, MF_FILE, f, &n);
+    if (snprintf(base, sizeof base, "%s\\mods", root) < (int)sizeof base) mp_collect(base, 0, MF_FILE, f, &n);
+    qsort(f, (size_t)n, sizeof f[0], mp_cmp);
+    for (int i = 0; i < n; i++) {
+        FILE *fp = fopen(f[i].path, "rb");
+        if (!fp) continue;
+        size_t got = fread(buf, 1, sizeof buf - 1, fp);
+        fclose(fp);
+        buf[got] = 0;
+        for (size_t k = 0; k < got; k++) if (!buf[k]) buf[k] = ' ';
+        g_mf_files++;
+        int bad = 0, kept = mf_parse(buf, &bad);
+        if (ln + 160 < sizeof g_mf_log) {
+            ln += (size_t)snprintf(g_mf_log + ln, sizeof g_mf_log - ln, "%s%d number(s) <- %s%s", ln ? " | " : "", kept, f[i].mod, on_has(f[i].mod) ? " (on)" : "");
+            if (bad) ln += (size_t)snprintf(g_mf_log + ln, sizeof g_mf_log - ln, " (%d group(s) NOT read)", bad);
+        }
+    }
+}
+static void mod_forces_load(void)
+{
+    char d[MAX_PATH];
+    g_mf_log[0] = 0; g_mf_files = 0;
+    if (mod_root(d)) mod_forces_scan(d);
+}
+/* the numbers in force, for the log and the ini test */
+static void mf_table(char *o, size_t cap)
+{
+    size_t n = 0;
+    o[0] = 0;
+    for (int i = 0; i < 6 && n + 40 < cap; i++) {
+        n += (size_t)snprintf(o + n, cap - n, "%s%s", i ? ", " : "", MF_REG[i]);
+        for (int k = 0; k < 5 && n + 12 < cap; k++) {
+            int v = cfg_from[k][i + 1] == FROM_UNSET ? cfg_from[k][0] : cfg_from[k][i + 1];
+            n += (size_t)snprintf(o + n, cap - n, "%c%d", k ? '/' : ' ', v == FROM_UNSET ? -1 : v);
+        }
     }
 }
 static int ini_int(const char *sect, const char *key, int def, int lo, int hi, const char *ini)
@@ -1001,6 +1154,10 @@ static void load_ini(const char *ini)
             memcpy(key, kv, n); key[n] = 0;
             gar_key(key, eq + 1);
         }
+    on_load();                                                  /* 0.42 */
+    cfg_modforces = GetPrivateProfileIntA(CL_GAR, "ModForces", 1, ini);
+    if (cfg_modforces) mod_forces_load();
+    else { g_mf_log[0] = 0; g_mf_files = 0; }
     cfg_free    = GetPrivateProfileIntA(CL_SECT, "FreeMap", 1, ini);
     cfg_aifree  = GetPrivateProfileIntA(CL_SECT, "AIFree", 1, ini);
     cfg_fixrw   = GetPrivateProfileIntA(CL_SECT, "FixedRewards", 1, ini);
@@ -6337,6 +6494,11 @@ static void install(void)
           OFF(g_site_risk), OFF(f_risk), cfg_str[0], cfg_str[1], cfg_str[2], cfg_hqstr, cfg_scouts, cfg_airscouts,
           cfg_nair, cfg_narty, cfg_suppts, cfg_suprange, cfg_supmove, cfg_supkill, cfg_supbase, cfg_supdef, arm, g_garDir[0] ? g_garDir : "none");
     }
+    {   /* 0.42 */
+        char ft[300]; mf_table(ft, sizeof ft);
+        logf_("map forces: tanks/artillery/anti-air/mechanised/air assault from played games: %s | %s: %s%d file(s)%s%s",
+              ft, "set\\dynamic_campaign\\" MF_FILE, cfg_modforces ? "" : "ModForces=0, ", g_mf_files, g_mf_files ? ": " : "", g_mf_log);
+    }
     /* the map screen: since 0.7 also without garrisons (world names, storms) */
     int ui = 0;
     if (!cfg_mapui) logf_("map screen: MapUI=0: nothing of the dll is shown on the campaign map; garrisons cannot be scouted there");
@@ -6861,6 +7023,8 @@ static int t_ini(const char *file)
         printf("  Relics: Relics=%d Chance=%d Unlock=%d Grant=%d ModPools=%d | pools:", cfg_relic, cfg_rl_chance, cfg_rl_unlock, cfg_rl_grant, cfg_rl_modpools);
         for (int i = 0; i < cfg_nrpool; i++) printf(" %s %d%s", cfg_rpool[i].army, cfg_rpool[i].n, cfg_rpool[i].mod ? " (mod)" : "");
         printf(" | mod pool files: %d%s%s\n", g_mp_files, g_mp_files ? ": " : "", g_mp_log);
+        char ft[300]; mf_table(ft, sizeof ft);                  /* 0.42 */
+        printf("  Map forces from played games: %s | map_forces.set: %d%s%s\n", ft, g_mf_files, g_mf_files ? ": " : "", g_mf_log);
     }
     return bad != 0;
 }
@@ -8699,6 +8863,42 @@ int main(int argc, char **argv)
                                 snprintf(fn, sizeof fn, "%s\\%s%s", root, strncmp(D[i], "workshop", 8) ? "common\\" : "", D[i]); RemoveDirectoryA(fn);
                             }
                             snprintf(fn, sizeof fn, "%s\\common", root); RemoveDirectoryA(fn); RemoveDirectoryA(root);
+                        }
+                        {   /* 0.42: map_forces.set */
+                            static int keep[5][MAX_DOCID]; memcpy(keep, cfg_from, sizeof keep);
+                            gar_key("ArtilleryFromGame", "7"); gar_key("ArtilleryFromGame_4", "4"); gar_key("TanksFromGame_1", "11"); gar_key("AntiAirFromGame_5", "7");
+                            char f1[] = ";SDL\r\n; {regiment \"cad\" {tanks 1}}\r\n{map_forces\r\n\t{regiment \"ely\"\t; {artillery 1}\r\n\t\t{tanks never}\r\n\t\t{ Artillery 6 }\r\n\t}\r\n"
+                                        "\t{Regiment \"SL\" {air_assault -1} {mechanised\t7} {tanks} {tanks x} {artillery 5 6} {anti_air -4} {boats 3}}\r\n\t{regiment \"xyz\" {tanks 2}}\r\n\t{stray 1}\r\n}\r\n";
+                            int bad = 0, took = mf_parse(f1, &bad);
+                            int ok1 = took == 4 && bad == 7 && cfg_from[0][4] == -1 && cfg_from[1][4] == 6 && cfg_from[4][6] == -1 && cfg_from[3][6] == 7
+                                && cfg_from[1][0] == 7 && cfg_from[0][1] == 11 && cfg_from[2][5] == 7;
+                            int gate = !gar_unlocked(1, 4, 5) && gar_unlocked(1, 4, 6) && !gar_unlocked(0, 4, 999);
+                            char f2[] = "", f3[] = "{map_forces {regiment \"cad\" {tanks 3", f4[] = "{map_forces}";
+                            int t2_ = mf_parse(f2, &bad), t3_ = mf_parse(f3, &bad), t4_ = mf_parse(f4, &bad);
+                            if (!ok1 || !gate || t2_ || t4_) printf("    took %d bad %d | %d %d %d %d | gate %d | %d %d %d\n", took, bad, cfg_from[0][4], cfg_from[1][4], cfg_from[4][6], cfg_from[3][6], gate, t2_, t3_, t4_);
+                            ok(ok1 && !t2_ && !t4_ && !bad, "0.42 map_forces.set: {regiment \"<tag>\" {<kind> <games>|never}}; comments, unknown regiments, kinds and values are not read; the rest keeps the ini's");
+                            ok(gate, "0.42 map_forces.set: the number is the first played game with that force, never = no such force");
+                            on_parse("{options\r\n\t{mods\r\n\t\t\"Aa_dev:0\"\r\n\t\t\"mod_777:1\"\r\n\t}\r\n\t\"zz:0\"\r\n}");
+                            int on = g_non == 2 && on_has("aa_dev") && on_has("mod_777") && !on_has("aa") && !on_has("zz");
+                            on_parse("{options {modsx \"q:0\"}}"); on &= g_non == 0;
+                            char root[MAX_PATH], tp[MAX_PATH], fn[MAX_PATH + 160];
+                            static const char *const D2[] = { "", "\\mods", "\\mods\\aa", "\\mods\\aa\\resource", "\\mods\\aa\\resource\\set", "\\mods\\aa\\resource\\set\\dynamic_campaign",
+                                "\\mods\\aa_dev", "\\mods\\aa_dev\\resource", "\\mods\\aa_dev\\resource\\set", "\\mods\\aa_dev\\resource\\set\\dynamic_campaign" };
+                            GetTempPathA(sizeof tp, tp);
+                            snprintf(root, sizeof root, "%scl_mf_%u", tp, (unsigned)GetCurrentProcessId());
+                            for (int i = 0; i < 10; i++) { snprintf(fn, sizeof fn, "%s%s", root, D2[i]); CreateDirectoryA(fn, NULL); }
+                            for (int i = 5; i < 10; i += 4) {
+                                snprintf(fn, sizeof fn, "%s%s\\" MF_FILE, root, D2[i]);
+                                FILE *fp = fopen(fn, "wb"); if (fp) { fprintf(fp, "{map_forces {regiment \"cad\" {tanks %d}%s}}", i == 5 ? 20 : 30, i == 5 ? " {artillery 21}" : ""); fclose(fp); }
+                            }
+                            g_non = 0; mod_forces_scan(root); int plain = g_mf_files == 2 && cfg_from[0][3] == 20 && cfg_from[1][3] == 21;
+                            on_parse("{mods \"aa_dev:0\"}"); mod_forces_scan(root); int act = cfg_from[0][3] == 30 && cfg_from[1][3] == 21 && strstr(g_mf_log, "aa_dev (on)") != NULL;
+                            on_parse("{mods \"aa:0\"}"); mod_forces_scan(root); act &= cfg_from[0][3] == 20;
+                            if (!on || !plain || !act) printf("    on %d plain %d act %d | %s\n", on, plain, act, g_mf_log);
+                            ok(on && plain && act, "0.42 mod files: the mod switched on in options.set wins over the others, whatever its name; without that list by name as before");
+                            for (int i = 5; i < 10; i += 4) { snprintf(fn, sizeof fn, "%s%s\\" MF_FILE, root, D2[i]); DeleteFileA(fn); }
+                            for (int i = 9; i >= 0; i--) { snprintf(fn, sizeof fn, "%s%s", root, D2[i]); RemoveDirectoryA(fn); }
+                            g_non = 0; memcpy(cfg_from, keep, sizeof keep);
                         }
                         g_gs.key = key0; g_gs_games = g0; cfg_rl_chance = 7; g_rl_tagok = 0;
                         cfg_nrpool = 0; parse_rpool("xx", "other_unit"); parse_rpool(ua, " relic_a , relic_b,relic_c ");
