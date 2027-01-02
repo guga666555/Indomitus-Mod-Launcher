@@ -88,72 +88,37 @@ def alive_selector(tag, depth):
     return ind(depth, s)
 
 def place_on_player_spawn(depth):
-    """moves the just-spawned pack marker (tag hfs_marker, not yet hfs_placed) next to one of the player's own units on
-    the field (_user, operatable, in the gamezone). None (nothing deployed yet): onto the spawn point the player chose at
-    battle start (vanilla's default_spawns, dcg_functions.mi, run from dcg2/init in attack and defence, tags that entity
-    player_spawn). Neither: the marker stays on the Krieg waypoint. The spawn point was first until Dec 29: it sits on
-    the map edge and part of each pack born on its 3.5 m ring vanished (out of the world / the edge zone)."""
-    sel = f'''{{selector
-{T}{{source advanced}}
-{T}{{ignore_captured_by_user 0}}
-{T}{{group
-{T}{T}{{select
-{T}{T}{T}{{tag
-{T}{T}{T}{T}{{tag hfs_marker}}
-{T}{T}{T}}}
-{T}{T}}}
-{T}{T}{{exclude
-{T}{T}{T}{{tag
-{T}{T}{T}{T}{{tag hfs_placed}}
-{T}{T}{T}}}
-{T}{T}}}
-{T}}}
-}}'''
-    spawn_pt = f'''{{source advanced}}
-{{ignore_captured_by_user 0}}
-{{group
-{T}{{select
-{T}{T}{{tag
-{T}{T}{T}{{tag player_spawn}}
-{T}{T}}}
-{T}}}
-}}'''
-    own_unit = f'''{{source advanced}}
-{{ignore_captured_by_user 0}}
-{{group
-{T}{{select
-{T}{T}{{tag
-{T}{T}{T}{{tag _user}}
-{T}{T}}}
-{T}}}
-{T}{{include
-{T}{T}{{zone
-{T}{T}{T}{{zone "gamezone"}}
-{T}{T}}}
-{T}{T}{{state
-{T}{T}{T}{{state operatable}}
-{T}{T}}}
-{T}}}
-{T}{{exclude
-{T}{T}{{tag
-{T}{T}{T}{{tag hfs_unit}}
-{T}{T}}}
-{T}{T}{{state
-{T}{T}{T}{{state dead}}
-{T}{T}}}
-{T}}}
-}}'''
-    def case(cond_sel, target_sel, note):
-        return (f'{T}{{"case"\t\t;// {note}\n'
-                f'{T}{T}{{condition\n{T}{T}{T}{{type entities}}\n{T}{T}{T}{{selector\n{ind(4, cond_sel)}\n{T}{T}{T}}}\n{T}{T}}}\n'
-                f'{T}{T}{{"placement"\n{ind(3, sel)}\n{T}{T}{T}{{target\n{ind(4, target_sel)}\n{T}{T}{T}}}\n{T}{T}}}\n{T}}}')
-    out = ['{"switch"',
-           case(own_unit, own_unit, "next to one of the player's own units on the field (inside the world: a pack born on the spawn point at the map edge lost members)"),
-           case(spawn_pt, spawn_pt, "no unit of his on the field: the spawn point the player chose (vanilla tag player_spawn)"),
-           f'{T}{{"default"}}\t\t;// neither: the Krieg waypoint',
-           '}',
-           '{"entity_state"', ind(1, sel), f'{T}{{tag_add hfs_placed}}', '}']
+    """moves the just-spawned pack marker (tag hfs_marker, not yet hfs_placed) onto the map-edge spawn point the player's own
+    reinforcements use. 1) player_spawn_name$ (1-4 = a1..a4, 5-8 = b1..b4, the numbering vanilla's default_spawns and
+    dcg2/userdefend/prep_end use), read at every pack, so a point recorded after the battle start counts too; 2) no name:
+    the entity vanilla tagged player_spawn at the start; 3) neither: one of the edge points of the player's side
+    (user_team$ 1 = spawn_a, 2 = spawn_b). Never next to his units (Dec 29 - Jan 1 version; Gustavo: wants the edge)."""
+    sel = adv("hfs_marker", exclude="hfs_placed")
+    def put(target):
+        return f'{{"placement"\n{T}{{selector\n{ind(2, sel)}\n{T}}}\n{T}{{target\n{ind(2, target)}\n{T}}}\n}}'
+    def var_case(var, val, body, note):
+        return (f'{{"case"\t\t;// {note}\n{T}{{condition\n{T}{T}{{type cmp_i}}\n{T}{T}{{var "{var}"}}\n{T}{T}{{op "=="}}\n'
+                f'{T}{T}{{value {val}}}\n{T}}}\n{ind(1, body)}\n}}')
+    side = lambda x: f'{{ignore_captured_by_user 0}}\n{{amount 1}}\n{{tag spawn_{x}}}'
+    cases = [var_case("player_spawn_name$", i + 1, put(adv(f"{x}{n}", include=f"spawn_{x}")), f"{x}{n}")
+             for i, (x, n) in enumerate((x, n) for x in "ab" for n in (1, 2, 3, 4))]
+    fallback = "\n".join(['{"switch"',
+        ind(1, f'{{"case"\t\t;// the point vanilla tagged at the battle start\n{T}{{condition\n{T}{T}{{type entities}}\n{T}{T}{{selector\n'
+               f'{ind(3, adv("player_spawn"))}\n{T}{T}}}\n{T}}}\n{ind(1, put(adv("player_spawn")))}\n}}'),
+        ind(1, var_case("user_team$", 1, put(side("a")), "no point recorded: an edge point of the player's side")),
+        ind(1, f'{{"default"\n{ind(1, put(side("b")))}\n}}'),
+        '}'])
+    out = ['{"switch"\t\t;// the spawn point of the player\'s own reinforcements (player_spawn_name$)']
+    out += [ind(1, c) for c in cases]
+    out += [f'{T}{{"default"', ind(2, fallback), f'{T}}}', '}',
+            '{"entity_state"', f'{T}{{selector\n{ind(2, sel)}\n{T}}}', f'{T}{{tag_add hfs_placed}}', '}']
     return ind(depth, "\n".join(out))
+
+def adv(tag, include=None, exclude=None):
+    """the body of an advanced selector / target: entities with a tag, optionally narrowed by a second one"""
+    part = lambda k, t: f'{T}{{{k}\n{T}{T}{{tag\n{T}{T}{T}{{tag {t}}}\n{T}{T}}}\n{T}}}'
+    parts = [part("select", tag)] + ([part("include", include)] if include else []) + ([part("exclude", exclude)] if exclude else [])
+    return '{source advanced}\n{ignore_captured_by_user 0}\n{group\n' + "\n".join(parts) + '\n}'
 
 def level_case(lvl, depth):
     cap, every, table = LEVELS[lvl]
@@ -301,11 +266,11 @@ header = """;// Indomitus_002 - Tyranid Hive Fleet Swarm (HFS): an allied AI hor
 ;//
 ;// dcg/hfs/wave    every N s (per level) while fewer than the level's cap of swarm creatures live: rolls a pack
 ;//                 (the spec's percentages as chained rand cases), spawns its marker hfs_pack_<unit> on the
-;//                 Krieg waypoint (6 / 0 by user_team$) and 0.1 s later moves it ("placement") next to one of the
-;//                 player's own units on the field (_user); none yet: onto the spawn point he chose at battle start
-;//                 (vanilla tags it player_spawn in default_spawns - it lies on the map edge, and creatures born
-;//                 there on the marker's ring vanished). The marker's own script (40k_spawners\\tyranids.inc) spawns
-;//                 the creatures 1 s after it appears, for player 2, select able off from birth, tags hfs_unit + hfs_fresh.
+;//                 Krieg waypoint (6 / 0 by user_team$) and 0.1 s later moves it ("placement") onto the map-edge
+;//                 spawn point of the player's own reinforcements: a1..a4 / b1..b4 by player_spawn_name$, else the
+;//                 entity vanilla tagged player_spawn, else an edge point of his side (spawn_a / spawn_b). Never next
+;//                 to his units. The marker's own script (40k_spawners\\tyranids.inc) spawns the creatures 1 s after
+;//                 it appears, for player 2, select able off from birth, tags hfs_unit + hfs_fresh.
 ;// dcg/hfs/arrive  fresh creatures (tag swapped hfs_fresh -> hfs_take first, so none is missed while a pack is still
 ;//                 coming out): given to player hfs_owner$ (GEM HiveSwarm ini Owner=human: the player's own number, so
 ;//                 the packs are his units; unset = player 2), not selectable, tagged no_select_visor (the engine's own

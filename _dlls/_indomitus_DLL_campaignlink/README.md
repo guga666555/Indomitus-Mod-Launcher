@@ -1,4 +1,6 @@
-# GEM CampaignLink 0.42
+# GEM CampaignLink 0.42-g1
+
+0.42-g1 (Jan 1 2027, Guga, on top of 0.42): the switched-on mods are read from **both places the game keeps its profiles in**, `Documents\my games\gates of hell` and `%LocalAppData%\digitalmindsoft\gates of hell`; the newest `options.set` counts, as in the launcher. 0.42 looked only in the second, so on a PC of the first kind no mod counted as switched on and the order was by folder name. New log line `mods switched on: N (<file>)`. The dll now imports ADVAPI32 (the Documents folder comes from the registry). 1 new offline test. **Not run in game.**
 
 0.42 (Dec 30 2026, Alex, on top of 0.41-g1): **the map's force numbers as a mod file.** After how many played battles a regiment can be shown with tanks, artillery, anti-air, mechanised squads or air assault comes from the mod, `resource\set\dynamic_campaign\map_forces.set`:
 

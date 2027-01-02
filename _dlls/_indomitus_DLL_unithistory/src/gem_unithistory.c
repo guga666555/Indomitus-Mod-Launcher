@@ -59,7 +59,7 @@
 #include <io.h>
 #include "uh_wide.h"
 
-#define UH_VERSION "0.55.1"
+#define UH_VERSION "0.55.1-g1"
 #define UH_NAME    "GEM UnitHistory"
 #define UH_SECT    "UnitHistory"
 
@@ -1118,7 +1118,7 @@ static int find_all(uint8_t *base)
 /* ------------------------------------------------------------------------------------ */
 #define NAME_MAX_ 96
 typedef struct {
-    int  battles, marked, krieg_wave;
+    int  battles, marked, krieg_wave, swarm;
     int  kcost; char ktype; char kname[NAME_MAX_];   /* best kill: cost, 'h' / 'v', breed path / def name */
     char rm[512];                                    /* every history tag found on the unit, space separated */
 } Hist;
@@ -1166,6 +1166,8 @@ static void hist_tag(Hist *h, const char *t, size_t n)
         h->krieg_wave = 1;
         return;
     }
+    /* 0.55.1-g1: the Tyranid Hive Fleet Swarm (GEM HiveSwarm, dcg_tyr_hfs.inc): men and creatures, every one tagged at birth */
+    if (n == sizeof("hfs_unit") - 1 && !memcmp(t, "hfs_unit", n)) { h->swarm = 1; return; }
     size_t ml = strlen(cfg_marker);
     if (n == ml && !memcmp(t, cfg_marker, ml)) { h->marked = 1; hist_add_rm(h, t, n); return; }
     if (n > 5 && !memcmp(t, "uh_b_", 5) && all_digits(t + 5, n - 5)) {
@@ -2306,7 +2308,7 @@ static void on_kill(uint8_t *killer, uint8_t *victim)
     VLOG(16, "kill credit: killer %s, victim %s %s", mine ? "player's" : "other", own ? "player's" : "other", (vf & ENT_HUMAN) ? "man" : "vehicle");
     if (over) { acc_over(&seat, low); VLOG(60, "possessed: %s %s is not counted as a loss", (vf & ENT_HUMAN) ? "man" : "vehicle", low); }
     else if (cfg_record && (own || seat.nsq)) {
-        if ((vf & ENT_HUMAN) && vh.krieg_wave) acc_seen();
+        if (((vf & ENT_HUMAN) && vh.krieg_wave) || vh.swarm) acc_seen();
         else loss_card(victim, killer, type, low, sq, mid, &seat, vh.battles, !own);
     }
     if (own) return;
@@ -3135,7 +3137,7 @@ static int army_read(Army *out)
                 Hist h;
                 container_hist(a + o_tags, &h, NULL, NULL);
                 p->battles = h.battles + h.marked;                        /* + the last battle, not counted yet */
-                if ((vf & ENT_HUMAN) && h.krieg_wave) continue;           /* no missing-man loss for a temporary wave */
+                if (((vf & ENT_HUMAN) && h.krieg_wave) || h.swarm) continue;   /* no missing-man loss for a temporary wave */
             }
             if (p->kind != 'h' || !strcmp(low, "-") || not_lost(low) || is_spawner(low)) continue;
             if (t.men == PRE_MAX) return 0;

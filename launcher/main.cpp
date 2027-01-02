@@ -490,7 +490,7 @@ static std::wstring FindGameExe(const std::wstring& appid)
 
 // ================================================================ sealed payload
 //
-// The build script embeds every file in launcher\payload\ as RCDATA 501.. and a manifest
+// The build script embeds every file in launcher\payload\ as RCDATA 1001.. and a manifest
 // (RCDATA 500, lines "id|name|sha256"). At launch the files are written to
 // %LocalAppData%\Indomitus Launcher\payload\<fingerprint>\, re-hashed and refused on any
 // mismatch. The .dll entries, in manifest order, are the only DLLs this launcher injects.

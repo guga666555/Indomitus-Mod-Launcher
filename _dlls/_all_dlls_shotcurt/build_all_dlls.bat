@@ -94,9 +94,7 @@ call :build _indomitus_DLL_unitname              build.bat           dist       
 call :build _indomitus_DLL_usercontrol           src\build.bat       src\out      gem_usercontrol
 call :build _indomitus_DLL_new_weaponscript      build.bat           out          gem_weaponscript
 
-rem gem_doctrinefix and gem_spawnowner were added Dec 30 2026: both build, neither has been run in the game
-rem yet and neither is in launcher\payload. Leave their two files here when moving the rest to the payload
-rem until they are tested.
+rem gem_doctrinefix and gem_spawnowner are in launcher\payload since 1.9.11, gem_minesense since Jan 1 2027.
 rem
 rem Left out on purpose (these three are not in launcher\payload):
 rem   gem_lobbycheck   - never shipped, never run in the game

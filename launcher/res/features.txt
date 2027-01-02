@@ -74,6 +74,14 @@ summary=Melee hits can damage a vehicle's body.
 - In a vehicle's `{on contact}` handler, `{vehicle_health_damage_pierce}` with a tag like `melee_body_25` takes 25 hp off the `body` component, the way a piercing round does.
 - Without the DLL that script line crashes the game, because the vanilla action expects a bullet.
 
+[gem_spawnowner]
+name=SpawnOwner
+group=Infantry and melee
+summary=Kills by blades, claws and flames count for the unit that made them.
+- A melee hit or a flame is an object the weapon's script spawns. The game counted its kills as "world crush"; with the word `owner` in the script they count for the attacker (kills, veterancy, Kill Reward).
+- Works for the weapons whose script uses the word: `{spawn "x" "bone" x owner}`.
+- In multiplayer every player needs this launcher build.
+
 [gem_itempen]
 name=ItemPierce
 group=Infantry and melee
@@ -391,6 +399,13 @@ summary=One script line plays a different sound for each player.
 
 ; ---------------------------------------------------------------- multiplayer
 
+[gem_doctrinefix]
+name=DoctrineFix
+group=Multiplayer
+summary=Every player and bot starts the match with a doctrine of his own army.
+- The game keeps the doctrine of a lobby slot when its army is changed. Such a player, most often a Tyranid bot, could buy next to nothing.
+- A doctrine that does not belong to the army is replaced by a random one that does, as the game itself does for an empty slot.
+
 [gem_hostserver]
 name=HostServer
 group=Multiplayer
@@ -483,7 +498,7 @@ summary=Conquest: a combat log for your army. Every battle, every unit's kills a
 - The Fallen: every man and vehicle you lost, with his name, his kills, the battles he fought and what killed him. Sort by newest, kills or battles.
 - Squads: pick any squad on the page to see its battles fought, infantry and vehicle kills and its most expensive kill, with unit portraits.
 - Vehicles lost without an enemy kill (own fire, fire, water, blown up by the crew) are on the list too.
-- The men of a called-in Krieg wave are not counted among your fallen (0.55).
+- The men of a called-in Krieg wave are not counted among your fallen (0.55), and neither are the creatures of your Hive Fleet Swarm (0.55.1).
 - A vehicle whose hull you get back after the battle is not counted as lost. Ammo crates, trailers, off-map strike units and possessed vehicles are not counted as units or losses.
 - Two page sizes, so it fits a 1080p window.
 - Works in the game only; it does nothing in the editor or on a hosted server.
@@ -518,6 +533,14 @@ summary=Armoured troops no longer run from grenades that cannot hurt them.
 - Units with a gas mask (unit tag `gasmask`: Krieg, Astartes and others) do not dodge gas grenades.
 - Everything else still makes them move: krak, melta, inferno and stun grenades, satchels and mines.
 - The rules are lines in the ini (`RuleN=unit_tag : item_tag, item_tag`, up to 8), so a mod can add its own.
+
+[gem_hiveswarm]
+name=HiveSwarm
+group=Conquest
+summary=Conquest: the Tyranid Hive Fleet Swarm fights beside you.
+- Packs of creatures join your battles, in attack and defence, and hunt the enemy on their own. They cannot be selected; their kills are yours.
+- The Hive Fleet Swarm research (levels 1 to 4, the first one from the start) decides how many creatures fight at once and which.
+- Needs the mod's Tyranid campaign.
 
 [gem_botlink]
 name=BotLink

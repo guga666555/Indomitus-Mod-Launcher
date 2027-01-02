@@ -327,6 +327,7 @@ names: 2 shown name(s) for world type forge
   0.42 map_forces.set: {regiment "<tag>" {<kind> <games>|never}}; comments, unknown regiments, kinds and values are not read; the rest keeps the ini's OK
   0.42 map_forces.set: the number is the first played game with that force, never = no such force OK
   0.42 mod files: the mod switched on in options.set wins over the others, whatever its name; without that list by name as before OK
+  0.42-g1 options.set: both profile places are looked at (Documents and AppData), the newest file counts, a missing place is no error OK
   relics: Chance=0: none                                                         OK
   relics: Relics=0: none                                                         OK
   relics: an army without a pool: none                                           OK

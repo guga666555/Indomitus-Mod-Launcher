@@ -384,6 +384,21 @@ static void cases(void)
         h_restart(); h_open("DK2", 3, 2, &a, 1);
         T(h_ok(3, 0, 0), "Krieg: still zero fallen when the combat log is reopened");
     }
+    {   /* 0.55.1-g1: the Hive Fleet Swarm, men and creatures. The same creature without the tag is a loss as ever */
+        const char *br[] = { "mp/tyr/warhammer/termagaunt", "tyr_hormagaunt_1" }; int sent = 0, ok = 1;
+        h_restart(); h_del("HFS"); h_army(&a, 4); h_open("HFS", 2, 1, &a, 1);
+        h_fight(&a); hP = a; h_build(1);
+        for (int i = 0; i < 20; i++) {
+            HU sw = a.s[0].u[0]; sw.id = 0x9900u + (uint32_t)i; sw.kind = i & 1 ? VEH : MAN;
+            strcpy(sw.breed, br[i & 1]); sw.who[0] = 0; strcpy(sw.extra_tag, "hfs_unit");
+            if (i == 18) { HU foe = sw; foe.id = 0xFFF3; foe.t = -2; foe.kind = MAN; foe.extra_tag[0] = 0; strcpy(foe.breed, "mp/tg/warhammer/e1"); ok &= h_kill(&sw, &foe) == -1 && g_acc.kinf == 1; }
+            if (i == 19) h_lose(&sw, EV_LOST); else sent += h_kill(NULL, &sw) > 0;
+        }
+        T(ok && sent == 19 && !g_acc.nf, "Hive Fleet Swarm: 20 dead men and creatures, zero fallen, its kills count");
+        HU own = a.s[0].u[0]; own.id = 0x9A00u; own.kind = VEH; strcpy(own.breed, br[1]); own.who[0] = 0;
+        h_kill(NULL, &own);
+        T(g_acc.nf == 1, "Hive Fleet Swarm: the same creature without the tag is a loss");
+    }
     {   /* an older save */
         h_restart(); h_del("E"); h_army(&a, 8); h_open("E", 2, 1, &a, 1);
         static HA was; was = a; h_fight(&a); hP = a; h_build(1); h_kill(NULL, &hP.s[0].u[1]); b = a; h_none(&b.s[0].u[1]); h_none(&b.s[0].u[2]); h_open("E", 3, 2, &b, 1);

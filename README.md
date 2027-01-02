@@ -94,11 +94,13 @@ builds every payload DLL and gathers the files in its own folder (it copies noth
 | `gem_costred` | `_indomitus_DLL_costred\src` | MP buy menu: cost in red when you cannot afford the unit |
 | `gem_crewvoice` | `_indomitus_DLL_crewvoice\src` | voice lines for vehicles without a crew |
 | `gem_defdoctrine` | `_indomitus_DLL_defdoctrine` | Conquest: the defenders placed on a map come from one regiment (doctrine) |
+| `gem_doctrinefix` | `_indomitus_DLL_doctrinefix` | every player and bot starts a match with a doctrine of his own army (a lobby slot kept the doctrine of the army it had before) |
 | `gem_fauna` | `_indomitus_DLL_gem_fauna` | creature units behave like infantry squads |
 | `gem_flagpick` | `_indomitus_DLL_flagpick` | Conquest: the battle's flags and the attacker's entry side are picked together |
 | `gem_flyer` | `_indomitus_DLL_flyer` | chassis types `flyer` (units that never land) and `airframe` (call-in aircraft on baked clips); a mod whose defs use them does not load without this DLL |
 | `gem_forcefield` | `_indomitus_DLL_forcefield` | forcefields stop blasts, grenades and flame; the AI shoots them down |
 | `gem_grenadeignore` | `_indomitus_DLL_grenadeignore` | units with a rule's tag (`astartes`, `gasmask`) do not run from grenades that cannot hurt them |
+| `gem_hiveswarm` | `_indomitus_DLL_hiveswarm` | Conquest: tells the Tyranid swarm triggers the researched Hive Fleet Swarm level, its size and its owner |
 | `gem_hmapguard` | `_indomitus_DLL_hmapguard\src` | stops the engine leaving stale heightmap patch records of tiny objects, skips one instead of crashing |
 | `gem_hostserver` | `_indomitus_DLL_hostserver` | multiplayer: the host server starts frozen until the launcher has loaded the DLLs into it |
 | `gem_itempen` | `_indomitus_DLL_itempierce` | rounds that pierce a worn item carry on into the wearer |
@@ -118,6 +120,7 @@ builds every payload DLL and gathers the files in its own folder (it copies noth
 | `gem_scripttags` | `_indomitus_DLL_scripttags` | script-set tags that drive the engine: `sensor_off` / `no_target` / `visor_off_`, bot recon airstrike, trailer tags, cargo loading, hatch. Replaces `gem_sensortags` (`_indomitus_DLL_sensortags`): never ship both |
 | `gem_sessiondump` | `_indomitus_DLL_sessiondump` | diagnostic: a minidump at every exit (shipped switched off) |
 | `gem_smokelauncher` | `_indomitus_DLL_smokelauncher` | the vehicle smoke launcher on crewless (`smoke_crewless`) and unarmed (`smoke_unarmed`) vehicles |
+| `gem_spawnowner` | `_indomitus_DLL_spawnowner` | the word `owner` in `{spawn "x" "bone" x owner}`: kills by the spawned melee hit or flame count for the unit that made it, not as "world crush" |
 | `gem_squadfollow` | `_indomitus_DLL_squadfollow` | squad members follow without restarting their run |
 | `gem_stealthevents` | `_indomitus_DLL_stealthevents` | script events `{on "detected_by_enemy"}` and `{on "out_of_enemy_sight"}` on every unit |
 | `gem_supplytags` | `_indomitus_DLL_gem_supplytags` | `supply_off` tag: that entity's supply zone resupplies nobody |

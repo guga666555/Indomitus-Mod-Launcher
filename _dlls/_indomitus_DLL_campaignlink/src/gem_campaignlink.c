@@ -284,6 +284,10 @@
  *   the ini only. The files of a mod that is switched on (options.set {mods ...}) are now read after those of the others, so they
  *   win: "invictus" sorted behind "invictus_dev" and its files won although only the second was on (also for stc_pool.set).
  *
+ * 0.42-g1 (no new patch; Guga, Jan 1 2027): options.set is looked for in BOTH places the game keeps its profiles in,
+ *   Documents\my games\gates of hell and %LocalAppData%\digitalmindsoft\gates of hell; the newest one counts, as in the launcher
+ *   (main.cpp) and GEM SessionDump. 0.42 read only the second: on a PC of the first kind no mod counted as switched on.
+ *
  * Build: build.bat    Offline test: build.bat test <binaries\x64>
  */
 #define WIN32_LEAN_AND_MEAN
@@ -295,7 +299,7 @@
 #include <stdarg.h>
 #include <ctype.h>
 
-#define CL_VERSION "0.42"
+#define CL_VERSION "0.42-g1"
 #define CL_VERNUM  420
 #define CL_SECT    "CampaignLink"
 #define CL_LINKS   "Links"
@@ -780,8 +784,8 @@ static int parse_mpool(const char *tag, char *text, int *skipped)
 #define MP_MAX    48
 #define MP_FILE   "stc_pool.set"
 typedef struct { char key[96], mod[64], path[MAX_PATH]; } MpFile;
-/* 0.42: the mods that are switched on: "<name>:<n>" lines of {mods ...} in the newest profiles\<id>\options.set; none read = no
-   mod is treated differently. Workshop mods are called mod_<id> there, as MpFile.mod. */
+/* 0.42: the mods that are switched on: "<name>:<n>" lines of {mods ...} in the newest profiles\<id>\options.set of both profile
+   places (0.42-g1); none read = no mod is treated differently. Workshop mods are called mod_<id> there, as MpFile.mod. */
 static char g_on[MP_MAX][64];
 static int  g_non;
 static void on_parse(const char *t)
@@ -803,28 +807,45 @@ static void on_parse(const char *t)
     }
 }
 static int on_has(const char *mod) { for (int i = 0; i < g_non; i++) if (!strcmp(g_on[i], mod)) return 1; return 0; }
-static void on_load(void)
+/* 0.42-g1: the newest options.set below <root>\profiles, kept in best / bt when it is newer than what they hold */
+#define ON_PATH (MAX_PATH + 300)
+static void on_scan(const char *root, char best[ON_PATH], FILETIME *bt)
 {
-    static char buf[262144];
-    char base[MAX_PATH], pat[MAX_PATH + 64], best[MAX_PATH + 300] = "";
-    FILETIME bt = { 0, 0 };
+    char pat[MAX_PATH + 64];
     WIN32_FIND_DATAA fd, fo;
-    g_non = 0;
-    DWORD n = GetEnvironmentVariableA("LOCALAPPDATA", base, sizeof base);
-    if (!n || n >= sizeof base) return;
-    if (snprintf(pat, sizeof pat, "%s\\digitalmindsoft\\gates of hell\\profiles\\*", base) >= (int)sizeof pat) return;
+    if (snprintf(pat, sizeof pat, "%s\\profiles\\*", root) >= (int)sizeof pat) return;
     HANDLE h = FindFirstFileA(pat, &fd);
     if (h == INVALID_HANDLE_VALUE) return;
     do {
-        char f[sizeof best];
+        char f[ON_PATH];
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.') continue;
-        if (snprintf(f, sizeof f, "%s\\digitalmindsoft\\gates of hell\\profiles\\%s\\options.set", base, fd.cFileName) >= (int)sizeof f) continue;
+        if (snprintf(f, sizeof f, "%s\\profiles\\%s\\options.set", root, fd.cFileName) >= (int)sizeof f) continue;
         HANDLE o = FindFirstFileA(f, &fo);
         if (o == INVALID_HANDLE_VALUE) continue;
         FindClose(o);
-        if (!best[0] || CompareFileTime(&fo.ftLastWriteTime, &bt) > 0) { strcpy(best, f); bt = fo.ftLastWriteTime; }
+        if (!best[0] || CompareFileTime(&fo.ftLastWriteTime, bt) > 0) { strcpy(best, f); *bt = fo.ftLastWriteTime; }
     } while (FindNextFileA(h, &fd));
     FindClose(h);
+}
+/* the user's Documents folder (it may be moved, e.g. into OneDrive). Runs inside DllMain: registry only, no shell32 */
+static int on_documents(char *out, DWORD cap)
+{
+    HKEY k; char raw[MAX_PATH]; DWORD sz = sizeof raw - 1, n = 0;
+    if (RegOpenKeyExA(HKEY_CURRENT_USER, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders", 0, KEY_QUERY_VALUE, &k) != ERROR_SUCCESS) return 0;
+    if (RegQueryValueExA(k, "Personal", NULL, NULL, (BYTE *)raw, &sz) == ERROR_SUCCESS && sz < sizeof raw) { raw[sz] = 0; n = ExpandEnvironmentStringsA(raw, out, cap); }
+    RegCloseKey(k);
+    return n > 1 && n <= cap;
+}
+static char g_on_from[ON_PATH];                                 /* the options.set that was read, for the log */
+static void on_load(void)
+{
+    static char buf[262144];
+    char base[MAX_PATH], root[MAX_PATH + 64], best[ON_PATH] = "";
+    FILETIME bt = { 0, 0 };
+    g_non = 0; g_on_from[0] = 0;
+    if (on_documents(base, sizeof base)) { snprintf(root, sizeof root, "%s\\my games\\gates of hell", base); on_scan(root, best, &bt); }
+    DWORD n = GetEnvironmentVariableA("LOCALAPPDATA", base, sizeof base);
+    if (n && n < sizeof base) { snprintf(root, sizeof root, "%s\\digitalmindsoft\\gates of hell", base); on_scan(root, best, &bt); }
     FILE *fp = best[0] ? fopen(best, "rb") : NULL;
     if (!fp) return;
     size_t got = fread(buf, 1, sizeof buf - 1, fp);
@@ -832,6 +853,7 @@ static void on_load(void)
     buf[got] = 0;
     for (size_t k = 0; k < got; k++) if (!buf[k]) buf[k] = ' ';
     on_parse(buf);
+    strcpy(g_on_from, best);
 }
 static char g_mp_log[1600], g_mp_root[MAX_PATH];
 static int  g_mp_files;
@@ -6498,6 +6520,7 @@ static void install(void)
         char ft[300]; mf_table(ft, sizeof ft);
         logf_("map forces: tanks/artillery/anti-air/mechanised/air assault from played games: %s | %s: %s%d file(s)%s%s",
               ft, "set\\dynamic_campaign\\" MF_FILE, cfg_modforces ? "" : "ModForces=0, ", g_mf_files, g_mf_files ? ": " : "", g_mf_log);
+        logf_("mods switched on: %d (%s)", g_non, g_on_from[0] ? g_on_from : "no options.set found: mod files go by folder name only");    /* 0.42-g1 */
     }
     /* the map screen: since 0.7 also without garrisons (world names, storms) */
     int ui = 0;
@@ -8899,6 +8922,30 @@ int main(int argc, char **argv)
                             for (int i = 5; i < 10; i += 4) { snprintf(fn, sizeof fn, "%s%s\\" MF_FILE, root, D2[i]); DeleteFileA(fn); }
                             for (int i = 9; i >= 0; i--) { snprintf(fn, sizeof fn, "%s%s", root, D2[i]); RemoveDirectoryA(fn); }
                             g_non = 0; memcpy(cfg_from, keep, sizeof keep);
+                            {   /* 0.42-g1: both profile places, the newest options.set counts */
+                                static const char *const D3[] = { "", "\\a", "\\a\\profiles", "\\a\\profiles\\1", "\\a\\profiles\\2", "\\b", "\\b\\profiles", "\\b\\profiles\\1" };
+                                static const int F[3] = { 3, 4, 7 }; char pa[MAX_PATH + 8], pb[MAX_PATH + 8], pn[MAX_PATH + 8], got[3][ON_PATH]; int good = 1;
+                                for (int i = 0; i < 8; i++) { snprintf(fn, sizeof fn, "%s%s", root, D3[i]); CreateDirectoryA(fn, NULL); }
+                                snprintf(pa, sizeof pa, "%s\\a", root); snprintf(pb, sizeof pb, "%s\\b", root); snprintf(pn, sizeof pn, "%s\\none", root);
+                                for (int newest = 0; newest < 3; newest++) {        /* each of the three files is the newest once */
+                                    for (int i = 0; i < 3; i++) {
+                                        snprintf(fn, sizeof fn, "%s%s\\options.set", root, D3[F[i]]); snprintf(got[i], sizeof got[i], "%s", fn);
+                                        HANDLE o = CreateFileA(fn, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+                                        ULARGE_INTEGER u; u.QuadPart = 133000000000000000ull + (i == newest ? 9u : (unsigned)i) * 600000000ull; FILETIME ft3 = { u.LowPart, u.HighPart };
+                                        if (o == INVALID_HANDLE_VALUE || !SetFileTime(o, NULL, NULL, &ft3)) good = 0;
+                                        if (o != INVALID_HANDLE_VALUE) CloseHandle(o);
+                                    }
+                                    for (int turn = 0; turn < 2; turn++) {          /* whichever place is asked first */
+                                        char bst[ON_PATH] = ""; FILETIME t3 = { 0, 0 };
+                                        on_scan(pn, bst, &t3); good &= !bst[0];
+                                        on_scan(turn ? pb : pa, bst, &t3); on_scan(turn ? pa : pb, bst, &t3);
+                                        good &= !strcmp(bst, got[newest]);
+                                    }
+                                }
+                                ok(good, "0.42-g1 options.set: both profile places are looked at (Documents and AppData), the newest file counts, a missing place is no error");
+                                for (int i = 0; i < 3; i++) DeleteFileA(got[i]);
+                                for (int i = 7; i >= 0; i--) { snprintf(fn, sizeof fn, "%s%s", root, D3[i]); RemoveDirectoryA(fn); }
+                            }
                         }
                         g_gs.key = key0; g_gs_games = g0; cfg_rl_chance = 7; g_rl_tagok = 0;
                         cfg_nrpool = 0; parse_rpool("xx", "other_unit"); parse_rpool(ua, " relic_a , relic_b,relic_c ");

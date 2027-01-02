@@ -17,7 +17,7 @@ if not defined CCX (echo ERROR: no zig found & exit /b 1)
 set CCX=%CCX% -target x86_64-windows-gnu -mcpu=baseline -O2 -Wall -Wextra
 
 if /i "%~1"=="test" goto :test
-%CCX% -shared -s -o dist\gem_campaignlink.dll src\gem_campaignlink.c || exit /b 1
+%CCX% -shared -s -o dist\gem_campaignlink.dll src\gem_campaignlink.c -ladvapi32 || exit /b 1
 copy /y src\gem_campaignlink.ini dist\ >nul
 del dist\*.lib dist\*.pdb >nul 2>&1
 echo built dist\gem_campaignlink.dll
@@ -27,7 +27,7 @@ exit /b 0
 set "BIN=%GOH_BIN%"
 if not "%~2"=="" set "BIN=%~2"
 if "%BIN%"=="" (echo pass the binaries\x64 folder or set GOH_BIN & exit /b 1)
-%CCX% -DCL_TEST -Wno-unused-variable -Wno-unused-function -o dist\cl_test.exe src\gem_campaignlink.c || exit /b 1
+%CCX% -DCL_TEST -Wno-unused-variable -Wno-unused-function -o dist\cl_test.exe src\gem_campaignlink.c -ladvapi32 || exit /b 1
 del dist\*.pdb >nul 2>&1
 dist\cl_test.exe > dist\test.txt || (type dist\test.txt & exit /b 1)
 dist\cl_test.exe "%BIN%\call_to_arms.exe" >> dist\test.txt || (type dist\test.txt & exit /b 1)

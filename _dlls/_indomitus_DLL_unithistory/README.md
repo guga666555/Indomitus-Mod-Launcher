@@ -448,3 +448,12 @@ longer counts as fallen, neither in the list nor in the totals, and is not looke
 battle. Its kills still count. Recruited Krieg soldiers of the same breed count as before. Old records stay as they are.
 
 No settings change. Offline tests ALL OK (552 page checks, 600 simulated campaigns). Not run in game.
+
+## 0.55.1-g1 (Jan 1 2027, Guga) The Tyranid swarm
+
+**Hive Fleet Swarm.** The same rule for the swarm of GEM HiveSwarm: a unit with the tag `hfs_unit`, man or creature,
+does not count as fallen, neither in the list nor in the totals. Its kills still count. Bought Tyranids of the same
+kind count as before.
+
+No settings change. 4 new page checks (2 cases, run twice), 556 in all. Run under Wine: 554 OK; the 2 about reading the ini like
+the ANSI calls fail there, with the untouched 0.55.1 too. 600 simulated campaigns OK. Not run in game.
